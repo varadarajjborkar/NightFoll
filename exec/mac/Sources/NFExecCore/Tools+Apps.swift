@@ -1,0 +1,120 @@
+import AppKit
+import ApplicationServices
+import Foundation
+import MCP
+
+func appValue(_ a: AppInfo) -> Value {
+    var o: [String: Value] = ["name": .string(a.name)]
+    if let b = a.bundleID { o["bundle_id"] = .string(b) }
+    if let p = a.pid { o["pid"] = .int(Int(p)) }
+    return .object(o)
+}
+
+enum AppControl {
+    /// Activates an app through LaunchServices, which works even when the cooperative
+    /// NSRunningApplication.activate path is refused; verifies and falls back to AX / AppleScript.
+    static func activate(_ info: AppInfo) async throws {
+        if let run = AppResolver.runningApp(info) {
+            if run.isHidden { run.unhide() }
+            if run.isActive { return }
+        }
+        if let url = info.url {
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = true
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+        }
+        for _ in 0..<10 {
+            if AppResolver.runningApp(info)?.isActive == true { return }
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+        if let run = AppResolver.runningApp(info) {
+            run.activate()
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            if run.isActive { return }
+            if AXIsProcessTrusted() {
+                let el = AXUIElementCreateApplication(run.processIdentifier)
+                AXUIElementSetAttributeValue(el, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if run.isActive { return }
+            }
+        }
+    }
+}
+
+extension ToolRegistry {
+    func registerApps() {
+        register("app_open") { args in
+            let q = try args.requireString("app")
+            let app = try AppResolver.resolve(q)
+            let wasRunning = AppResolver.runningApp(app) != nil
+            guard let url = app.url else { throw ToolFailure(.failed, "no bundle URL for \(app.name)") }
+            if args.dry { return args.wouldDo(wasRunning ? "bring \(app.name) to the front" : "launch \(app.name)", ["app": appValue(app), "running": .bool(wasRunning)]) }
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = true
+            do { _ = try await NSWorkspace.shared.openApplication(at: url, configuration: cfg) } catch {
+                throw ToolFailure(.failed, "could not open \(app.name): \(error.localizedDescription)")
+            }
+            var pid: pid_t?
+            for _ in 0..<50 {
+                if let r = app.bundleID.flatMap({ NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }) { pid = r.processIdentifier; break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            var out = app; out.pid = pid
+            return ToolOutput(wasRunning ? "Brought \(app.name) to the front." : "Opened \(app.name).",
+                              ["app": appValue(out), "launched": .bool(!wasRunning)])
+        }
+
+        register("app_quit") { args in
+            let app = try AppResolver.resolve(try args.requireString("app"), runningOnly: true)
+            guard let run = AppResolver.runningApp(app) else { throw ToolFailure(.notFound, "\(app.name) is not running") }
+            if run.bundleIdentifier == "com.apple.finder" { throw ToolFailure(.unsupported, "Finder cannot be quit") }
+            if run.processIdentifier == getpid() { throw ToolFailure(.unsupported, "refusing to quit the executor itself") }
+            let force = args.bool("force") ?? false
+            if args.dry { return args.wouldDo("\(force ? "force quit" : "quit") \(app.name)", ["app": appValue(app)]) }
+            let ok = force ? run.forceTerminate() : run.terminate()
+            if !ok { throw ToolFailure(.failed, "\(app.name) did not accept the quit request") }
+            for _ in 0..<40 {
+                if run.isTerminated { return ToolOutput("Quit \(app.name).", ["app": appValue(app), "quit": .bool(true)]) }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            return ToolOutput("Asked \(app.name) to quit; it is still open, probably waiting on a dialog.",
+                              ["app": appValue(app), "quit": .bool(false)])
+        }
+
+        register("app_focus") { args in
+            let app = try AppResolver.resolve(try args.requireString("app"), runningOnly: true)
+            if args.dry { return args.wouldDo("focus \(app.name)", ["app": appValue(app)]) }
+            try await AppControl.activate(app)
+            let front = NSWorkspace.shared.frontmostApplication
+            let ok = front?.processIdentifier == app.pid
+            if !ok { throw ToolFailure(.failed, "\(app.name) did not come to the front") }
+            return ToolOutput("Focused \(app.name).", ["app": appValue(app)])
+        }
+
+        register("app_hide") { args in
+            let app = try AppResolver.resolve(try args.requireString("app"), runningOnly: true)
+            guard let run = AppResolver.runningApp(app) else { throw ToolFailure(.notFound, "\(app.name) is not running") }
+            if run.isHidden { return ToolOutput("\(app.name) was already hidden.", ["app": appValue(app)]) }
+            if args.dry { return args.wouldDo("hide \(app.name)", ["app": appValue(app)]) }
+            guard run.hide() else { throw ToolFailure(.failed, "\(app.name) could not be hidden") }
+            return ToolOutput("Hid \(app.name).", ["app": appValue(app)])
+        }
+
+        register("app_list_running") { _ in
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            let list: [Value] = apps.compactMap { a in
+                guard let n = a.localizedName else { return nil }
+                var o: [String: Value] = [
+                    "name": .string(n), "pid": .int(Int(a.processIdentifier)),
+                    "frontmost": .bool(a.processIdentifier == front), "hidden": .bool(a.isHidden),
+                ]
+                if let b = a.bundleIdentifier { o["bundle_id"] = .string(b) }
+                return .object(o)
+            }
+            let frontName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+            return ToolOutput("\(list.count) apps running; \(frontName) is in front.",
+                              ["apps": .array(list), "frontmost": .string(frontName)])
+        }
+    }
+}

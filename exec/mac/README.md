@@ -1,0 +1,95 @@
+# nf-exec-mac
+
+The macOS executor for NightFoll: an MCP server over stdio (JSON-RPC 2.0, newline-delimited, protocol
+2025-06-18 or later) that implements `spec/tools.json` (v0.1.0) for macOS. All 47 tools in the spec are
+implemented. `tools/list` is the spec itself, byte for byte (embedded by `scripts/gen_spec.py`; a unit test
+fails if the embedded copy drifts from `spec/tools.json`).
+
+Built on the official Swift MCP SDK (`modelcontextprotocol/swift-sdk` 0.12.1). Swift 6 toolchain, language
+mode 5, macOS 14 or later.
+
+## Build, run, test
+
+```
+swift build -j 3                       # debug build, product .build/debug/nf-exec-mac
+swift build -c release -j 3
+swift test -j 3                        # unit, schema, end-to-end (stdio) and read-only integration tests
+scripts/smoke.sh                       # drives the server over stdio in dry-run mode, prints results
+python3 scripts/mcp_client.py bench --repeat 20 audio_get_volume '{}'   # p50 / p95 wall latency
+python3 scripts/gen_spec.py            # regenerate Sources/NFExecCore/SpecData.swift after a spec change
+nf-exec-mac --permissions              # TCC status as JSON, never prompts
+nf-exec-mac --request-permissions      # the ONLY path that raises consent prompts; user-initiated
+nf-exec-mac --list-implemented
+```
+
+## Dry-run mode
+
+`NF_EXEC_DRY_RUN=1` or `--dry-run`: every state-changing tool resolves its target against the real machine
+(app alias, output device, Dock item, settings pane, browser tab) and validates arguments, then returns
+`{"ok": true, "dry_run": true, "summary": "Dry run: would ..."}` without acting. Read-only tools run normally.
+Tests and `smoke.sh` use it, so they never change audible or visible state. State-changing live tests exist
+(`Tests/NFExecCoreTests/LiveTests.swift`) and restore the previous state in `defer`, but they are skipped
+unless `NF_EXEC_LIVE=1`.
+
+## Results and errors
+
+Every call returns JSON with `ok`, `summary` and `elapsed_ms` plus tool fields, as both the text content and
+`structuredContent`. Failures set `isError` and return `error.code` from the spec set (`not_found`,
+`ambiguous`, `permission_denied`, `unsupported`, `timeout`, `failed`) and `error.message`.
+`permission_denied` also carries `error.permission` (`accessibility`, `screen_recording`, `automation`,
+`post_event`), `error.target` for Automation (the app that must be allowed) and `error.how_to_fix`.
+The executor never raises a TCC prompt on its own. Automation consent is checked with
+`AEDeterminePermissionToAutomateTarget(askUserIfNeeded: false)`; if it has not been granted yet the tool
+returns `permission_denied` and the agent runs `nf-exec-mac --request-permissions` during onboarding.
+
+## Permissions per tool
+
+TCC grants attach to the responsible process (the app that launches the executor, for example the NightFoll
+agent or Terminal during development), not to `nf-exec-mac` itself.
+
+| Tool | Route | Permission |
+|---|---|---|
+| `app_open`, `app_quit`, `app_hide`, `app_list_running` | NSWorkspace / LaunchServices, fuzzy alias match | none |
+| `app_focus` | LaunchServices activate; falls back to AXFrontmost | none (Accessibility only for the fallback) |
+| `audio_get_volume`, `audio_set_volume`, `audio_change_volume`, `audio_mute`, `audio_set_output_device` | CoreAudio (virtual main volume, mute, default output) | none |
+| `display_set_brightness`, `display_change_brightness` | DisplayServices (private, dlsym) | none; built-in display only |
+| `display_set_dark_mode` | SkyLight `SLSSetAppearanceThemeLegacy`; fallback System Events | none; fallback needs Automation (System Events) |
+| `display_set_night_light` | CoreBrightness `CBBlueLightClient` (private) | none |
+| `system_toggle` wifi | CoreWLAN `setPower` | none (Wi-Fi SSID reads need Location, not used) |
+| `system_toggle` bluetooth | IOBluetooth `IOBluetoothPreferenceSetControllerPowerState` (private) | none known; pending user trial |
+| `system_toggle` airplane_mode | emulated: Wi-Fi and Bluetooth off, previous state remembered | as wifi + bluetooth |
+| `system_toggle` do_not_disturb | user Shortcut "NightFoll DND On/Off" (or "Do Not Disturb On/Off"); else Control Center via System Events | Accessibility + Automation (System Events) for the fallback; none for the Shortcut |
+| `system_lock` | login.framework `SACLockScreenImmediate`; fallback ctrl+cmd+q | none; fallback needs Accessibility |
+| `system_sleep` | `pmset sleepnow` | none |
+| `system_screenshot` | `screencapture` to the user's screenshot folder | Screen Recording |
+| `settings_open` | `x-apple.systempreferences:` extension ids (57 panes, 47 verified exact on macOS 27) | none |
+| `dock_list`, `dock_remove`, `dock_add` | `com.apple.dock` preferences through CFPreferences, then `killall Dock` | none |
+| `window_list` | Accessibility; without it CGWindowList (no titles) | Accessibility (titles also via Screen Recording) |
+| `window_focus`, `window_close`, `window_minimize`, `window_maximize`, `window_move_to_display` | AXUIElement | Accessibility |
+| `browser_tab_*`, `browser_reload` | AppleScript per browser: Safari, Chrome, Brave, Edge, Arc, Vivaldi, Opera, Chromium, Comet, Dia | Automation, once per browser |
+| `browser_open_url` | NSWorkspace (default or named browser) | none |
+| Firefox tab tools | no scripting interface; keyboard chords only | Accessibility |
+| `media_play_pause`, `media_next`, `media_previous` | MediaRemote `MRMediaRemoteSendCommand` (private); fallback HID media keys | none; fallback needs Accessibility |
+| `camera_open` | opens Photo Booth (it asks for Camera consent itself) | none |
+| `file_open`, `file_reveal`, `file_search` | NSWorkspace, Spotlight `mdfind` | none (Full Disk Access only for protected folders) |
+| `ui_tree` | AXUIElement, compact text tree with `eN` refs | Accessibility |
+| `ui_click`, `ui_type`, `ui_key`, `ui_scroll` | AXPress when possible, else CGEvent | Accessibility (post events) |
+| `screen_capture` | ScreenCaptureKit, JPEG, scaled to `max_side` | Screen Recording |
+
+## Behaviour notes
+
+- Alias resolution: spoken names ("chrome", "settings", "vs code", "whats app", "camera") go through an alias
+  table, then token prefix and Jaro-Winkler matching over running and installed apps. Two near-equal
+  different apps return `ambiguous` with candidates; no match returns `not_found` with suggestions.
+- `audio_set_volume` above 0 unmutes; brightness has a floor of 1 percent so the screen never goes black.
+- `ui_tree` refs (`e1`, `e2`, ...) are valid until the next `ui_tree` call. Output lines look like
+  `e12 Button "Save" @x,y,w,h [focused]`. Coordinates are global screen points, top-left origin, the same
+  space `ui_click` x and y use. `screen_capture` returns the region in points and the image size so the agent
+  can convert model pixels to points.
+- `ui_scroll`: dx and dy under 50 in absolute value are wheel lines (40 px each), otherwise pixels. Positive
+  dy scrolls down, positive dx scrolls right.
+- `browser_tab_close` with `match` closes every matching tab but refuses (`ambiguous`) above 5.
+- `browser_open_url` rejects `javascript:`, `data:`, `vbscript:` and `blob:`; bare words become a web search.
+- Airplane mode does not exist on macOS; it is emulated and reported as `emulated: true`.
+- Do Not Disturb has no public API, and the private DoNotDisturb XPC service rejects unsigned callers
+  (verified: `BSServiceConnectionErrorDomain` code 3). Route: a user Shortcut, else Control Center.
