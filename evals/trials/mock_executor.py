@@ -3,7 +3,8 @@
 
 Reads and writes the JSON state file named by $NF_MOCK_STATE. Tools: audio_change_volume,
 display_set_dark_mode (both really change state), audio_mute (lies: reports ok, changes nothing),
-app_open (always returns not_found).
+app_open (always returns not_found), display_get_dark_mode (read-only). With NF_EXEC_DRY_RUN=1 the
+state-changing tools change nothing and every result carries dry_run: true (spec 0.2.0 result shape).
 """
 
 import json
@@ -11,7 +12,8 @@ import os
 import sys
 
 PROTOCOL = "2025-06-18"
-TOOLS = ["audio_change_volume", "display_set_dark_mode", "audio_mute", "app_open"]
+TOOLS = ["audio_change_volume", "display_set_dark_mode", "display_get_dark_mode", "audio_mute", "app_open"]
+DRY = os.environ.get("NF_EXEC_DRY_RUN") == "1"
 
 
 def load():
@@ -25,6 +27,18 @@ def save(d):
 
 
 def call(name, args):
+    out = _call(name, args)
+    if DRY:
+        out["dry_run"] = True
+    return out
+
+
+def _call(name, args):
+    if name == "display_get_dark_mode":
+        on = load().get("dark") == "True"
+        return {"ok": True, "summary": f"Dark mode is {'on' if on else 'off'}.", "dark_mode": on}
+    if DRY and name in ("audio_change_volume", "display_set_dark_mode"):
+        return {"ok": True, "summary": f"Dry run: would run {name}."}
     if name == "audio_change_volume":
         d = load()
         d["volume"] = max(0, min(100, int(d.get("volume", 50)) + int(args["delta"])))

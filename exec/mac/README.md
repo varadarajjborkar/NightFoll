@@ -1,7 +1,7 @@
 # nf-exec-mac
 
 The macOS executor for NightFoll: an MCP server over stdio (JSON-RPC 2.0, newline-delimited, protocol
-2025-06-18 or later) that implements `spec/tools.json` (v0.1.0) for macOS. All 47 tools in the spec are
+2025-06-18 or later) that implements `spec/tools.json` (v0.2.0) for macOS. All 50 tools in the spec are
 implemented. `tools/list` is the spec itself, byte for byte (embedded by `scripts/gen_spec.py`; a unit test
 fails if the embedded copy drifts from `spec/tools.json`).
 
@@ -26,7 +26,7 @@ nf-exec-mac --list-implemented
 
 `NF_EXEC_DRY_RUN=1` or `--dry-run`: every state-changing tool resolves its target against the real machine
 (app alias, output device, Dock item, settings pane, browser tab) and validates arguments, then returns
-`{"ok": true, "dry_run": true, "summary": "Dry run: would ..."}` without acting. Read-only tools run normally.
+`{"ok": true, "dry_run": true, "summary": "Dry run: would ..."}` without acting. Read-only tools run normally. Every result in this mode carries `dry_run: true`.
 Tests and `smoke.sh` use it, so they never change audible or visible state. State-changing live tests exist
 (`Tests/NFExecCoreTests/LiveTests.swift`) and restore the previous state in `defer`, but they are skipped
 unless `NF_EXEC_LIVE=1`.
@@ -52,13 +52,14 @@ agent or Terminal during development), not to `nf-exec-mac` itself.
 | `app_open`, `app_quit`, `app_hide`, `app_list_running` | NSWorkspace / LaunchServices, fuzzy alias match | none |
 | `app_focus` | LaunchServices activate; falls back to AXFrontmost | none (Accessibility only for the fallback) |
 | `audio_get_volume`, `audio_set_volume`, `audio_change_volume`, `audio_mute`, `audio_set_output_device` | CoreAudio (virtual main volume, mute, default output) | none |
-| `display_set_brightness`, `display_change_brightness` | DisplayServices (private, dlsym) | none; built-in display only |
-| `display_set_dark_mode` | SkyLight `SLSSetAppearanceThemeLegacy`; fallback System Events | none; fallback needs Automation (System Events) |
+| `display_get_brightness`, `display_set_brightness`, `display_change_brightness` | DisplayServices (private, dlsym) | none; built-in display only |
+| `display_get_dark_mode`, `display_set_dark_mode` | SkyLight `SLSGetAppearanceThemeLegacy` / `SLSSetAppearanceThemeLegacy`; fallback System Events | none; fallback needs Automation (System Events) |
 | `display_set_night_light` | CoreBrightness `CBBlueLightClient` (private) | none |
 | `system_toggle` wifi | CoreWLAN `setPower` | none (Wi-Fi SSID reads need Location, not used) |
 | `system_toggle` bluetooth | IOBluetooth `IOBluetoothPreferenceSetControllerPowerState` (private) | none known; pending user trial |
 | `system_toggle` airplane_mode | emulated: Wi-Fi and Bluetooth off, previous state remembered | as wifi + bluetooth |
 | `system_toggle` do_not_disturb | user Shortcut "NightFoll DND On/Off" (or "Do Not Disturb On/Off"); else Control Center via System Events | Accessibility + Automation (System Events) for the fallback; none for the Shortcut |
+| `system_get_toggle` | read-only: CoreWLAN, IOBluetooth, airplane from the saved restore key or both radios off, Focus from `~/Library/DoNotDisturb/DB/Assertions.json` (null without Full Disk Access) | none; Full Disk Access only for Do Not Disturb |
 | `system_lock` | login.framework `SACLockScreenImmediate`; fallback ctrl+cmd+q | none; fallback needs Accessibility |
 | `system_sleep` | `pmset sleepnow` | none |
 | `system_screenshot` | `screencapture` to the user's screenshot folder | Screen Recording |

@@ -119,7 +119,7 @@ public enum SettingsPanes {
 extension ToolRegistry {
     func registerSettings() {
         register("settings_open") { args in
-            let raw = try args.requireString("pane")
+            let raw = args.string("pane").flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? "general"
             var url: URL?
             var canonical = ""
             if raw.hasPrefix("x-apple.systempreferences:") {

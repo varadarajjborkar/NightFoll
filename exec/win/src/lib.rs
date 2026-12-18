@@ -14,6 +14,7 @@ pub mod image;
 pub mod aliases;
 pub mod keys;
 pub mod panes;
+pub mod toggles;
 
 #[cfg(windows)]
 pub mod win;

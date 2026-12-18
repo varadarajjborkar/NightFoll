@@ -242,6 +242,14 @@ fn apply_brightness(percent: i64, backend: BrightnessBackend) -> Result<(), Tool
     }
 }
 
+pub fn get_brightness(_a: &Args) -> ToolResult {
+    let (percent, backend) = current_brightness()?;
+    Ok(Out::new(format!("Brightness is {percent}%."))
+        .with("brightness", percent)
+        .with("percent", percent)
+        .with("backend", if backend == BrightnessBackend::Wmi { "wmi" } else { "ddc" }))
+}
+
 pub fn set_brightness(a: &Args) -> ToolResult {
     let percent = arg_i64(a, "percent").ok_or_else(|| ToolError::failed("percent is required"))?;
     let (before, backend) = current_brightness()?;
@@ -309,6 +317,18 @@ pub fn broadcast_setting_change(area: &str) {
             Some(&mut result),
         );
     }
+}
+
+pub fn get_dark_mode(_a: &Args) -> ToolResult {
+    let (apps, system) = dark_mode_state();
+    let on = apps
+        .or(system)
+        .ok_or_else(|| ToolError::unsupported("the theme setting is not readable on this PC"))?;
+    Ok(Out::new(if on { "Dark mode is on." } else { "Dark mode is off." })
+        .with("dark_mode", on)
+        .with("enabled", on)
+        .with("apps_dark", apps.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null))
+        .with("system_dark", system.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null)))
 }
 
 pub fn set_dark_mode(a: &Args) -> ToolResult {

@@ -142,6 +142,15 @@ impl ToolOutcome {
         })
     }
 
+    /// Whether the executor ran in dry-run mode (`dry_run: true` in the
+    /// result, spec 0.2.0): it reported what it would do and changed nothing.
+    pub fn dry_run(&self) -> bool {
+        self.data
+            .get("dry_run")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
     /// JSON form, as handed back to the planner in tool messages.
     pub fn to_value(&self) -> Value {
         let mut m = Map::new();
@@ -171,6 +180,16 @@ mod tests {
         assert!(o.ok);
         assert_eq!(o.data["volume"], 40);
         assert_eq!(o.to_value(), v);
+    }
+
+    #[test]
+    fn dry_run_flag_is_optional() {
+        let plain = ToolOutcome::from_value(&json!({"ok": true, "summary": "x"})).unwrap();
+        assert!(!plain.dry_run());
+        let dry =
+            ToolOutcome::from_value(&json!({"ok": true, "summary": "x", "dry_run": true})).unwrap();
+        assert!(dry.dry_run());
+        assert_eq!(dry.to_value()["dry_run"], true);
     }
 
     #[test]

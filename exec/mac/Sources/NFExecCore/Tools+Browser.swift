@@ -123,6 +123,17 @@ enum BrowserKit {
         return hits
     }
 
+    /// The tab one step right (next) or left (previous) of the active tab, wrapping at the ends.
+    static func relative(_ tabs: [Tab], _ direction: String) throws -> Tab {
+        if tabs.isEmpty { throw ToolFailure(.notFound, "the front browser window has no tabs") }
+        guard direction == "next" || direction == "previous" else {
+            throw ToolFailure(.failed, "relative must be next or previous")
+        }
+        let pos = tabs.firstIndex(where: { $0.active }) ?? 0
+        let step = direction == "next" ? 1 : tabs.count - 1
+        return tabs[(pos + step) % tabs.count]
+    }
+
     static func tabValue(_ t: Tab) -> Value {
         .object(["index": .int(t.index), "title": .string(t.title), "url": .string(t.url), "active": .bool(t.active)])
     }
@@ -159,8 +170,16 @@ extension ToolRegistry {
         }
 
         register("browser_tab_switch") { args in
-            guard args.has("index") || args.has("match") else { throw ToolFailure(.failed, "give an index or a match") }
+            let given = ["index", "match", "relative"].filter { args.has($0) }
+            guard !given.isEmpty else { throw ToolFailure(.failed, "give an index, a match or relative (next or previous)") }
+            guard given.count == 1 else { throw ToolFailure(.failed, "give only one of index, match and relative") }
             let b = try BrowserKit.pick(args.string("browser"))
+            if b.family == .firefox, let rel = args.string("relative") {
+                let chord = rel == "previous" ? "ctrl+shift+tab" : "ctrl+tab"
+                if args.dry { return args.wouldDo("press \(chord) in Firefox") }
+                try Keyboard.press(chord: chord)
+                return ToolOutput("Switched to the \(rel) tab.", ["browser": .string(b.name), "route": .string(chord)])
+            }
             if b.family == .firefox {
                 guard let i = args.int("index"), i >= 1, i <= 8 else { throw ToolFailure(.unsupported, "Firefox tab switching supports index 1 to 8 only") }
                 if args.dry { return args.wouldDo("press cmd+\(i) in Firefox") }
@@ -168,7 +187,8 @@ extension ToolRegistry {
                 return ToolOutput("Switched to tab \(i).", ["browser": .string(b.name), "route": .string("cmd+\(i)")])
             }
             let tabs = try await BrowserKit.listTabs(b)
-            let hits = try BrowserKit.select(tabs, index: args.int("index"), match: args.string("match"))
+            let hits = try args.string("relative").map { [try BrowserKit.relative(tabs, $0)] }
+                ?? BrowserKit.select(tabs, index: args.int("index"), match: args.string("match"))
             var target = hits[0]
             if hits.count > 1 {
                 let exact = hits.filter { Fuzzy.normalize($0.title) == Fuzzy.normalize(args.string("match") ?? "") }

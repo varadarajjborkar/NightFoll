@@ -267,9 +267,11 @@ fn browser_in_front(ctx: &FastContext) -> bool {
     })
 }
 
-fn tab_key(c: &FastContext, chord: &str) -> Built {
+/// Relative tab move (`next` or `previous`, wrapping). Only when a browser is
+/// in front: the tool would otherwise act on a background browser.
+fn tab_relative(c: &FastContext, direction: &str) -> Built {
     if browser_in_front(c) {
-        one("ui_key", json!({"chord": chord}))
+        one("browser_tab_switch", json!({"relative": direction}))
     } else {
         Built::Defer(DeferReason::NeedsContext)
     }
@@ -731,6 +733,45 @@ fn appearance_and_toggles(r: &mut Vec<Rule>) {
         move |c, _| on_off(c, "s").map_or(Built::Skip, |v| toggle(c, v)),
     ));
     r.push(rule(
+        "brightness.get",
+        0,
+        View::Numeric,
+        r"(?:(?:what is|whats|tell me|show me|get|check|read) (?:the |my )?(?:current )?(?:(?:screen|display|monitor|laptop|mac) )?brightness(?: level)?|how bright is (?:the |my )?(?:screen|display|monitor)(?: right now)?)",
+        |_, _| one("display_get_brightness", json!({})),
+    ));
+    r.push(rule(
+        "dark.get",
+        0,
+        View::Numeric,
+        r"(?:is (?:the |my )?dark (?:mode|theme) (?:on|off|enabled|disabled|active|turned on|turned off|switched on|switched off)|(?:check|see|tell me|let me know) (?:if|whether) (?:the |my )?dark (?:mode|theme) is (?:on|off|enabled|disabled|active|turned on|turned off)|(?:am i|are we) (?:in|using) (?:the )?dark (?:mode|theme))",
+        |_, _| one("display_get_dark_mode", json!({})),
+    ));
+    let get_toggle = move |c: &Captures<'_>, _: &Env<'_>| match feature(c) {
+        Some(f) => one("system_get_toggle", json!({"feature": f})),
+        None => Built::Skip,
+    };
+    r.push(rule(
+        "toggle.get_is",
+        0,
+        View::Numeric,
+        r"is (?:the |my )?{FEAT} (?:currently )?(?:on|off|enabled|disabled|active|turned on|turned off|switched on|switched off)",
+        get_toggle,
+    ));
+    r.push(rule(
+        "toggle.get_check",
+        0,
+        View::Numeric,
+        r"(?:check|see|tell me|let me know) (?:if|whether) (?:the |my )?{FEAT} is (?:on|off|enabled|disabled|active|turned on|turned off)",
+        get_toggle,
+    ));
+    r.push(rule(
+        "toggle.get_status",
+        0,
+        View::Numeric,
+        r"(?:what is|whats|check|show me|tell me) the (?:status|state) of (?:the |my )?{FEAT}",
+        get_toggle,
+    ));
+    r.push(rule(
         "toggle.enable_disable",
         0,
         View::Numeric,
@@ -879,11 +920,11 @@ fn browser(r: &mut Vec<Rule>) {
         0,
         View::Numeric,
         r"(?:(?:go|switch|move|change|jump) to (?:the )?)?next (?:browser )?tab",
-        |_, e| tab_key(e.ctx, "ctrl+tab"),
+        |_, e| tab_relative(e.ctx, "next"),
     ));
     r.push(rule("tab.previous", 0, View::Numeric,
         r"(?:(?:go|switch|move|change|jump) (?:back )?to (?:the )?)?(?:previous|prev) (?:browser )?tab",
-        |_, e| tab_key(e.ctx, "ctrl+shift+tab")));
+        |_, e| tab_relative(e.ctx, "previous")));
 }
 
 fn windows(r: &mut Vec<Rule>) {

@@ -48,7 +48,7 @@ pub struct BenchReport {
     pub fastpath_max_us: f64,
     /// Fraction of the corpus that matched.
     pub fastpath_match_rate: f64,
-    /// Building the tool set (47 compiled schemas), milliseconds.
+    /// Building the tool set (50 compiled schemas), milliseconds.
     pub toolset_build_ms: f64,
     /// Validating one call against its schema, microseconds.
     pub validate_p50_us: f64,

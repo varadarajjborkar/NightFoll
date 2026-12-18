@@ -46,7 +46,7 @@ Every component reports its own metric through the eval harness (`evals/`). A ch
 
 ## 4. Tool contract (shared names, both platforms)
 
-Tool names use `snake_case` with a domain prefix. Each tool declares in its MCP annotations: `risk` (`safe` or `confirm`), `platforms`, and `idempotent`. Arguments are JSON Schema; results are JSON with `ok`, `summary` (one short sentence), and tool-specific fields. Errors return `ok: false` with `error.code` from a fixed set (`not_found`, `ambiguous`, `permission_denied`, `unsupported`, `timeout`, `failed`) and a human-readable message.
+Tool names use `snake_case` with a domain prefix. Each tool declares in its MCP annotations: `risk` (`safe` or `confirm`), `platforms`, and `idempotent`. Arguments are JSON Schema; results are JSON with `ok`, `summary` (one short sentence), and tool-specific fields. Executors in dry-run mode add `dry_run: true` to every result. Errors return `ok: false` with `error.code` from a fixed set (`not_found`, `ambiguous`, `permission_denied`, `unsupported`, `timeout`, `failed`) and a human-readable message.
 
 Initial catalogue (each executor implements what its platform supports and reports `unsupported` for the rest):
 
@@ -54,12 +54,12 @@ Initial catalogue (each executor implements what its platform supports and repor
 |---|---|
 | apps | `app_open`, `app_quit`, `app_focus`, `app_hide`, `app_list_running` |
 | audio | `audio_get_volume`, `audio_set_volume`, `audio_change_volume` (delta percent), `audio_mute`, `audio_set_output_device` |
-| display | `display_set_brightness`, `display_change_brightness`, `display_set_dark_mode`, `display_set_night_light` |
-| system | `system_toggle` (wifi, bluetooth, do_not_disturb, airplane), `system_lock`, `system_sleep`, `system_screenshot` |
-| settings | `settings_open` (named pane or deep link, for example `bluetooth`, `wifi`, `displays`, `sound`, `privacy_camera`) |
+| display | `display_get_brightness`, `display_set_brightness`, `display_change_brightness`, `display_get_dark_mode`, `display_set_dark_mode`, `display_set_night_light` |
+| system | `system_toggle` (wifi, bluetooth, do_not_disturb, airplane), `system_get_toggle`, `system_lock`, `system_sleep`, `system_screenshot` |
+| settings | `settings_open` (named pane or deep link, for example `bluetooth`, `wifi`, `displays`, `sound`, `privacy_camera`; the pane defaults to `general`) |
 | dock_taskbar | `dock_list`, `dock_remove`, `dock_add` (macOS Dock / Windows taskbar pins) |
 | windows | `window_list`, `window_focus`, `window_close`, `window_minimize`, `window_maximize`, `window_move_to_display` |
-| browser | `browser_tab_list`, `browser_tab_switch` (index or title match), `browser_tab_close`, `browser_tab_new`, `browser_open_url`, `browser_reload` |
+| browser | `browser_tab_list`, `browser_tab_switch` (index, relative next or previous, or title match), `browser_tab_close`, `browser_tab_new`, `browser_open_url`, `browser_reload` |
 | media | `media_play_pause`, `media_next`, `media_previous` |
 | camera | `camera_open` (opens the platform camera app) |
 | files | `file_open`, `file_reveal`, `file_search` |

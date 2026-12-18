@@ -1,0 +1,184 @@
+{"text": "open Chrome", "entities": ["chrome"], "id": "cmd000", "voice": "Aman", "rate": 150}
+{"text": "open Safari", "entities": ["safari"], "id": "cmd001", "voice": "Rishi", "rate": 150}
+{"text": "open Slack", "entities": ["slack"], "id": "cmd002", "voice": "Tara", "rate": 150}
+{"text": "open Spotify", "entities": ["spotify"], "id": "cmd003", "voice": "Aman", "rate": 175}
+{"text": "open Visual Studio Code", "entities": ["visual studio code"], "id": "cmd004", "voice": "Rishi", "rate": 175}
+{"text": "open Terminal", "entities": ["terminal"], "id": "cmd005", "voice": "Tara", "rate": 175}
+{"text": "open Notes", "entities": ["notes"], "id": "cmd006", "voice": "Aman", "rate": 200}
+{"text": "open Calendar", "entities": ["calendar"], "id": "cmd007", "voice": "Rishi", "rate": 200}
+{"text": "open Finder", "entities": ["finder"], "id": "cmd008", "voice": "Tara", "rate": 200}
+{"text": "open Zoom", "entities": ["zoom"], "id": "cmd009", "voice": "Aman", "rate": 150}
+{"text": "open WhatsApp", "entities": ["whatsapp"], "id": "cmd010", "voice": "Rishi", "rate": 150}
+{"text": "open Discord", "entities": ["discord"], "id": "cmd011", "voice": "Tara", "rate": 150}
+{"text": "start Photos", "entities": ["photos"], "id": "cmd012", "voice": "Aman", "rate": 175}
+{"text": "launch Mail", "entities": ["mail"], "id": "cmd013", "voice": "Rishi", "rate": 175}
+{"text": "start Messages", "entities": ["messages"], "id": "cmd014", "voice": "Tara", "rate": 175}
+{"text": "switch to Notion", "entities": ["notion"], "id": "cmd015", "voice": "Aman", "rate": 200}
+{"text": "launch Figma", "entities": ["figma"], "id": "cmd016", "voice": "Rishi", "rate": 200}
+{"text": "launch Postman", "entities": ["postman"], "id": "cmd017", "voice": "Tara", "rate": 200}
+{"text": "switch to Firefox", "entities": ["firefox"], "id": "cmd018", "voice": "Aman", "rate": 150}
+{"text": "launch Telegram", "entities": ["telegram"], "id": "cmd019", "voice": "Rishi", "rate": 150}
+{"text": "quit Discord", "entities": ["discord"], "id": "cmd020", "voice": "Tara", "rate": 150}
+{"text": "quit Firefox", "entities": ["firefox"], "id": "cmd021", "voice": "Aman", "rate": 175}
+{"text": "quit Safari", "entities": ["safari"], "id": "cmd022", "voice": "Rishi", "rate": 175}
+{"text": "quit Figma", "entities": ["figma"], "id": "cmd023", "voice": "Tara", "rate": 175}
+{"text": "quit Notes", "entities": ["notes"], "id": "cmd024", "voice": "Aman", "rate": 200}
+{"text": "quit Chrome", "entities": ["chrome"], "id": "cmd025", "voice": "Rishi", "rate": 200}
+{"text": "hide Slack", "entities": ["slack"], "id": "cmd026", "voice": "Tara", "rate": 200}
+{"text": "hide Mail", "entities": ["mail"], "id": "cmd027", "voice": "Aman", "rate": 150}
+{"text": "hide Firefox", "entities": ["firefox"], "id": "cmd028", "voice": "Rishi", "rate": 150}
+{"text": "hide Telegram", "entities": ["telegram"], "id": "cmd029", "voice": "Tara", "rate": 150}
+{"text": "hide Calendar", "entities": ["calendar"], "id": "cmd030", "voice": "Aman", "rate": 175}
+{"text": "hide Safari", "entities": ["safari"], "id": "cmd031", "voice": "Rishi", "rate": 175}
+{"text": "remove Postman from the dock", "entities": ["postman"], "id": "cmd032", "voice": "Tara", "rate": 175}
+{"text": "unpin Mail from the taskbar", "entities": ["mail"], "id": "cmd033", "voice": "Aman", "rate": 200}
+{"text": "remove Safari from the dock", "entities": ["safari"], "id": "cmd034", "voice": "Rishi", "rate": 200}
+{"text": "take Spotify off the dock", "entities": ["spotify"], "id": "cmd035", "voice": "Tara", "rate": 200}
+{"text": "remove Calendar from the dock", "entities": ["calendar"], "id": "cmd036", "voice": "Aman", "rate": 150}
+{"text": "take WhatsApp off the dock", "entities": ["whatsapp"], "id": "cmd037", "voice": "Rishi", "rate": 150}
+{"text": "remove Messages from the taskbar", "entities": ["messages"], "id": "cmd038", "voice": "Tara", "rate": 150}
+{"text": "unpin Zoom from the taskbar", "entities": ["zoom"], "id": "cmd039", "voice": "Aman", "rate": 175}
+{"text": "add Visual Studio Code to the dock", "entities": ["visual studio code"], "id": "cmd040", "voice": "Rishi", "rate": 175}
+{"text": "add Postman to the dock", "entities": ["postman"], "id": "cmd041", "voice": "Tara", "rate": 175}
+{"text": "add Spotify to the dock", "entities": ["spotify"], "id": "cmd042", "voice": "Aman", "rate": 200}
+{"text": "add Zoom to the dock", "entities": ["zoom"], "id": "cmd043", "voice": "Rishi", "rate": 200}
+{"text": "add Terminal to the dock", "entities": ["terminal"], "id": "cmd044", "voice": "Tara", "rate": 200}
+{"text": "turn on camera", "entities": ["camera"], "id": "cmd045", "voice": "Aman", "rate": 150}
+{"text": "open the camera", "entities": ["camera"], "id": "cmd046", "voice": "Rishi", "rate": 150}
+{"text": "turn on the camera app", "entities": ["camera"], "id": "cmd047", "voice": "Tara", "rate": 150}
+{"text": "open camera", "entities": ["camera"], "id": "cmd048", "voice": "Aman", "rate": 175}
+{"text": "decrease volume by 5 percent", "entities": ["5", "volume"], "id": "cmd049", "voice": "Rishi", "rate": 175}
+{"text": "lower the volume 10 percent", "entities": ["10", "volume"], "id": "cmd050", "voice": "Tara", "rate": 175}
+{"text": "lower the volume 15 percent", "entities": ["15", "volume"], "id": "cmd051", "voice": "Aman", "rate": 200}
+{"text": "lower the volume 20 percent", "entities": ["20", "volume"], "id": "cmd052", "voice": "Rishi", "rate": 200}
+{"text": "decrease volume by 25 percent", "entities": ["25", "volume"], "id": "cmd053", "voice": "Tara", "rate": 200}
+{"text": "turn the volume down by 30 percent", "entities": ["30", "volume"], "id": "cmd054", "voice": "Aman", "rate": 150}
+{"text": "decrease volume by 40 percent", "entities": ["40", "volume"], "id": "cmd055", "voice": "Rishi", "rate": 150}
+{"text": "lower the volume 50 percent", "entities": ["50", "volume"], "id": "cmd056", "voice": "Tara", "rate": 150}
+{"text": "raise the volume 20 percent", "entities": ["20", "volume"], "id": "cmd057", "voice": "Aman", "rate": 175}
+{"text": "increase volume by 25 percent", "entities": ["25", "volume"], "id": "cmd058", "voice": "Rishi", "rate": 175}
+{"text": "raise the volume 30 percent", "entities": ["30", "volume"], "id": "cmd059", "voice": "Tara", "rate": 175}
+{"text": "increase volume by 40 percent", "entities": ["40", "volume"], "id": "cmd060", "voice": "Aman", "rate": 200}
+{"text": "raise the volume 50 percent", "entities": ["50", "volume"], "id": "cmd061", "voice": "Rishi", "rate": 200}
+{"text": "increase volume by 60 percent", "entities": ["60", "volume"], "id": "cmd062", "voice": "Tara", "rate": 200}
+{"text": "turn the volume up by 75 percent", "entities": ["75", "volume"], "id": "cmd063", "voice": "Aman", "rate": 150}
+{"text": "raise the volume 80 percent", "entities": ["80", "volume"], "id": "cmd064", "voice": "Rishi", "rate": 150}
+{"text": "raise the volume 100 percent", "entities": ["100", "volume"], "id": "cmd065", "voice": "Tara", "rate": 150}
+{"text": "set the volume to 40 percent", "entities": ["40", "volume"], "id": "cmd066", "voice": "Aman", "rate": 175}
+{"text": "set the volume to 30 percent", "entities": ["30", "volume"], "id": "cmd067", "voice": "Rishi", "rate": 175}
+{"text": "set the volume to 50 percent", "entities": ["50", "volume"], "id": "cmd068", "voice": "Tara", "rate": 175}
+{"text": "set the volume to 75 percent", "entities": ["75", "volume"], "id": "cmd069", "voice": "Aman", "rate": 200}
+{"text": "set the volume to 80 percent", "entities": ["80", "volume"], "id": "cmd070", "voice": "Rishi", "rate": 200}
+{"text": "set the volume to 15 percent", "entities": ["15", "volume"], "id": "cmd071", "voice": "Tara", "rate": 200}
+{"text": "increase brightness by 20 percent", "entities": ["20", "brightness"], "id": "cmd072", "voice": "Aman", "rate": 150}
+{"text": "decrease brightness by 15 percent", "entities": ["15", "brightness"], "id": "cmd073", "voice": "Rishi", "rate": 150}
+{"text": "decrease brightness by 100 percent", "entities": ["100", "brightness"], "id": "cmd074", "voice": "Tara", "rate": 150}
+{"text": "increase brightness by 10 percent", "entities": ["10", "brightness"], "id": "cmd075", "voice": "Aman", "rate": 175}
+{"text": "decrease brightness by 25 percent", "entities": ["25", "brightness"], "id": "cmd076", "voice": "Rishi", "rate": 175}
+{"text": "mute the volume", "entities": ["mute"], "id": "cmd077", "voice": "Tara", "rate": 175}
+{"text": "unmute", "entities": ["unmute"], "id": "cmd078", "voice": "Aman", "rate": 200}
+{"text": "turn the volume up", "entities": ["volume"], "id": "cmd079", "voice": "Rishi", "rate": 200}
+{"text": "turn the volume down a bit", "entities": ["volume"], "id": "cmd080", "voice": "Tara", "rate": 200}
+{"text": "open bluetooth settings", "entities": ["bluetooth"], "id": "cmd081", "voice": "Aman", "rate": 150}
+{"text": "take me to wifi settings", "entities": ["wifi"], "id": "cmd082", "voice": "Rishi", "rate": 150}
+{"text": "show me display settings", "entities": ["display"], "id": "cmd083", "voice": "Tara", "rate": 150}
+{"text": "show me sound settings", "entities": ["sound"], "id": "cmd084", "voice": "Aman", "rate": 175}
+{"text": "take me to battery settings", "entities": ["battery"], "id": "cmd085", "voice": "Rishi", "rate": 175}
+{"text": "open keyboard settings", "entities": ["keyboard"], "id": "cmd086", "voice": "Tara", "rate": 175}
+{"text": "show me trackpad settings", "entities": ["trackpad"], "id": "cmd087", "voice": "Aman", "rate": 200}
+{"text": "open notifications settings", "entities": ["notifications"], "id": "cmd088", "voice": "Rishi", "rate": 200}
+{"text": "show me privacy settings", "entities": ["privacy"], "id": "cmd089", "voice": "Tara", "rate": 200}
+{"text": "open network settings", "entities": ["network"], "id": "cmd090", "voice": "Aman", "rate": 150}
+{"text": "open wallpaper settings", "entities": ["wallpaper"], "id": "cmd091", "voice": "Rishi", "rate": 150}
+{"text": "show me storage settings", "entities": ["storage"], "id": "cmd092", "voice": "Tara", "rate": 150}
+{"text": "turn on wifi", "entities": ["wifi"], "id": "cmd093", "voice": "Aman", "rate": 175}
+{"text": "enable bluetooth", "entities": ["bluetooth"], "id": "cmd094", "voice": "Rishi", "rate": 175}
+{"text": "enable do not disturb", "entities": ["do not disturb"], "id": "cmd095", "voice": "Tara", "rate": 175}
+{"text": "enable airplane mode", "entities": ["airplane mode"], "id": "cmd096", "voice": "Aman", "rate": 200}
+{"text": "disable dark mode", "entities": ["dark mode"], "id": "cmd097", "voice": "Rishi", "rate": 200}
+{"text": "disable night shift", "entities": ["night shift"], "id": "cmd098", "voice": "Tara", "rate": 200}
+{"text": "change tab to 1", "entities": ["1", "tab"], "id": "cmd099", "voice": "Aman", "rate": 150}
+{"text": "change tab to 2", "entities": ["2", "tab"], "id": "cmd100", "voice": "Rishi", "rate": 150}
+{"text": "switch to tab 3", "entities": ["3", "tab"], "id": "cmd101", "voice": "Tara", "rate": 150}
+{"text": "switch to tab 4", "entities": ["4", "tab"], "id": "cmd102", "voice": "Aman", "rate": 175}
+{"text": "go to tab number 5", "entities": ["5", "tab"], "id": "cmd103", "voice": "Rishi", "rate": 175}
+{"text": "go to tab number 6", "entities": ["6", "tab"], "id": "cmd104", "voice": "Tara", "rate": 175}
+{"text": "change tab to 7", "entities": ["7", "tab"], "id": "cmd105", "voice": "Aman", "rate": 200}
+{"text": "change tab to 8", "entities": ["8", "tab"], "id": "cmd106", "voice": "Rishi", "rate": 200}
+{"text": "close the current tab", "entities": ["tab"], "id": "cmd107", "voice": "Tara", "rate": 200}
+{"text": "close this tab", "entities": ["tab"], "id": "cmd108", "voice": "Aman", "rate": 150}
+{"text": "open a new tab", "entities": ["tab"], "id": "cmd109", "voice": "Rishi", "rate": 150}
+{"text": "reload this page", "entities": ["reload"], "id": "cmd110", "voice": "Tara", "rate": 150}
+{"text": "go to github dot com", "entities": ["github"], "id": "cmd111", "voice": "Aman", "rate": 175}
+{"text": "open youtube dot com in a new tab", "entities": ["youtube"], "id": "cmd112", "voice": "Rishi", "rate": 175}
+{"text": "search for weather in Bengaluru", "entities": ["bengaluru"], "id": "cmd113", "voice": "Tara", "rate": 175}
+{"text": "play", "entities": ["play"], "id": "cmd114", "voice": "Aman", "rate": 200}
+{"text": "pause the music", "entities": ["pause"], "id": "cmd115", "voice": "Rishi", "rate": 200}
+{"text": "next song", "entities": ["next"], "id": "cmd116", "voice": "Tara", "rate": 200}
+{"text": "previous song", "entities": ["previous"], "id": "cmd117", "voice": "Aman", "rate": 150}
+{"text": "skip this track", "entities": ["skip"], "id": "cmd118", "voice": "Rishi", "rate": 150}
+{"text": "lock the screen", "entities": ["lock"], "id": "cmd119", "voice": "Tara", "rate": 150}
+{"text": "put the mac to sleep", "entities": ["sleep"], "id": "cmd120", "voice": "Aman", "rate": 175}
+{"text": "take a screenshot", "entities": ["screenshot"], "id": "cmd121", "voice": "Rishi", "rate": 175}
+{"text": "minimize this window", "entities": ["minimize"], "id": "cmd122", "voice": "Tara", "rate": 175}
+{"text": "maximize the window", "entities": ["maximize"], "id": "cmd123", "voice": "Aman", "rate": 200}
+{"text": "close this window", "entities": ["window"], "id": "cmd124", "voice": "Rishi", "rate": 200}
+{"text": "move this window to the other display", "entities": ["display"], "id": "cmd125", "voice": "Tara", "rate": 200}
+{"text": "show me running apps", "entities": ["apps"], "id": "cmd126", "voice": "Aman", "rate": 150}
+{"text": "what is on my dock", "entities": ["dock"], "id": "cmd127", "voice": "Rishi", "rate": 150}
+{"text": "mute the microphone", "entities": ["microphone"], "id": "cmd128", "voice": "Tara", "rate": 150}
+{"text": "open downloads folder", "entities": ["downloads"], "id": "cmd129", "voice": "Aman", "rate": 175}
+{"text": "reveal that file in finder", "entities": ["finder"], "id": "cmd130", "voice": "Rishi", "rate": 175}
+{"text": "find the file named budget two thousand twenty six", "entities": ["budget"], "id": "cmd131", "voice": "Tara", "rate": 175}
+{"text": "open privacy settings for the camera", "entities": ["privacy", "camera"], "id": "cmd132", "voice": "Aman", "rate": 200}
+{"text": "change output device to airpods", "entities": ["airpods"], "id": "cmd133", "voice": "Rishi", "rate": 200}
+{"text": "switch the output to the headphones", "entities": ["headphones"], "id": "cmd134", "voice": "Tara", "rate": 200}
+{"text": "scroll down", "entities": ["scroll"], "id": "cmd135", "voice": "Aman", "rate": 150}
+{"text": "scroll up a little", "entities": ["scroll"], "id": "cmd136", "voice": "Rishi", "rate": 150}
+{"text": "click the blue button", "entities": ["blue"], "id": "cmd137", "voice": "Tara", "rate": 150}
+{"text": "type hello world", "entities": ["hello", "world"], "id": "cmd138", "voice": "Aman", "rate": 175}
+{"text": "press command shift four", "entities": ["command", "shift", "4"], "id": "cmd139", "voice": "Rishi", "rate": 175}
+{"text": "press control c", "entities": ["control"], "id": "cmd140", "voice": "Tara", "rate": 175}
+{"text": "undo that", "entities": ["undo"], "id": "cmd141", "voice": "Aman", "rate": 200}
+{"text": "cancel that", "entities": ["cancel"], "id": "cmd142", "voice": "Rishi", "rate": 200}
+{"text": "yes go ahead", "entities": ["yes"], "id": "cmd143", "voice": "Tara", "rate": 200}
+{"text": "no do not do that", "entities": ["no"], "id": "cmd144", "voice": "Aman", "rate": 150}
+{"text": "please open Slack", "entities": ["slack"], "id": "cmd145", "voice": "Rishi", "rate": 150}
+{"text": "please open Spotify", "entities": ["spotify"], "id": "cmd146", "voice": "Tara", "rate": 150}
+{"text": "please open Terminal", "entities": ["terminal"], "id": "cmd147", "voice": "Aman", "rate": 175}
+{"text": "please open Notes", "entities": ["notes"], "id": "cmd148", "voice": "Rishi", "rate": 175}
+{"text": "please open Calendar", "entities": ["calendar"], "id": "cmd149", "voice": "Tara", "rate": 175}
+{"text": "please open Finder", "entities": ["finder"], "id": "cmd150", "voice": "Aman", "rate": 200}
+{"text": "please open Zoom", "entities": ["zoom"], "id": "cmd151", "voice": "Rishi", "rate": 200}
+{"text": "please open Discord", "entities": ["discord"], "id": "cmd152", "voice": "Tara", "rate": 200}
+{"text": "please launch Mail", "entities": ["mail"], "id": "cmd153", "voice": "Aman", "rate": 150}
+{"text": "please launch Figma", "entities": ["figma"], "id": "cmd154", "voice": "Rishi", "rate": 150}
+{"text": "please launch Telegram", "entities": ["telegram"], "id": "cmd155", "voice": "Tara", "rate": 150}
+{"text": "please quit Discord", "entities": ["discord"], "id": "cmd156", "voice": "Aman", "rate": 175}
+{"text": "please quit Firefox", "entities": ["firefox"], "id": "cmd157", "voice": "Rishi", "rate": 175}
+{"text": "please quit Chrome", "entities": ["chrome"], "id": "cmd158", "voice": "Tara", "rate": 175}
+{"text": "please open the camera", "entities": ["camera"], "id": "cmd159", "voice": "Aman", "rate": 200}
+{"text": "please open camera", "entities": ["camera"], "id": "cmd160", "voice": "Rishi", "rate": 200}
+{"text": "hey can you lower the volume 15 percent", "entities": ["15", "volume"], "id": "cmd161", "voice": "Tara", "rate": 200}
+{"text": "hey can you lower the volume 20 percent", "entities": ["20", "volume"], "id": "cmd162", "voice": "Aman", "rate": 150}
+{"text": "hey can you decrease volume by 25 percent", "entities": ["25", "volume"], "id": "cmd163", "voice": "Rishi", "rate": 150}
+{"text": "hey can you turn the volume down by 30 percent", "entities": ["30", "volume"], "id": "cmd164", "voice": "Tara", "rate": 150}
+{"text": "hey can you decrease volume by 40 percent", "entities": ["40", "volume"], "id": "cmd165", "voice": "Aman", "rate": 175}
+{"text": "hey can you raise the volume 20 percent", "entities": ["20", "volume"], "id": "cmd166", "voice": "Rishi", "rate": 175}
+{"text": "hey can you increase volume by 25 percent", "entities": ["25", "volume"], "id": "cmd167", "voice": "Tara", "rate": 175}
+{"text": "hey can you raise the volume 30 percent", "entities": ["30", "volume"], "id": "cmd168", "voice": "Aman", "rate": 200}
+{"text": "hey can you increase volume by 40 percent", "entities": ["40", "volume"], "id": "cmd169", "voice": "Rishi", "rate": 200}
+{"text": "hey can you set the volume to 30 percent", "entities": ["30", "volume"], "id": "cmd170", "voice": "Tara", "rate": 200}
+{"text": "hey can you increase brightness by 20 percent", "entities": ["20", "brightness"], "id": "cmd171", "voice": "Aman", "rate": 150}
+{"text": "hey can you decrease brightness by 15 percent", "entities": ["15", "brightness"], "id": "cmd172", "voice": "Rishi", "rate": 150}
+{"text": "hey can you decrease brightness by 100 percent", "entities": ["100", "brightness"], "id": "cmd173", "voice": "Tara", "rate": 150}
+{"text": "hey can you decrease brightness by 25 percent", "entities": ["25", "brightness"], "id": "cmd174", "voice": "Aman", "rate": 175}
+{"text": "please open bluetooth settings", "entities": ["bluetooth"], "id": "cmd175", "voice": "Rishi", "rate": 175}
+{"text": "please open keyboard settings", "entities": ["keyboard"], "id": "cmd176", "voice": "Tara", "rate": 175}
+{"text": "please open notifications settings", "entities": ["notifications"], "id": "cmd177", "voice": "Aman", "rate": 200}
+{"text": "please open network settings", "entities": ["network"], "id": "cmd178", "voice": "Rishi", "rate": 200}
+{"text": "please open wallpaper settings", "entities": ["wallpaper"], "id": "cmd179", "voice": "Tara", "rate": 200}
+{"text": "please open a new tab", "entities": ["tab"], "id": "cmd180", "voice": "Aman", "rate": 150}
+{"text": "please open youtube dot com in a new tab", "entities": ["youtube"], "id": "cmd181", "voice": "Rishi", "rate": 150}
+{"text": "please open downloads folder", "entities": ["downloads"], "id": "cmd182", "voice": "Tara", "rate": 150}
+{"text": "please open privacy settings for the camera", "entities": ["privacy", "camera"], "id": "cmd183", "voice": "Aman", "rate": 175}

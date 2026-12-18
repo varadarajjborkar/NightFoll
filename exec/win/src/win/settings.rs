@@ -10,7 +10,7 @@ use windows::Win32::System::Power::SetSuspendState;
 use windows::Win32::System::Shutdown::LockWorkStation;
 
 pub fn settings_open(a: &Args) -> ToolResult {
-    let pane = a.get("pane").and_then(|v| v.as_str()).unwrap_or("");
+    let pane = a.get("pane").and_then(|v| v.as_str()).filter(|p| !p.trim().is_empty()).unwrap_or("general");
     let (id, uri, title) = match resolve_pane(pane) {
         PaneMatch::Found { id, uri, title } => (id, uri, title),
         PaneMatch::Ambiguous(c) => {

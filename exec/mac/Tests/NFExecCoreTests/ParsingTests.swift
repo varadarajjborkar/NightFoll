@@ -120,6 +120,17 @@ final class BrowserParseTests: XCTestCase {
         }
     }
 
+    func testRelativeTabs() throws {
+        XCTAssertEqual(try BrowserKit.relative(tabs, "next").index, 3)
+        XCTAssertEqual(try BrowserKit.relative(tabs, "previous").index, 1)
+        let last = tabs.map { BrowserKit.Tab(index: $0.index, title: $0.title, url: $0.url, active: $0.index == 4) }
+        XCTAssertEqual(try BrowserKit.relative(last, "next").index, 1)
+        let first = tabs.map { BrowserKit.Tab(index: $0.index, title: $0.title, url: $0.url, active: $0.index == 1) }
+        XCTAssertEqual(try BrowserKit.relative(first, "previous").index, 4)
+        XCTAssertThrowsError(try BrowserKit.relative([], "next"))
+        XCTAssertThrowsError(try BrowserKit.relative(tabs, "sideways"))
+    }
+
     func testNormalizeURL() throws {
         XCTAssertEqual(try BrowserKit.normalizeURL("youtube.com").absoluteString, "https://youtube.com")
         XCTAssertEqual(try BrowserKit.normalizeURL("https://a.b/c?d=1").absoluteString, "https://a.b/c?d=1")
@@ -206,5 +217,22 @@ final class MiscParseTests: XCTestCase {
                 XCTAssertEqual(r["error"]?.objectValue?["code"]?.stringValue, "unsupported", "\(name): \(r)")
             }
         }
+    }
+}
+
+final class ToggleStateTests: XCTestCase {
+    func testFocusAssertions() {
+        let on = #"{"data":[{"storeAssertionRecords":[{"assertionUUID":"x"}]}]}"#
+        let off = #"{"data":[{"storeAssertionRecords":[]}]}"#
+        XCTAssertEqual(ToggleState.parseFocusAssertions(Data(on.utf8)), true)
+        XCTAssertEqual(ToggleState.parseFocusAssertions(Data(off.utf8)), false)
+        XCTAssertNil(ToggleState.parseFocusAssertions(Data("not json".utf8)))
+    }
+
+    func testAirplane() {
+        XCTAssertEqual(ToggleState.airplane(wifi: false, bluetooth: false, restorePending: false), true)
+        XCTAssertEqual(ToggleState.airplane(wifi: true, bluetooth: false, restorePending: false), false)
+        XCTAssertEqual(ToggleState.airplane(wifi: true, bluetooth: true, restorePending: true), true)
+        XCTAssertNil(ToggleState.airplane(wifi: nil, bluetooth: false, restorePending: false))
     }
 }

@@ -6,6 +6,7 @@ Writes: suite.v1.jsonl, aliases.json, MANIFEST.json (in this directory).
 The same source always produces byte-identical output. No network, no model calls.
 """
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -18,11 +19,20 @@ import handwritten as H  # noqa: E402
 import lexicon as L  # noqa: E402
 from engine import Ctx, assign_splits, finalize, make_rng  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SPEC = json.loads((HERE.parent.parent / "spec" / "tools.json").read_text())
 RISK = {t["name"]: t["risk"] for t in SPEC["tools"]}
 SCHEMAS = {t["name"]: t["input_schema"] for t in SPEC["tools"]}
 SPEC_VERSION = SPEC["version"]
+
+
+# Families whose expectations changed with spec 0.2.0 (all dev). Rows of these and of the new
+# families carry suite_version 1.1.0; every other row keeps its 1.0.0 provenance byte for byte.
+REVISED = {"browser.tab_relative", "hand.query_state.a"}
+
+
+def row_version(family, new_fams):
+    return VERSION if family in new_fams or family in REVISED else "1.0.0"
 
 
 def norm_text(t):
@@ -103,32 +113,35 @@ def plan():
     for f in F.REGISTRY:
         if f["platform"] == "each":
             for plat, n in (("macos", (f["n"] + 1) // 2), ("windows", f["n"] // 2)):
-                units.append((f["name"], f["domain"], plat, n, f["fn"]))
+                units.append((f["name"], f["domain"], plat, n, f["fn"], f["dev_only"]))
         else:
-            units.append((f["name"], f["domain"], f["platform"], f["n"], f["fn"]))
+            units.append((f["name"], f["domain"], f["platform"], f["n"], f["fn"], f["dev_only"]))
     return units
 
 
 def main():
     units = plan()
     fam_rows = {}
-    for name, domain, plat, n, _ in units:
+    for name, domain, plat, n, _, _dev in units:
         d, tot = fam_rows.get(name, (domain, 0))
         fam_rows[name] = (domain, tot + n)
     for name, (domain, rows) in H.GROUPS.items():
         for half, part in hand_halves(name, rows):
             fam_rows[half] = (domain, len(part))
+    # families added after 1.0.0 are dev only and must not shift the 1.0.0 split assignment
+    new_fams = {u[0] for u in units if u[5]} | {h for n in H.NEW_GROUPS for h, _ in hand_halves(n, H.GROUPS[n][1])}
     forced = {"hand.user_trials.b", "hand.danger_route.b", "hand.context.b", "hand.query_state.b"}
-    splits = assign_splits({f: v for f, v in fam_rows.items() if f not in forced}, 0.165)
+    splits = assign_splits({f: v for f, v in fam_rows.items() if f not in forced and f not in new_fams}, 0.165)
     for f in forced:
         splits[f] = "test"
+    for f in new_fams:
+        splits[f] = "dev"
 
 
     rows, seen = [], {}
     # hand-written first so templates cannot steal their text
     hand = [(half, domain, part) for name, (domain, items) in sorted(H.GROUPS.items())
-            for half, part in hand_halves(name, items) for _ in [None]]
-    hand = [(half, H.GROUPS[half.rsplit(".", 1)[0]][0], part) for half, _d, part in hand]
+            for half, part in hand_halves(name, items)]
     for name, domain, items in hand:
         for i, (text, calls, opts) in enumerate(items):
             plat = opts.get("platform", "any")
@@ -137,11 +150,11 @@ def main():
             assert key not in seen, f"duplicate handwritten text {text}"
             seen[key] = name
             r["split"] = splits[name]
-            r["provenance"] = {"method": "hand", "generator": "evals/commands/handwritten.py", "family": name, "suite_version": VERSION}
+            r["provenance"] = {"method": "hand", "generator": "evals/commands/handwritten.py", "family": name, "suite_version": row_version(name, new_fams)}
             rows.append(r)
 
     skipped = {}
-    for name, domain, plat, n, fn in units:
+    for name, domain, plat, n, fn, _dev in units:
         split = splits[name]
         made, attempt = 0, 0
         while made < n and attempt < n * 80:
@@ -162,7 +175,7 @@ def main():
             r = build_row(name, domain, plat, text, calls, ctx, opts, idx)
             r["split"] = split
             r["provenance"] = {"method": "template", "generator": "evals/commands/families.py", "family": name,
-                               "seed": f"{name}/{plat}:{made}:{attempt - 1}", "suite_version": VERSION}
+                               "seed": f"{name}/{plat}:{made}:{attempt - 1}", "suite_version": row_version(name, new_fams)}
             rows.append(r)
             made += 1
         if made < n:
@@ -200,6 +213,7 @@ def main():
         "suite_version": VERSION,
         "spec_version": SPEC_VERSION,
         "rows": len(rows),
+        "test_split_sha256": hashlib.sha256("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows if r["split"] == "test").encode()).hexdigest(),
         "split_rows": count("split", rows),
         "split_families": {s: sum(1 for f, sp in splits.items() if sp == s) for s in ("dev", "test")},
         "domain_rows": count("domain", rows),

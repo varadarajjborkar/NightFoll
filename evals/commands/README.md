@@ -28,8 +28,12 @@ The 20% sealed `test` split is assigned by template family (a family is wholly d
 
 ## Conventions the planner must follow
 
-Listed in `evals/prompts/planner.v1.txt`: a default step of 10 points when no amount is given, `close APP` quits the app, `open settings` opens pane `general`, ambiguous or unsupported requests get a question and no call, and so on. These are labelled `convention` in the tags so a model that ignores the prompt can be diagnosed separately.
+Listed in `evals/prompts/planner.v1.txt`: a default step of 10 points when no amount is given, `close APP` quits the app, `open settings` calls `settings_open` with no pane (default `general`), next and previous tab are `browser_tab_switch` with `relative`, scroll follows the sign and unit convention in the spec (under 50 lines, 50 and up pixels), ambiguous or unsupported requests get a question and no call, and so on. These are labelled `convention` in the tags so a model that ignores the prompt can be diagnosed separately.
 
 ## Alias table
 
 `aliases.json` lists the spoken and recogniser-error variants of every app, browser and audio device. The scorer uses it so that `chrome`, `crome` and `Google Chrome` compare equal.
+
+## Suite 1.1.0 (spec 0.2.0)
+
+Rows for the new tools and behaviours (getters, relative tab moves, default settings pane, scroll units, read-then-verify plans) are in families marked `dev_only` in `families.py` and in `NEW_GROUPS` in `handwritten.py`; they are always `dev`, and the family-to-split assignment of 1.0.0 is computed without them. The sealed `test` split is byte-identical to 1.0.0 (`test_split_sha256` in `MANIFEST.json`, checked by a harness test). Two dev families changed expectations: `browser.tab_relative` (now `browser_tab_switch` relative instead of `ui_key`) and `hand.query_state.a` (`is bluetooth on` now calls `system_get_toggle`). Rows of new or revised families carry `suite_version` 1.1.0 in their provenance.

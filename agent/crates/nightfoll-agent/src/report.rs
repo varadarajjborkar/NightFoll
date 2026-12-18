@@ -33,6 +33,8 @@ pub struct ExecutedCall {
     pub summary: String,
     /// Error code when the tool failed.
     pub error_code: Option<String>,
+    /// The executor ran in dry-run mode: nothing was changed.
+    pub dry_run: bool,
     /// Wall time of the call in milliseconds.
     pub ms: f64,
 }
@@ -134,8 +136,13 @@ impl RequestReport {
                 None => "no result",
             };
             out.push_str(&format!(
-                "  {} {}  {}  {}  ({:.1} ms)\n",
-                c.tool, c.args, status, c.summary, c.ms
+                "  {} {}  {}{}  {}  ({:.1} ms)\n",
+                c.tool,
+                c.args,
+                status,
+                if c.dry_run { " (dry run)" } else { "" },
+                c.summary,
+                c.ms
             ));
         }
         for r in &self.refusals {

@@ -228,15 +228,77 @@ async fn next_tab_uses_the_frontmost_browser_or_defers() {
     // Frontmost is Finder in the default mock state: deferred to the planner.
     let r = say(&a, "next tab").await;
     assert_eq!(r.route, Route::Reply);
-    // Bring a browser to the front, then the fast path emits the chord.
+    // Bring a browser to the front, then the fast path emits a relative move.
     say(&a, "open Safari").await;
     let r = say(&a, "next tab").await;
     assert_eq!(r.route, Route::Fast, "{}", r.render());
-    assert_eq!(mock.calls().last().unwrap().name, "ui_key");
+    assert_eq!(mock.calls().last().unwrap().name, "browser_tab_switch");
     assert_eq!(
         mock.calls().last().unwrap().arguments,
-        json!({"chord": "ctrl+tab"})
+        json!({"relative": "next"})
     );
+    assert_eq!(mock.state().current_tab, 1);
+    say(&a, "previous tab").await;
+    say(&a, "previous tab").await;
+    assert_eq!(
+        mock.state().current_tab,
+        2,
+        "previous wraps to the last tab"
+    );
+}
+
+#[tokio::test]
+async fn state_questions_use_the_getters_and_change_nothing() {
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), None, Answer::No).await;
+    let before = mock.state();
+    let r = say(&a, "is dark mode on").await;
+    assert_eq!(r.route, Route::Fast, "{}", r.render());
+    assert_eq!(mock.calls().last().unwrap().name, "display_get_dark_mode");
+    assert_eq!(r.message, "Dark mode is off");
+    let r = say(&a, "what is the brightness").await;
+    assert_eq!(r.message, "Brightness is 60");
+    say(&a, "turn on wifi").await;
+    let r = say(&a, "is wifi on").await;
+    assert_eq!(r.message, "wifi is on");
+    assert_eq!(
+        mock.calls().last().unwrap().arguments,
+        json!({"feature": "wifi"})
+    );
+    let mut after = mock.state();
+    after.toggles = before.toggles.clone();
+    assert_eq!(before, after, "getters must not change state");
+}
+
+#[tokio::test]
+async fn dry_run_results_are_flagged_and_change_nothing() {
+    let mock = MockExecutor::with_config(MockConfig {
+        dry_run: true,
+        ..Default::default()
+    });
+    let a = agent_with(mock.clone(), None, Answer::No).await;
+    let r = say(&a, "turn the volume down 20%").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert!(r.calls[0].dry_run);
+    assert!(r.render().contains("(dry run)"));
+    assert_eq!(mock.state().volume, 50);
+    let r = say(&a, "what is the volume").await;
+    assert!(r.calls[0].dry_run, "reads in dry-run mode are flagged too");
+}
+
+#[tokio::test]
+async fn settings_open_without_a_pane_defaults_to_general() {
+    let mock = MockExecutor::new();
+    let model = MockOpenAi::start().await;
+    model.push(MockReply::ToolCalls(vec![(
+        "settings_open".into(),
+        json!({}),
+    )]));
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    let r = say(&a, "i want to tweak some stuff on this computer").await;
+    assert_eq!(r.route, Route::Planner, "{}", r.render());
+    assert!(r.succeeded(), "{}", r.render());
+    assert_eq!(mock.state().settings_pane.as_deref(), Some("general"));
 }
 
 #[tokio::test]
@@ -266,7 +328,7 @@ async fn hidden_tools_are_never_offered_or_matched() {
     let r = say(&a, "mute").await;
     assert_eq!(r.route, Route::Reply);
     let tools = model.requests()[0]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 46);
+    assert_eq!(tools.len(), 49);
 }
 
 #[tokio::test]

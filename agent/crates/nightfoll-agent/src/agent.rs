@@ -479,6 +479,7 @@ impl Agent {
                         ok: Some(outcome.ok),
                         summary: outcome.summary.clone(),
                         error_code: outcome.error.as_ref().map(|e| format!("{:?}", e.code)),
+                        dry_run: outcome.dry_run(),
                         ms,
                     });
                     let failed = !outcome.ok;
@@ -495,6 +496,7 @@ impl Agent {
                         ok: None,
                         summary: e.to_string(),
                         error_code: None,
+                        dry_run: false,
                         ms,
                     });
                     rep.route = if cancelled {

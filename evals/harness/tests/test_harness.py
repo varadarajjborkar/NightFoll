@@ -7,7 +7,7 @@ from nf_eval.mock import serve_in_thread
 from nf_eval.report import aggregate
 from nf_eval.runner import run, select_rows
 from nf_eval.score import score_case
-from nf_eval.spec import load_spec, load_suite, openai_tools
+from nf_eval.spec import SUITE_PATH, load_spec, load_suite, openai_tools
 
 SPEC = load_spec()
 SCHEMAS = {t["name"]: t["input_schema"] for t in SPEC["tools"]}
@@ -127,3 +127,71 @@ def test_cli_garbage_counts_invalid_json(tmp_path):
 
 def test_test_split_requires_ack(tmp_path):
     assert main(["--base-url", "http://127.0.0.1:1/v1", "--split", "test", "--out-dir", str(tmp_path)]) == 2
+
+
+SEALED_TEST_SHA256 = "38c9817e8a71837f666a0c063803ef57ade4f3307e1a87ae84dd4b4b194174c1"  # suite 1.0.0 test split
+NEW_IN_SPEC_020 = {"display_get_brightness", "display_get_dark_mode", "system_get_toggle"}
+
+
+def _check_args(tool, args):
+    sch = SCHEMAS[tool]
+    props = sch.get("properties", {})
+    for k, v in args.items():
+        assert k in props, f"{tool}: unknown arg {k}"
+        p = props[k]
+        if p.get("type") == "integer":
+            assert isinstance(v, int) and not isinstance(v, bool), f"{tool}.{k}"
+            assert p.get("minimum", v) <= v <= p.get("maximum", v), f"{tool}.{k}={v}"
+        if p.get("type") == "boolean":
+            assert isinstance(v, bool), f"{tool}.{k}"
+        if "enum" in p:
+            assert v in p["enum"], f"{tool}.{k}={v}"
+    for r in sch.get("required", []):
+        assert r in args, f"{tool}: missing {r}"
+
+
+def test_every_suite_call_exists_and_validates_against_the_spec():
+    for r in load_suite():
+        for c in r["calls"]:
+            assert c["tool"] in SCHEMAS, f"{r['id']}: {c['tool']} is not in the spec"
+            _check_args(c["tool"], c["args"])
+
+
+def test_spec_version_matches_manifest():
+    manifest = json.loads((SUITE_PATH.parent / "MANIFEST.json").read_text())
+    assert manifest["spec_version"] == SPEC["version"] == "0.2.0"
+    assert manifest["tools_uncovered"] == []
+
+
+def test_sealed_test_split_is_unchanged_and_new_rows_are_dev_only():
+    import hashlib
+    suite = load_suite()
+    digest = hashlib.sha256("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in suite if r["split"] == "test").encode()).hexdigest()
+    assert digest == SEALED_TEST_SHA256, "the sealed test split changed"
+    for r in suite:
+        if r["provenance"]["suite_version"] != "1.0.0":
+            assert r["split"] == "dev", f"{r['id']} is new or revised and must be dev"
+        if {c["tool"] for c in r["calls"]} & NEW_IN_SPEC_020:
+            assert r["split"] == "dev"
+            assert r["provenance"]["suite_version"] == "1.1.0"
+
+
+def test_new_behaviours_have_rows():
+    suite = load_suite()
+    calls = [(c["tool"], c["args"]) for r in suite for c in r["calls"]]
+    assert ("browser_tab_switch", {"relative": "next"}) in calls
+    assert ("browser_tab_switch", {"relative": "previous"}) in calls
+    assert ("settings_open", {}) in calls
+    assert any(t == "ui_scroll" and abs(a.get("dy", 0)) >= 50 for t, a in calls)
+    assert any(t == "ui_scroll" and "dx" in a for t, a in calls)
+    assert any(t == "system_get_toggle" and a == {} for t, a in calls)
+    assert any(t == "system_get_toggle" and a.get("feature") for t, a in calls)
+
+
+def test_readonly_getters_are_not_counted_as_wrong_actions():
+    from nf_eval.spec import READONLY
+    assert NEW_IN_SPEC_020 <= READONLY
+    exp = row([{"tool": "audio_set_volume", "args": {"percent": 30}}])
+    got = [{"tool": "audio_set_volume", "args": {"percent": 30}}, {"tool": "display_get_brightness", "args": {}}]
+    s = score_case(exp, got, SCHEMAS, RISK)
+    assert not s.get("wrong_action")

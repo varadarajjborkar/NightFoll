@@ -146,6 +146,11 @@ fn urls(s: &Session) -> Vec<Option<String>> {
 
 /// Which tabs the caller means: by index, by text, or None for "the current one".
 fn target_tabs(s: &Session, a: &Args) -> Result<Option<Vec<usize>>, ToolError> {
+    if let Some(dir) = arg_str(a, "relative") {
+        let pos = known::relative_index(active_index(s), s.tabs.len(), dir)
+            .ok_or_else(|| ToolError::not_found("the browser window has no tabs to move between"))?;
+        return Ok(Some(vec![pos]));
+    }
     if let Some(i) = arg_i64(a, "index") {
         let pos = known::resolve_index(i, s.tabs.len()).ok_or_else(|| {
             ToolError::not_found(format!("there is no tab {i}; the window has {} tabs", s.tabs.len()))
@@ -193,8 +198,12 @@ fn wait_active(browser: Option<&str>, want_title: &str) -> bool {
 
 pub fn tab_switch(a: &Args) -> ToolResult {
     let b = arg_str(a, "browser");
+    let given = ["index", "match", "relative"].iter().filter(|k| a.contains_key(**k)).count();
+    if given > 1 {
+        return Err(ToolError::failed("give only one of index, match and relative"));
+    }
     let s = read_session(b)?;
-    let hits = target_tabs(&s, a)?.ok_or_else(|| ToolError::failed("give index or match to say which tab"))?;
+    let hits = target_tabs(&s, a)?.ok_or_else(|| ToolError::failed("give index, match or relative (next or previous) to say which tab"))?;
     if hits.len() > 1 {
         let c: Vec<String> = hits.iter().map(|&i| format!("{}: {}", i + 1, s.tabs[i].title)).collect();
         return Err(ToolError::ambiguous("several tabs match; give an index").with("candidates", json!(c)));

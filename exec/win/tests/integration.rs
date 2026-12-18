@@ -147,6 +147,30 @@ fn brightness_round_trip() {
     assert_eq!(r["previous_percent"].as_i64().unwrap(), p0);
 }
 
+/// Read-only: the getters change nothing, so they run without a restore step.
+#[test]
+fn state_getters_report_readable_state() {
+    if !live() {
+        return;
+    }
+    let _g = lock();
+    let d = ok("display_get_dark_mode", json!({}));
+    assert!(d["dark_mode"].is_boolean(), "{d}");
+    let t = ok("system_get_toggle", json!({}));
+    for f in ["wifi", "bluetooth", "do_not_disturb", "airplane_mode"] {
+        assert!(t["toggles"].get(f).is_some(), "toggles lacks {f}: {t}");
+    }
+    let one = ok("system_get_toggle", json!({"feature": "do_not_disturb"}));
+    assert_eq!(one["enabled"], t["toggles"]["do_not_disturb"]);
+    let b = call("display_get_brightness", json!({}));
+    if b["ok"] == true {
+        let p = b["brightness"].as_i64().unwrap();
+        assert!((0..=100).contains(&p));
+    } else {
+        assert_eq!(b["error"]["code"], "unsupported");
+    }
+}
+
 #[test]
 fn night_light_round_trip() {
     if !live() {
@@ -331,6 +355,16 @@ fn browser_tabs_round_trip() {
     ok("browser_tab_switch", json!({"browser": "edge", "index": 1}));
     let l = ok("browser_tab_list", json!({"browser": "edge"}));
     assert_eq!(l["tabs"][0]["active"], true);
+    ok("browser_tab_switch", json!({"browser": "edge", "relative": "next"}));
+    let l = ok("browser_tab_list", json!({"browser": "edge"}));
+    assert_eq!(l["tabs"][1]["active"], true);
+    ok("browser_tab_switch", json!({"browser": "edge", "relative": "next"}));
+    let l = ok("browser_tab_list", json!({"browser": "edge"}));
+    assert_eq!(l["tabs"][0]["active"], true, "next wraps to the first tab");
+    ok("browser_tab_switch", json!({"browser": "edge", "relative": "previous"}));
+    let l = ok("browser_tab_list", json!({"browser": "edge"}));
+    assert_eq!(l["tabs"][1]["active"], true, "previous wraps to the last tab");
+    ok("browser_tab_switch", json!({"browser": "edge", "index": 1}));
     ok("browser_reload", json!({"browser": "edge"}));
     let r = ok("browser_tab_close", json!({"browser": "edge", "index": -1}));
     assert_eq!(r["tabs_left"], 1);

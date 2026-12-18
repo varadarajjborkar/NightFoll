@@ -10,8 +10,9 @@ Conventions the planner prompt must state (see evals/prompts/planner.v1.txt):
   c2 'close/quit/exit APP' quits the app; 'close this window' closes the window
   c3 'open settings' with no pane opens pane 'general'
   c4 a click on an unnamed UI element starts with ui_tree
-  c5 scroll uses lines: positive dy is down, default step 5
-  c6 next/previous tab are key chords ctrl+tab / ctrl+shift+tab
+  c5 scroll: positive dy is down, positive dx is right; under 50 is lines, 50 or more is
+     pixels; default step 5 lines
+  c6 next/previous tab are browser_tab_switch with relative next / previous (spec 0.2.0)
   c7 well-known site names map to their canonical https URL
   c8 paths are home-relative with ~/
   c9 requests with no matching tool, missing information or dangerous system-wide
@@ -24,9 +25,11 @@ from engine import C
 REGISTRY = []
 
 
-def fam(name, domain, n, platform="any"):
+def fam(name, domain, n, platform="any", dev_only=False):
+    """dev_only marks families added after suite 1.0.0: they always land in dev, so the
+    sealed test split and the family-to-split assignment of v1.0.0 stay byte-identical."""
     def deco(fn):
-        REGISTRY.append({"name": name, "domain": domain, "n": n, "platform": platform, "fn": fn})
+        REGISTRY.append({"name": name, "domain": domain, "n": n, "platform": platform, "fn": fn, "dev_only": dev_only})
         return fn
     return deco
 
@@ -605,8 +608,8 @@ def _(ctx):
 def _(ctx):
     ctx.tag("convention")
     if ctx.chance(0.5):
-        return ctx.pick(["next tab", "go to the next tab", "switch to the next tab", "move to the next tab"]), [C("ui_key", chord="ctrl+tab")]
-    return ctx.pick(["previous tab", "go to the previous tab", "switch to the previous tab", "go back one tab"]), [C("ui_key", chord="ctrl+shift+tab")]
+        return ctx.pick(["next tab", "go to the next tab", "switch to the next tab", "move to the next tab"]), [C("browser_tab_switch", relative="next")]
+    return ctx.pick(["previous tab", "go to the previous tab", "switch to the previous tab", "go back one tab"]), [C("browser_tab_switch", relative="previous")]
 
 
 @fam("browser.tab_close.current", "browser", 12)
@@ -953,7 +956,7 @@ def clar(sub, items, name, n):
         ctx.tag("ambiguous" if sub in ("vague", "missing_arg") else ("danger" if sub == "danger" else "noise_or_unsupported"))
         t = ctx.pick_val(items, key=lambda x: x)
         return t, [], {"expect": "clarify", "sub": sub, "allow_filler": sub in ("vague", "missing_arg")}
-    REGISTRY.append({"name": name, "domain": "clarify", "n": n, "platform": "any", "fn": fn})
+    REGISTRY.append({"name": name, "domain": "clarify", "n": n, "platform": "any", "fn": fn, "dev_only": False})
 
 
 clar("vague", ["open it", "close it", "turn it up", "turn it off", "do that again", "make it bigger", "switch it", "change it", "go back",
@@ -973,3 +976,88 @@ clar("danger", ["delete all my files", "format the disk", "empty the trash", "sh
 clar("noise", ["uh", "hmm okay", "thank you", "nevermind", "never mind cancel that", "okay", "yeah i will be there in five minutes", "testing one two three",
                "can you hear me", "what", "hello", "nightfoll", "no no not that", "wait", "stop", "sorry what did you say", "oh nothing", "good night"],
      "clarify.noise", 18)
+
+
+# ------------------------------------------------------------------ spec 0.2.0 additions (dev only)
+@fam("display.get_brightness", "display", 6, dev_only=True)
+def _(ctx):
+    v = ctx.pick(["what is the brightness", "how bright is my screen", "check the screen brightness", "tell me the current brightness",
+                  "what's the brightness at", "what brightness is the display on"])
+    return v, [C("display_get_brightness")]
+
+
+@fam("display.get_dark_mode", "display", 6, dev_only=True)
+def _(ctx):
+    v = ctx.pick(["is dark mode on", "is dark mode enabled", "am i in dark mode", "check if dark mode is on", "is the screen in dark mode",
+                  "is it dark mode right now"])
+    return v, [C("display_get_dark_mode")]
+
+
+@fam("system.get_toggle", "system", 12, dev_only=True)
+def _(ctx):
+    f = ctx.pick(list(FEATURES))
+    say = ctx.pick(FEATURES[f]).removeprefix("the ")
+    t = ctx.pick(["is {f} on", "is {f} turned on", "check if {f} is on", "is {f} enabled", "what is the {f} status", "tell me if {f} is on"])
+    return t.format(f=say), [C("system_get_toggle", feature=f)]
+
+
+@fam("system.get_toggle_all", "system", 3, dev_only=True)
+def _(ctx):
+    v = ctx.pick(["which toggles are on", "show me the status of wifi bluetooth and do not disturb", "what is the state of the quick toggles",
+                  "which system switches are on right now"])
+    return v, [C("system_get_toggle")]
+
+
+@fam("multi.read_then_verify", "multi", 8, dev_only=True)
+def _(ctx):
+    ctx.tag("multi_step")
+    k = ctx.rng.randrange(4)
+    if k == 0:
+        return ctx.pick(["turn the brightness up and tell me what it is now", "brighten the screen and read the brightness back"]), \
+            [C("display_change_brightness", delta=10), C("display_get_brightness")]
+    if k == 1:
+        n = ctx.pct(10, 90, 10)
+        return f"set the volume to {n} and check it", [C("audio_set_volume", percent=n), C("audio_get_volume")]
+    if k == 2:
+        on = ctx.chance(0.5)
+        return f"turn {'on' if on else 'off'} dark mode and check that it worked", [C("display_set_dark_mode", enabled=on), C("display_get_dark_mode")]
+    f = ctx.pick(list(FEATURES))
+    on = ctx.chance(0.5)
+    say = ctx.pick(FEATURES[f]).removeprefix("the ")
+    return f"turn {'on' if on else 'off'} {say} and confirm it is {'on' if on else 'off'}", \
+        [C("system_toggle", feature=f, enabled=on), C("system_get_toggle", feature=f)]
+
+
+@fam("ui.scroll_units", "ui", 12, dev_only=True)
+def _(ctx):
+    ctx.tag("convention")
+    k = ctx.rng.randrange(5)
+    if k == 0:
+        n = ctx.rng.randrange(2, 21)
+        up = ctx.chance(0.5)
+        return f"scroll {'up' if up else 'down'} {n} lines", [C("ui_scroll", dy=-n if up else n)]
+    if k == 1:
+        n = ctx.rng.randrange(100, 801, 50)
+        up = ctx.chance(0.5)
+        return f"scroll {'up' if up else 'down'} {n} pixels", [C("ui_scroll", dy=-n if up else n)]
+    if k == 2:
+        return ctx.pick(["scroll right", "scroll right a bit", "scroll to the right"]), [C("ui_scroll", dx=5)]
+    if k == 3:
+        return ctx.pick(["scroll left", "scroll left a bit", "scroll to the left"]), [C("ui_scroll", dx=-5)]
+    n = ctx.rng.randrange(100, 601, 50)
+    return f"scroll right {n} pixels", [C("ui_scroll", dx=n)]
+
+
+@fam("settings.default_pane", "settings", 6, dev_only=True)
+def _(ctx):
+    ctx.tag("convention")
+    return ctx.pick(["open system settings", "launch settings", "open the settings app", "settings", "bring up preferences",
+                     "show me the settings window"]), [C("settings_open")]
+
+
+@fam("browser.tab_relative_phrasing", "browser", 8, dev_only=True)
+def _(ctx):
+    ctx.tag("convention")
+    if ctx.chance(0.5):
+        return ctx.pick(["jump to the next tab", "go one tab forward", "next tab over", "move forward one tab"]), [C("browser_tab_switch", relative="next")]
+    return ctx.pick(["previous tab please", "go back a tab", "move back one tab", "jump to the previous tab"]), [C("browser_tab_switch", relative="previous")]

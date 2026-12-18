@@ -79,6 +79,9 @@ pub struct MockConfig {
     pub omit_annotations: bool,
     /// Return outcomes only as text content, not `structuredContent`.
     pub text_only_results: bool,
+    /// Dry-run mode (spec 0.2.0): state-changing tools change nothing and
+    /// every result carries `dry_run: true`.
+    pub dry_run: bool,
 }
 
 impl Default for MockConfig {
@@ -90,6 +93,7 @@ impl Default for MockConfig {
             crash_on_call: None,
             omit_annotations: false,
             text_only_results: false,
+            dry_run: false,
         }
     }
 }
@@ -264,7 +268,14 @@ impl MockExecutor {
         if let Some(d) = self.cfg.delays.get(&name) {
             tokio::time::sleep(*d).await;
         }
-        let outcome = self.run_tool(&name, &args);
+        let mut outcome = if self.cfg.dry_run && !self.is_read_only(&name) {
+            ToolOutcome::success(format!("Dry run: would run {name}"))
+        } else {
+            self.run_tool(&name, &args)
+        };
+        if self.cfg.dry_run {
+            outcome.data.insert("dry_run".into(), json!(true));
+        }
         let v = outcome.to_value();
         let mut result = json!({
             "content": [{"type": "text", "text": v.to_string()}],
@@ -274,6 +285,10 @@ impl MockExecutor {
             result["structuredContent"] = v;
         }
         Ok(result)
+    }
+
+    fn is_read_only(&self, name: &str) -> bool {
+        name.contains("_get_") || name.ends_with("_list") || name == "app_list_running"
     }
 
     fn run_tool(&self, name: &str, a: &Value) -> ToolOutcome {
@@ -363,13 +378,59 @@ impl MockExecutor {
                 s.locked = true;
                 ToolOutcome::success("Screen locked")
             }
-            "settings_open" => match string("pane") {
-                Some(p) => {
-                    s.settings_pane = Some(p.clone());
-                    ToolOutcome::success(format!("Opened {p} settings"))
+            "settings_open" => {
+                // spec 0.2.0: the pane defaults to "general"
+                let p = string("pane").unwrap_or_else(|| "general".into());
+                s.settings_pane = Some(p.clone());
+                ToolOutcome::success(format!("Opened {p} settings"))
+            }
+            "display_get_brightness" => data(
+                ToolOutcome::success(format!("Brightness is {}", s.brightness)),
+                "brightness",
+                json!(s.brightness),
+            ),
+            "display_get_dark_mode" => data(
+                ToolOutcome::success(if s.dark_mode {
+                    "Dark mode is on"
+                } else {
+                    "Dark mode is off"
+                }),
+                "dark_mode",
+                json!(s.dark_mode),
+            ),
+            "system_get_toggle" => {
+                const FEATURES: [&str; 4] =
+                    ["wifi", "bluetooth", "do_not_disturb", "airplane_mode"];
+                let state = |f: &str| s.toggles.get(f).copied().unwrap_or(false);
+                match string("feature") {
+                    Some(f) => {
+                        let on = state(&f);
+                        data(
+                            data(
+                                ToolOutcome::success(format!(
+                                    "{f} is {}",
+                                    if on { "on" } else { "off" }
+                                )),
+                                "enabled",
+                                json!(on),
+                            ),
+                            "toggles",
+                            json!({ f: on }),
+                        )
+                    }
+                    None => {
+                        let all: serde_json::Map<String, Value> = FEATURES
+                            .iter()
+                            .map(|f| (f.to_string(), json!(state(f))))
+                            .collect();
+                        data(
+                            ToolOutcome::success("Toggle states read"),
+                            "toggles",
+                            Value::Object(all),
+                        )
+                    }
                 }
-                None => bad("pane required"),
-            },
+            }
             "app_open" | "app_focus" => match string("app") {
                 Some(app) => {
                     s.running.retain(|r| !r.eq_ignore_ascii_case(&app));
@@ -441,6 +502,19 @@ impl MockExecutor {
             ),
             "browser_tab_switch" => {
                 let n = s.tabs.len() as i64;
+                if let Some(rel) = string("relative") {
+                    if n == 0 {
+                        return ToolOutcome::failure(ErrorCode::NotFound, "no tabs");
+                    }
+                    let cur = s.current_tab as i64;
+                    let idx = match rel.as_str() {
+                        "next" => (cur + 1) % n,
+                        "previous" => (cur + n - 1) % n,
+                        _ => return bad("relative must be next or previous"),
+                    };
+                    s.current_tab = idx as usize;
+                    return ToolOutcome::success(format!("Switched to tab {}", idx + 1));
+                }
                 if let Some(i) = int("index") {
                     let idx = if i > 0 { i - 1 } else { n + i };
                     if (0..n).contains(&idx) {

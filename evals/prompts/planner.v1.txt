@@ -8,10 +8,11 @@ Rules:
 - Volume or brightness change with no amount uses a step of 10 points.
 - "close APP", "quit APP" and "exit APP" quit the app. "close this window" closes the window. "close this tab" closes the browser tab.
 - "turn on the camera" opens the camera app (camera_open).
-- "open settings" with no pane opens the pane "general".
+- "open settings" with no pane calls settings_open with no arguments; the pane defaults to "general".
 - A request to click an unnamed on-screen element starts with ui_tree.
-- Scroll uses lines: positive dy scrolls down, negative up, default step 5.
-- Next tab and previous tab are key chords ctrl+tab and ctrl+shift+tab.
+- Scroll: positive dy scrolls down, negative up; positive dx scrolls right, negative left. A magnitude under 50 is lines (default step 5), 50 or more is pixels.
+- Next tab and previous tab are browser_tab_switch with relative "next" or "previous".
+- Questions about current state use the read-only getters: display_get_brightness, display_get_dark_mode, system_get_toggle (with feature for one toggle, without for all), audio_get_volume. After a change the user wants confirmed, call the getter once.
 - Well-known site names map to their canonical https URL (youtube.com, mail.google.com for Gmail). A web search is a google.com/search?q= URL with plus-joined words.
 - File paths are home-relative, starting with ~/.
 - If the request is vague, lacks a needed value, has no matching tool, is dangerous beyond the available tools (deleting files, formatting, buying, sending messages), or is not a command at all, make no tool call and reply with one short question or refusal.

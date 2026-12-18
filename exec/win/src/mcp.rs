@@ -129,7 +129,22 @@ impl Server {
         let started = std::time::Instant::now();
         let outcome = match schema::validate(&args, &def.input_schema) {
             Err(m) => Err(ToolError::failed(format!("invalid arguments for {name}: {m}"))),
-            Ok(norm) => self.run_with_timeout(name, norm),
+            Ok(norm) => {
+                let dry = crate::tools::dry_run();
+                let res = if dry && !crate::tools::is_read_only(name) {
+                    Ok(Out::new(format!("Dry run: would run {name}."))
+                        .with("tool", name)
+                        .with("arguments", Value::Object(norm)))
+                } else {
+                    self.run_with_timeout(name, norm)
+                };
+                // spec 0.2.0: every result of a dry-run executor says so
+                match res {
+                    Ok(o) if dry => Ok(o.with("dry_run", true)),
+                    Err(e) if dry => Err(e.with("dry_run", true)),
+                    other => other,
+                }
+            }
         };
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(render(outcome, elapsed_ms))
@@ -281,6 +296,29 @@ mod tests {
         let r = call(&s, r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"audio_set_volume","arguments":{"percent":150}}}"#);
         assert_eq!(r["result"]["isError"], true);
         assert_eq!(r["result"]["structuredContent"]["error"]["code"], "failed");
+    }
+
+    #[test]
+    fn settings_open_pane_defaults_to_general() {
+        let s = server();
+        let r = call(&s, r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"settings_open","arguments":{}}}"#);
+        assert_eq!(r["result"]["isError"], false);
+        assert_eq!(r["result"]["structuredContent"]["args"]["pane"], "general");
+    }
+
+    #[test]
+    fn new_getters_and_relative_tab_arguments_validate() {
+        let s = server();
+        for name in ["display_get_brightness", "display_get_dark_mode", "system_get_toggle"] {
+            let line = format!(r#"{{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{{"name":"{name}","arguments":{{}}}}}}"#);
+            assert_eq!(call(&s, &line)["result"]["isError"], false, "{name}");
+        }
+        let r = call(&s, r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"system_get_toggle","arguments":{"feature":"lasers"}}}"#);
+        assert_eq!(r["result"]["isError"], true);
+        let r = call(&s, r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"browser_tab_switch","arguments":{"relative":"next"}}}"#);
+        assert_eq!(r["result"]["structuredContent"]["args"]["relative"], "next");
+        let r = call(&s, r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"browser_tab_switch","arguments":{"relative":"sideways"}}}"#);
+        assert_eq!(r["result"]["isError"], true);
     }
 
     #[test]

@@ -58,6 +58,41 @@ final class SpecTests: XCTestCase {
         }
     }
 
+    func testSpecVersionAndNewContract() throws {
+        let repo = try TestEnv.specJSON()
+        XCTAssertEqual(repo["version"]?.stringValue, "0.2.0")
+        XCTAssertEqual(Spec.version, "0.2.0")
+        XCTAssertNotNil(repo["result_shape"]?.objectValue?["dry_run"])
+    }
+
+    func testNewToolsAndDefaultsInDryRun() async throws {
+        let reg = TestEnv.registry()
+        let pane = await TestEnv.call(reg, "settings_open")
+        XCTAssertEqual(pane["ok"]?.boolValue, true)
+        XCTAssertEqual(pane["pane"]?.stringValue, "general")
+        XCTAssertEqual(pane["dry_run"]?.boolValue, true)
+
+        let dark = await TestEnv.call(reg, "display_get_dark_mode")
+        XCTAssertEqual(dark["ok"]?.boolValue, true)
+        XCTAssertNotNil(dark["dark_mode"]?.boolValue)
+
+        let all = await TestEnv.call(reg, "system_get_toggle")
+        XCTAssertEqual(all["ok"]?.boolValue, true)
+        XCTAssertEqual(Set(all["toggles"]?.objectValue?.keys.map { $0 } ?? []), Set(ToggleState.features))
+
+        let bad = await TestEnv.call(reg, "system_get_toggle", ["feature": .string("lasers")])
+        XCTAssertEqual(bad["ok"]?.boolValue, false)
+
+        let both = await TestEnv.call(reg, "browser_tab_switch", ["index": .int(1), "relative": .string("next")])
+        XCTAssertEqual(both["ok"]?.boolValue, false)
+        let badRel = await TestEnv.call(reg, "browser_tab_switch", ["relative": .string("sideways")])
+        XCTAssertEqual(badRel["ok"]?.boolValue, false)
+
+        let live = TestEnv.registry(dry: false)
+        let r = await TestEnv.call(live, "display_get_dark_mode")
+        XCTAssertNil(r["dry_run"], "dry_run only appears in dry-run mode")
+    }
+
     func testPermissionDeniedNamesThePermission() async throws {
         let reg = TestEnv.registry(dry: false)
         if !PermissionProbe.accessibility {

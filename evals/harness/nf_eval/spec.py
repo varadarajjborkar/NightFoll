@@ -12,6 +12,7 @@ PROMPT_PATH = ROOT / "evals" / "prompts" / "planner.v1.txt"
 READONLY = {
     "app_list_running", "audio_get_volume", "dock_list", "window_list", "browser_tab_list",
     "file_search", "ui_tree", "screen_capture",
+    "display_get_brightness", "display_get_dark_mode", "system_get_toggle",
 }
 
 

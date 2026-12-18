@@ -810,14 +810,124 @@ fn tabs_and_browser() {
 }
 
 #[test]
+fn state_getters_answer_questions_without_acting() {
+    expect_one(&[
+        (
+            "what is the brightness",
+            "display_get_brightness",
+            json!({}),
+        ),
+        (
+            "whats the screen brightness",
+            "display_get_brightness",
+            json!({}),
+        ),
+        (
+            "check the brightness level",
+            "display_get_brightness",
+            json!({}),
+        ),
+        (
+            "how bright is my screen",
+            "display_get_brightness",
+            json!({}),
+        ),
+        ("is dark mode on", "display_get_dark_mode", json!({})),
+        (
+            "is the dark mode enabled",
+            "display_get_dark_mode",
+            json!({}),
+        ),
+        ("is dark mode off", "display_get_dark_mode", json!({})),
+        (
+            "check if dark mode is on",
+            "display_get_dark_mode",
+            json!({}),
+        ),
+        ("am i in dark mode", "display_get_dark_mode", json!({})),
+        (
+            "is wifi on",
+            "system_get_toggle",
+            json!({"feature": "wifi"}),
+        ),
+        (
+            "is the bluetooth off",
+            "system_get_toggle",
+            json!({"feature": "bluetooth"}),
+        ),
+        (
+            "is do not disturb on",
+            "system_get_toggle",
+            json!({"feature": "do_not_disturb"}),
+        ),
+        (
+            "is dnd turned on",
+            "system_get_toggle",
+            json!({"feature": "do_not_disturb"}),
+        ),
+        (
+            "is airplane mode on",
+            "system_get_toggle",
+            json!({"feature": "airplane_mode"}),
+        ),
+        (
+            "check if bluetooth is on",
+            "system_get_toggle",
+            json!({"feature": "bluetooth"}),
+        ),
+        (
+            "what is the status of wifi",
+            "system_get_toggle",
+            json!({"feature": "wifi"}),
+        ),
+    ]);
+    // the setters keep their own rules
+    expect_one(&[
+        (
+            "turn on wifi",
+            "system_toggle",
+            json!({"feature": "wifi", "enabled": true}),
+        ),
+        (
+            "wifi off",
+            "system_toggle",
+            json!({"feature": "wifi", "enabled": false}),
+        ),
+        (
+            "turn on dark mode",
+            "display_set_dark_mode",
+            json!({"enabled": true}),
+        ),
+        (
+            "brightness 40",
+            "display_set_brightness",
+            json!({"percent": 40}),
+        ),
+    ]);
+    // not exact questions: left to the planner
+    expect_defer(&[
+        "is it dark",
+        "is the wifi fast",
+        "is wifi",
+        "how is the brightness doing today",
+    ]);
+}
+
+#[test]
 fn next_and_previous_tab_need_a_browser_in_front() {
     assert_eq!(
         calls_in("next tab", &ctx_browser()).unwrap(),
-        vec![("ui_key".to_string(), json!({"chord": "ctrl+tab"}))]
+        vec![(
+            "browser_tab_switch".to_string(),
+            json!({"relative": "next"})
+        )]
     );
     assert_eq!(
         calls_in("go to the previous tab", &ctx_browser()).unwrap(),
-        vec![("ui_key".to_string(), json!({"chord": "ctrl+shift+tab"}))]
+        vec![(
+            "browser_tab_switch".to_string(),
+            json!({"relative": "previous"})
+        )]
     );
     assert_eq!(
         reason("next tab", &FastContext::default()),
@@ -1177,6 +1287,10 @@ fn all_outputs_validate_against_the_spec_schema() {
         "remove Slack from the dock",
         "add Notes to the dock",
         "set the volume to max",
+        "what is the brightness",
+        "is dark mode on",
+        "is wifi on",
+        "is airplane mode on",
     ];
     for p in phrases {
         let m = fp().decide(p, &FastContext::default());

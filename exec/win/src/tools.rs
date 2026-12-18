@@ -71,7 +71,54 @@ pub fn arg_bool(a: &Args, k: &str) -> Option<bool> {
     a.get(k).and_then(|v| v.as_bool())
 }
 
+/// Tools that only read state. In dry-run mode they still run; every other
+/// tool is answered with a description of what it would do.
+pub fn is_read_only(name: &str) -> bool {
+    name.contains("_get_")
+        || name.ends_with("_list")
+        || matches!(
+            name,
+            "app_list_running" | "file_search" | "ui_tree" | "screen_capture"
+        )
+}
+
 /// True when destructive power actions (lock, sleep) must only be simulated.
 pub fn dry_run() -> bool {
     std::env::var("NF_EXEC_DRY_RUN").map(|v| v != "0" && !v.is_empty()).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_read_only;
+
+    #[test]
+    fn read_only_tools_are_classified() {
+        for n in [
+            "audio_get_volume",
+            "display_get_brightness",
+            "display_get_dark_mode",
+            "system_get_toggle",
+            "dock_list",
+            "window_list",
+            "browser_tab_list",
+            "app_list_running",
+            "file_search",
+            "ui_tree",
+            "screen_capture",
+        ] {
+            assert!(is_read_only(n), "{n}");
+        }
+        for n in [
+            "audio_set_volume",
+            "display_set_dark_mode",
+            "system_toggle",
+            "system_lock",
+            "browser_tab_switch",
+            "ui_click",
+            "dock_remove",
+            "system_screenshot",
+        ] {
+            assert!(!is_read_only(n), "{n}");
+        }
+    }
 }

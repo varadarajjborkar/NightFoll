@@ -25,8 +25,10 @@ public final class ToolRegistry: @unchecked Sendable {
     /// Runs a tool and returns the JSON result object (always has `ok` and `summary`).
     public func run(name: String, arguments: [String: Value]?) async -> (result: Value, images: [ToolImage]) {
         let started = nowMs()
+        let dryRun = config.dryRun
         func finish(_ v: [String: Value], _ images: [ToolImage] = []) -> (Value, [ToolImage]) {
             var v = v
+            if dryRun { v["dry_run"] = .bool(true) }
             v["elapsed_ms"] = .double((nowMs() - started).rounded())
             return (.object(v), images)
         }

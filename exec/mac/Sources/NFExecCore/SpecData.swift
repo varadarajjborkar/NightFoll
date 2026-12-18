@@ -2,7 +2,7 @@
 enum SpecData {
     static let json = #"""
 {
- "version": "0.1.0",
+ "version": "0.2.0",
  "error_codes": [
   "not_found",
   "ambiguous",
@@ -14,6 +14,7 @@ enum SpecData {
  "result_shape": {
   "ok": "boolean",
   "summary": "one short sentence",
+  "dry_run": "optional boolean; true when the executor ran in dry-run mode and reported what it would do instead of acting",
   "error": {
    "code": "one of error_codes",
    "message": "string"
@@ -291,6 +292,22 @@ enum SpecData {
    }
   },
   {
+   "name": "display_get_brightness",
+   "description": "Get built-in display brightness as a percentage (field brightness). Read-only.",
+   "risk": "safe",
+   "platforms": [
+    "macos",
+    "windows"
+   ],
+   "idempotent": true,
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "display_set_dark_mode",
    "description": "Turn system dark mode on or off.",
    "risk": "safe",
@@ -309,6 +326,22 @@ enum SpecData {
     "required": [
      "enabled"
     ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "display_get_dark_mode",
+   "description": "Get whether system dark mode is on (field dark_mode). Read-only.",
+   "risk": "safe",
+   "platforms": [
+    "macos",
+    "windows"
+   ],
+   "idempotent": true,
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
     "additionalProperties": false
    }
   },
@@ -363,6 +396,33 @@ enum SpecData {
      "feature",
      "enabled"
     ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "system_get_toggle",
+   "description": "Get the on/off state of the features system_toggle supports. Read-only. With feature, returns enabled for that feature; without it, returns toggles with every feature (null when the state cannot be read).",
+   "risk": "safe",
+   "platforms": [
+    "macos",
+    "windows"
+   ],
+   "idempotent": true,
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "feature": {
+      "type": "string",
+      "enum": [
+       "wifi",
+       "bluetooth",
+       "do_not_disturb",
+       "airplane_mode"
+      ],
+      "description": "omit to read all features"
+     }
+    },
+    "required": [],
     "additionalProperties": false
    }
   },
@@ -437,12 +497,11 @@ enum SpecData {
     "properties": {
      "pane": {
       "type": "string",
-      "description": "canonical pane id, e.g. bluetooth, wifi, network, displays, sound, notifications, focus, battery, keyboard, mouse, trackpad, privacy, privacy_camera, privacy_microphone, privacy_screen_recording, accessibility, appearance, desktop_dock, general, software_update, storage, users, date_time, language_region, printers"
+      "description": "canonical pane id (defaults to general when omitted), e.g. bluetooth, wifi, network, displays, sound, notifications, focus, battery, keyboard, mouse, trackpad, privacy, privacy_camera, privacy_microphone, privacy_screen_recording, accessibility, appearance, desktop_dock, general, software_update, storage, users, date_time, language_region, printers",
+      "default": "general"
      }
     },
-    "required": [
-     "pane"
-    ],
+    "required": [],
     "additionalProperties": false
    }
   },
@@ -672,7 +731,7 @@ enum SpecData {
   },
   {
    "name": "browser_tab_switch",
-   "description": "Switch to a tab by 1-based index (negative counts from the end) or by title/url match.",
+   "description": "Switch to a tab by 1-based index (negative counts from the end), relative to the current tab (next or previous, wrapping around), or by title/url match.",
    "risk": "safe",
    "platforms": [
     "macos",
@@ -690,6 +749,14 @@ enum SpecData {
      },
      "match": {
       "type": "string"
+     },
+     "relative": {
+      "type": "string",
+      "enum": [
+       "next",
+       "previous"
+      ],
+      "description": "move one tab right (next) or left (previous) of the current tab, wrapping at the ends; use instead of index or match"
      }
     },
     "required": [],
@@ -1039,7 +1106,7 @@ enum SpecData {
   },
   {
    "name": "ui_scroll",
-   "description": "Scroll the element under the pointer or by ref.",
+   "description": "Scroll the element under the pointer or by ref. Positive dy scrolls down and positive dx scrolls right. A magnitude under 50 is lines (wheel notches); 50 or more is pixels.",
    "risk": "safe",
    "platforms": [
     "macos",
@@ -1050,10 +1117,12 @@ enum SpecData {
     "type": "object",
     "properties": {
      "dx": {
-      "type": "integer"
+      "type": "integer",
+      "description": "horizontal amount, positive scrolls right; magnitude under 50 is lines, 50 or more is pixels"
      },
      "dy": {
-      "type": "integer"
+      "type": "integer",
+      "description": "vertical amount, positive scrolls down; magnitude under 50 is lines, 50 or more is pixels"
      },
      "ref": {
       "type": "string"

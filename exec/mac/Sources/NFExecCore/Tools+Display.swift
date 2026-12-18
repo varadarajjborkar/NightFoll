@@ -118,6 +118,19 @@ extension ToolRegistry {
                               ["brightness": .int(now), "previous": .int(before)])
         }
 
+        register("display_get_brightness") { _ in
+            guard let cur = PrivateAPI.brightness() else {
+                throw ToolFailure(.unsupported, "this display has no software brightness control (external monitor or desktop Mac)")
+            }
+            let pct = clampPercent(Double(cur) * 100)
+            return ToolOutput("Brightness is \(pct)%.", ["brightness": .int(pct)])
+        }
+
+        register("display_get_dark_mode") { _ in
+            let on = DarkMode.isDark()
+            return ToolOutput("Dark mode is \(on ? "on" : "off").", ["dark_mode": .bool(on)])
+        }
+
         register("display_set_dark_mode") { args in
             guard let enabled = args.bool("enabled") else { throw ToolFailure(.failed, "missing argument: enabled") }
             let was = DarkMode.isDark()

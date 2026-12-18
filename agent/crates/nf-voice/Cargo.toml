@@ -1,0 +1,28 @@
+[package]
+name = "nf-voice"
+version = "0.1.0"
+edition = "2021"
+description = "NightFoll speech input: mic capture, VAD, end of turn, streaming STT"
+license = "MIT"
+
+# Standalone for now; the integrator adds this crate to the agent workspace.
+[workspace]
+
+[features]
+default = ["mic"]
+# Microphone capture through cpal. Disable for file-driven use and tests.
+mic = ["dep:cpal"]
+
+[dependencies]
+cpal = { version = "0.18", optional = true }
+sherpa-onnx = "2.0.4"
+rubato = "0.16"
+tokio = { version = "1", features = ["sync", "rt", "macros", "time"] }
+hound = "3"
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["json"] }
+thiserror = "2"
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

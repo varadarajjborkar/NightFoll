@@ -107,6 +107,22 @@ pub fn resolve_index(index: i64, len: usize) -> Option<usize> {
     }
 }
 
+/// Position one step after (`next`) or before (`previous`) the active tab,
+/// wrapping at the ends. With no known active tab, `next` is the first tab
+/// and `previous` the last. None for an empty window or another direction.
+pub fn relative_index(active: Option<usize>, len: usize, direction: &str) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match (direction, active) {
+        ("next", Some(a)) => Some((a + 1) % len),
+        ("previous", Some(a)) => Some((a + len - 1) % len),
+        ("next", None) => Some(0),
+        ("previous", None) => Some(len - 1),
+        _ => None,
+    }
+}
+
 /// Positions of tabs whose title or URL matches `text`: substring match first,
 /// fuzzy as a fallback.
 pub fn match_tabs(titles: &[String], urls: &[Option<String>], text: &str) -> Vec<usize> {
@@ -170,6 +186,19 @@ mod tests {
         assert_eq!(resolve_index(-3, 3), Some(0));
         assert_eq!(resolve_index(-4, 3), None);
         assert_eq!(resolve_index(0, 3), None);
+    }
+
+    #[test]
+    fn relative_moves_wrap() {
+        assert_eq!(relative_index(Some(1), 4, "next"), Some(2));
+        assert_eq!(relative_index(Some(3), 4, "next"), Some(0));
+        assert_eq!(relative_index(Some(1), 4, "previous"), Some(0));
+        assert_eq!(relative_index(Some(0), 4, "previous"), Some(3));
+        assert_eq!(relative_index(Some(0), 1, "next"), Some(0));
+        assert_eq!(relative_index(None, 3, "next"), Some(0));
+        assert_eq!(relative_index(None, 3, "previous"), Some(2));
+        assert_eq!(relative_index(Some(0), 0, "next"), None);
+        assert_eq!(relative_index(Some(0), 3, "sideways"), None);
     }
 
     #[test]

@@ -80,9 +80,65 @@ enum FocusControl {
     }
 }
 
+/// Read-only state of the features system_toggle controls. nil means the state cannot be read here.
+enum ToggleState {
+    static let features = ["wifi", "bluetooth", "do_not_disturb", "airplane_mode"]
+    static let airplaneKey = "nightfoll.airplane.restore"
+
+    /// Parses ~/Library/DoNotDisturb/DB/Assertions.json: Focus is on while any store assertion record exists.
+    static func parseFocusAssertions(_ data: Data) -> Bool? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = root["data"] as? [[String: Any]] else { return nil }
+        return entries.contains { !(($0["storeAssertionRecords"] as? [Any]) ?? []).isEmpty }
+    }
+
+    static func focusEnabled() -> Bool? {
+        let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/DoNotDisturb/DB/Assertions.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return parseFocusAssertions(data)
+    }
+
+    /// Airplane mode is emulated on macOS: on when we turned the radios off, or both radios are off.
+    static func airplane(wifi: Bool?, bluetooth: Bool?, restorePending: Bool) -> Bool? {
+        if restorePending { return true }
+        guard let wifi, let bluetooth else { return nil }
+        return !wifi && !bluetooth
+    }
+
+    static func read(_ feature: String) -> Bool? {
+        switch feature {
+        case "wifi": return SystemState.wifiPower()
+        case "bluetooth": return PrivateAPI.bluetoothPower()
+        case "do_not_disturb": return focusEnabled()
+        case "airplane_mode":
+            return airplane(wifi: SystemState.wifiPower(), bluetooth: PrivateAPI.bluetoothPower(),
+                            restorePending: UserDefaults.standard.dictionary(forKey: airplaneKey) != nil)
+        default: return nil
+        }
+    }
+}
+
 extension ToolRegistry {
     func registerSystem() {
         let cfg = config
+        register("system_get_toggle") { args in
+            if let feature = args.string("feature") {
+                guard let on = ToggleState.read(feature) else {
+                    throw ToolFailure(.unsupported, "the state of \(feature.replacingOccurrences(of: "_", with: " ")) cannot be read on this Mac")
+                }
+                return ToolOutput("\(feature.replacingOccurrences(of: "_", with: " ").capitalizedFirst) is \(on ? "on" : "off").",
+                                  ["feature": .string(feature), "enabled": .bool(on), "toggles": .object([feature: .bool(on)])])
+            }
+            var toggles: [String: Value] = [:]
+            var parts: [String] = []
+            for f in ToggleState.features {
+                let v = ToggleState.read(f)
+                toggles[f] = v.map { .bool($0) } ?? .null
+                parts.append("\(f.replacingOccurrences(of: "_", with: " ")) \(v.map { $0 ? "on" : "off" } ?? "unknown")")
+            }
+            return ToolOutput(parts.joined(separator: ", ").capitalizedFirst + ".", ["toggles": .object(toggles)])
+        }
+
         register("system_toggle") { args in
             let feature = try args.requireString("feature")
             guard let enabled = args.bool("enabled") else { throw ToolFailure(.failed, "missing argument: enabled") }
@@ -114,7 +170,7 @@ extension ToolRegistry {
                 return ToolOutput("Bluetooth turned \(enabled ? "on" : "off").", ["feature": .string(feature), "enabled": .bool(enabled), "changed": .bool(true)])
             case "airplane_mode":
                 // macOS has no airplane mode. Emulate it: radios off, remembering what was on.
-                let key = "nightfoll.airplane.restore"
+                let key = ToggleState.airplaneKey
                 let ud = UserDefaults.standard
                 if enabled {
                     let wasWifi = SystemState.wifiPower() ?? false
@@ -180,4 +236,8 @@ extension ToolRegistry {
             return ToolOutput("Saved a screenshot to \((path as NSString).lastPathComponent).", ["path": .string(path), "target": .string(target)])
         }
     }
+}
+
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

@@ -10,6 +10,8 @@ M = {"platform": "macos"}
 W = {"platform": "windows"}
 
 GROUPS = {}
+# groups added after suite 1.0.0; always dev (see families.fam)
+NEW_GROUPS = {"hand.state_getters"}
 
 
 def g(name, domain):
@@ -184,7 +186,7 @@ def _():
 @g("hand.query_state", "queries")
 def _():
     return [
-        ("is bluetooth on", [], {"expect": "clarify", "sub": "unsupported", "tags": ["noise_or_unsupported"]}),
+        ("is bluetooth on", [C("system_get_toggle", feature="bluetooth")], {}),
         ("what is the volume", [C("audio_get_volume")], {}),
         ("is the sound muted", [C("audio_get_volume")], {"tags": ["convention"]}),
         ("which apps are running", [C("app_list_running")], {}),
@@ -194,4 +196,15 @@ def _():
         ("list the tabs in safari", [C("browser_tab_list", browser="Safari")], M),
         ("what is on my taskbar", [C("dock_list")], W),
         ("find my resume", [C("file_search", query="resume")], {}),
+    ]
+
+
+@g("hand.state_getters", "queries")
+def _():
+    return [
+        ("is the wifi on", [C("system_get_toggle", feature="wifi")], {}),
+        ("is do not disturb on", [C("system_get_toggle", feature="do_not_disturb")], {}),
+        ("is airplane mode on", [C("system_get_toggle", feature="airplane_mode")], {}),
+        ("is the screen dark", [C("display_get_dark_mode")], {"tags": ["convention"]}),
+        ("how bright is the screen right now", [C("display_get_brightness")], {}),
     ]

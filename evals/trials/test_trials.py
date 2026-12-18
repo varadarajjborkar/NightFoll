@@ -113,3 +113,22 @@ def test_real_platform_requires_flag(capsys):
 def test_list_does_not_execute(capsys):
     assert R.main(["--platform", "macos", "--list"]) == 0
     assert "m05.volume_down" in capsys.readouterr().out
+
+
+def _rpc(env, name, args):
+    import subprocess
+    reqs = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}]
+    out = subprocess.run([sys.executable, str(HERE / "mock_executor.py")], input="\n".join(json.dumps(r) for r in reqs) + "\n",
+                         capture_output=True, text=True, env={**os.environ, **env}, check=True).stdout
+    return json.loads(out.splitlines()[0])["result"]["structuredContent"]
+
+
+def test_mock_getter_and_dry_run_result_field(state):
+    env = {"NF_MOCK_STATE": str(state)}
+    got = _rpc(env, "display_get_dark_mode", {})
+    assert got["ok"] is True and got["dark_mode"] is False and "dry_run" not in got
+    dry = _rpc({**env, "NF_EXEC_DRY_RUN": "1"}, "display_set_dark_mode", {"enabled": True})
+    assert dry["ok"] is True and dry["dry_run"] is True
+    assert json.loads(state.read_text())["dark"] == "False", "dry-run must not change state"
+    live = _rpc(env, "display_set_dark_mode", {"enabled": True})
+    assert "dry_run" not in live and json.loads(state.read_text())["dark"] == "True"

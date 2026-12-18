@@ -3,7 +3,7 @@
 
 use super::sys;
 use crate::result::{Out, ToolError, ToolResult};
-use crate::tools::{arg_bool, req_str, Args};
+use crate::tools::{arg_bool, arg_str, req_str, Args};
 use serde_json::json;
 use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
@@ -201,6 +201,65 @@ fn toggle_dnd(enabled: bool) -> ToolResult {
         .with("feature", "do_not_disturb")
         .with("enabled", enabled)
         .with("changed", true))
+}
+
+fn kind_on(radios: &[RadioInfo], kind: &str) -> Option<bool> {
+    let of_kind: Vec<&RadioInfo> = radios.iter().filter(|r| r.kind == kind).collect();
+    if of_kind.is_empty() {
+        None
+    } else {
+        Some(of_kind.iter().any(|r| r.on))
+    }
+}
+
+/// Read-only state of one feature; None when it cannot be read here.
+fn feature_state(feature: &str, radios: &Result<Vec<RadioInfo>, ToolError>) -> Option<bool> {
+    match feature {
+        "wifi" | "bluetooth" => radios.as_ref().ok().and_then(|r| kind_on(r, feature)),
+        "airplane_mode" => {
+            let on: Vec<bool> = radios
+                .as_ref()
+                .map(|rs| rs.iter().filter(|r| r.kind == "wifi" || r.kind == "bluetooth").map(|r| r.on).collect())
+                .unwrap_or_default();
+            crate::toggles::airplane_from(&on, airplane_state_path().exists())
+        }
+        "do_not_disturb" => Some(dnd_is_on()),
+        _ => None,
+    }
+}
+
+pub fn system_get_toggle(a: &Args) -> ToolResult {
+    let radios = list_radios();
+    let label = |f: &str| f.replace('_', " ");
+    if let Some(feature) = arg_str(a, "feature") {
+        let on = feature_state(feature, &radios).ok_or_else(|| match &radios {
+            Err(e) if feature == "wifi" || feature == "bluetooth" => e.clone(),
+            _ => ToolError::unsupported(format!("the state of {} cannot be read on this PC", label(feature))),
+        })?;
+        let mut one = serde_json::Map::new();
+        one.insert(feature.to_string(), serde_json::Value::Bool(on));
+        let mut cap = label(feature);
+        cap[..1].make_ascii_uppercase();
+        return Ok(Out::new(format!("{cap} is {}.", if on { "on" } else { "off" }))
+            .with("feature", feature)
+            .with("enabled", on)
+            .with("toggles", serde_json::Value::Object(one)));
+    }
+    let mut toggles = serde_json::Map::new();
+    let mut parts = Vec::new();
+    for f in ["wifi", "bluetooth", "do_not_disturb", "airplane_mode"] {
+        let st = feature_state(f, &radios);
+        toggles.insert(f.into(), st.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null));
+        let word = match st {
+            Some(true) => "on",
+            Some(false) => "off",
+            None => "unknown",
+        };
+        parts.push(format!("{} {word}", label(f)));
+    }
+    let mut summary = parts.join(", ");
+    summary[..1].make_ascii_uppercase();
+    Ok(Out::new(format!("{summary}.")).with("toggles", serde_json::Value::Object(toggles)))
 }
 
 pub fn system_toggle(a: &Args) -> ToolResult {

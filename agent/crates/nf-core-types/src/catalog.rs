@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn embedded_spec_loads() {
         let c = ToolCatalog::embedded();
-        assert_eq!(c.tools().len(), 47);
+        assert_eq!(c.tools().len(), 50);
         assert!(c.get("audio_change_volume").is_some());
         assert_eq!(c.get("system_lock").unwrap().risk, Risk::Confirm);
         assert!(c.get("nope").is_none());
