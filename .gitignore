@@ -1,0 +1,43 @@
+# secrets: never commit
+creds*
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+*_ed25519
+*_rsa
+
+# large artifacts live in ~/nightfoll-data, on GPU hosts or in S3
+data/
+datasets/
+checkpoints/
+runs/
+wandb/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.onnx
+*.parquet
+
+# build output
+.build/
+build/
+target/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+
+# os and editor noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
