@@ -1,0 +1,36 @@
+//! Planner: turns a transcript into validated tool calls.
+//!
+//! The planner talks to any OpenAI-compatible `/v1/chat/completions` server
+//! (llama.cpp `llama-server`, vLLM) with native tool calling.
+//!
+//! Pipeline for one request:
+//!
+//! 1. [`ToolSet`] holds the tools offered to the model (from `spec/tools.json`,
+//!    filtered by platform and by what the executor actually lists) and one
+//!    compiled JSON Schema validator per tool.
+//! 2. [`build_user_message`] adds a compact context block (platform, frontmost
+//!    app, recent actions) to the transcript. The system prompt and the tool
+//!    list stay byte-identical between requests so the server's prompt cache
+//!    keeps them warm; only the user message changes.
+//! 3. [`ChatClient`] sends the request (streaming by default) and accumulates
+//!    the reply. Tool calls the server did not parse are recovered from
+//!    `<tool_call>` text ([`parse_inline_tool_calls`]).
+//! 4. [`Planner`] validates every call strictly against its schema. If any
+//!    call is invalid it performs one bounded repair retry that shows the
+//!    model its own calls plus the validation errors.
+
+mod client;
+mod context;
+mod error;
+mod inline;
+mod planner;
+mod sse;
+mod tools;
+
+pub use client::{init_tls, ChatClient, ChatResult, HostHealth, RawToolCall, Usage};
+pub use context::{build_user_message, PlanContext, RecentAction, SYSTEM_PROMPT};
+pub use error::PlannerError;
+pub use inline::parse_inline_tool_calls;
+pub use planner::{PlanOutput, PlanRequest, Planner, PriorStep};
+pub use sse::{SseDecoder, StreamAccumulator};
+pub use tools::{ToolSet, ToolSetOptions};

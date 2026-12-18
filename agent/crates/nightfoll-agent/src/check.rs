@@ -1,0 +1,244 @@
+//! `nightfoll-agent check`: probe the model hosts (and optionally the
+//! executor) and report what is reachable.
+
+use crate::Agent;
+use nf_config::{Config, ModelHost};
+use nf_planner::ChatClient;
+use serde::Serialize;
+
+/// Which role a probed host serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostRole {
+    /// Planner LLM.
+    Planner,
+    /// Vision grounder.
+    Grounder,
+}
+
+impl HostRole {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Planner => "planner",
+            Self::Grounder => "grounder",
+        }
+    }
+}
+
+/// Probe result of one model host.
+#[derive(Debug, Clone, Serialize)]
+pub struct HostStatus {
+    /// Planner or grounder.
+    pub role: HostRole,
+    /// Resolved API base URL that was probed.
+    pub url: String,
+    /// Model id the agent will request.
+    pub model: String,
+    /// Whether `GET /models` answered.
+    pub reachable: bool,
+    /// Round trip of the probe in milliseconds, when reachable.
+    pub latency_ms: Option<f64>,
+    /// Model ids the host lists.
+    pub listed_models: Vec<String>,
+    /// Failure text, when not reachable.
+    pub error: Option<String>,
+    /// Non-fatal remarks (for example the configured model is not listed).
+    pub notes: Vec<String>,
+}
+
+impl HostStatus {
+    fn render(&self) -> String {
+        let head = format!(
+            "{} host {} (model {})",
+            self.role.name(),
+            self.url,
+            self.model
+        );
+        if !self.reachable {
+            return format!(
+                "{head}: NOT reachable ({})\n",
+                self.error.as_deref().unwrap_or("unknown error")
+            );
+        }
+        let mut s = format!(
+            "{head}: reachable in {:.0} ms\n",
+            self.latency_ms.unwrap_or(0.0)
+        );
+        for n in &self.notes {
+            s.push_str(&format!("  note: {n}\n"));
+        }
+        s
+    }
+}
+
+/// Probe one host. Never panics; setup errors become an unreachable status.
+pub async fn probe_host(role: HostRole, host: &ModelHost) -> HostStatus {
+    let mut st = HostStatus {
+        role,
+        url: host.api_base(),
+        model: host.model.clone(),
+        reachable: false,
+        latency_ms: None,
+        listed_models: Vec::new(),
+        error: None,
+        notes: Vec::new(),
+    };
+    let client = match ChatClient::for_host(host) {
+        Ok(c) => c,
+        Err(e) => {
+            st.error = Some(e.to_string());
+            return st;
+        }
+    };
+    match client.health().await {
+        Ok(h) => {
+            st.reachable = true;
+            st.latency_ms = Some(h.latency.as_secs_f64() * 1000.0);
+            if !h.models.is_empty() && !h.models.iter().any(|m| m == &host.model) {
+                st.notes.push(format!(
+                    "model {:?} is not in the host's list {:?}; fine for llama.cpp (it ignores the field), an error for vLLM",
+                    host.model, h.models
+                ));
+            }
+            st.listed_models = h.models;
+        }
+        Err(e) => st.error = Some(e.to_string()),
+    }
+    st
+}
+
+/// Everything `check` found.
+#[derive(Debug, Clone, Serialize)]
+pub struct CheckReport {
+    /// Platform name, when an executor was started.
+    pub platform: Option<String>,
+    /// Number of tools the executor lists, when one was started.
+    pub executor_tools: Option<usize>,
+    /// Differences between the executor and the spec (empty when none).
+    pub conformance: String,
+    /// Planner and grounder probes.
+    pub hosts: Vec<HostStatus>,
+    /// Treat an unreachable grounder as a failure.
+    pub require_grounder: bool,
+}
+
+impl CheckReport {
+    /// The planner must be reachable; the grounder only when required.
+    pub fn ok(&self) -> bool {
+        self.hosts
+            .iter()
+            .all(|h| h.reachable || (h.role == HostRole::Grounder && !self.require_grounder))
+    }
+
+    /// Human-readable report.
+    pub fn render(&self) -> String {
+        let mut s = String::new();
+        if let Some(p) = &self.platform {
+            s.push_str(&format!("platform: {p}\n"));
+        }
+        if let Some(n) = self.executor_tools {
+            s.push_str(&format!("executor: ok, {n} tools listed\n"));
+            s.push_str(&format!(
+                "spec check: {}\n",
+                if self.conformance.is_empty() {
+                    "conformant".to_string()
+                } else {
+                    format!("\n{}", self.conformance)
+                }
+            ));
+        }
+        for h in &self.hosts {
+            s.push_str(&h.render());
+        }
+        s.push_str(if self.ok() {
+            "result: ok\n"
+        } else {
+            "result: FAILED\n"
+        });
+        s
+    }
+}
+
+/// Probe the planner and grounder hosts concurrently. Needs no executor.
+pub async fn check_hosts(cfg: &Config, require_grounder: bool) -> CheckReport {
+    let (p, g) = tokio::join!(
+        probe_host(HostRole::Planner, &cfg.planner.host),
+        probe_host(HostRole::Grounder, &cfg.grounder.host)
+    );
+    CheckReport {
+        platform: None,
+        executor_tools: None,
+        conformance: String::new(),
+        hosts: vec![p, g],
+        require_grounder,
+    }
+}
+
+/// Full check: executor tool list and spec conformance, then the hosts.
+pub async fn check_agent(agent: &Agent, require_grounder: bool) -> anyhow::Result<CheckReport> {
+    let mut r = check_hosts(agent.config(), require_grounder).await;
+    r.platform = Some(agent.platform().to_string());
+    r.executor_tools = Some(agent.mcp().tools().await?.len());
+    r.conformance = agent.conformance_report().to_string();
+    Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nf_testkit::MockOpenAi;
+
+    fn cfg(planner: &str, grounder: &str) -> Config {
+        let mut c = Config::default();
+        c.planner.host.base_url = planner.into();
+        c.grounder.host.base_url = grounder.into();
+        c.planner.host.connect_timeout_ms = 300;
+        c.grounder.host.connect_timeout_ms = 300;
+        c
+    }
+
+    #[tokio::test]
+    async fn both_hosts_reachable() {
+        let (a, b) = (MockOpenAi::start().await, MockOpenAi::start().await);
+        let r = check_hosts(&cfg(&a.base_url(), &b.base_url()), true).await;
+        assert!(r.ok(), "{}", r.render());
+        assert!(r.hosts.iter().all(|h| h.latency_ms.is_some()));
+        assert!(r.render().contains("result: ok"));
+    }
+
+    #[tokio::test]
+    async fn bare_origin_is_probed_under_v1() {
+        let a = MockOpenAi::start().await;
+        let origin = a.base_url().trim_end_matches("/v1").to_string();
+        let r = check_hosts(&cfg(&origin, &a.base_url()), false).await;
+        assert!(r.ok(), "{}", r.render());
+        assert!(r.hosts[0].url.ends_with("/v1"));
+    }
+
+    #[tokio::test]
+    async fn dead_grounder_fails_only_when_required() {
+        let a = MockOpenAi::start().await;
+        let dead = "http://127.0.0.1:1";
+        let lenient = check_hosts(&cfg(&a.base_url(), dead), false).await;
+        assert!(lenient.ok());
+        assert!(lenient.render().contains("grounder host"));
+        assert!(lenient.render().contains("NOT reachable"));
+        let strict = check_hosts(&cfg(&a.base_url(), dead), true).await;
+        assert!(!strict.ok());
+    }
+
+    #[tokio::test]
+    async fn dead_planner_always_fails() {
+        let a = MockOpenAi::start().await;
+        let r = check_hosts(&cfg("http://127.0.0.1:1", &a.base_url()), false).await;
+        assert!(!r.ok());
+    }
+
+    #[tokio::test]
+    async fn unlisted_model_is_a_note_not_a_failure() {
+        let a = MockOpenAi::start().await;
+        let r = check_hosts(&cfg(&a.base_url(), &a.base_url()), true).await;
+        assert!(r.ok());
+        assert!(!r.hosts[0].notes.is_empty());
+    }
+}

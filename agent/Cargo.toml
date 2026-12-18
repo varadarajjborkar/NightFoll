@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/nf-core-types",
+    "crates/nf-config",
+    "crates/nf-telemetry",
+    "crates/nf-mcp",
+    "crates/nf-planner",
+    "crates/nf-fastpath",
+    "crates/nf-safety",
+    "crates/nf-testkit",
+    "crates/nightfoll-agent",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+rust-version = "1.85"
+
+[workspace.dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+async-trait = "0.1"
+futures-util = "0.3"
+jsonschema = { version = "0.66", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "signal", "io-std", "net"] }
+tokio-util = "0.7"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "fmt", "std", "env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+dirs = "6"
+
+nf-core-types = { path = "crates/nf-core-types" }
+nf-config = { path = "crates/nf-config" }
+nf-telemetry = { path = "crates/nf-telemetry" }
+nf-mcp = { path = "crates/nf-mcp" }
+nf-planner = { path = "crates/nf-planner" }
+nf-fastpath = { path = "crates/nf-fastpath" }
+nf-safety = { path = "crates/nf-safety" }
+nf-testkit = { path = "crates/nf-testkit" }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

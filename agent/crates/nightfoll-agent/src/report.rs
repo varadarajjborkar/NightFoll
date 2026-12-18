@@ -1,0 +1,182 @@
+use nf_telemetry::StageTiming;
+use serde::Serialize;
+use serde_json::Value;
+
+/// How a request was handled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Route {
+    /// The fast path matched and its calls ran.
+    Fast,
+    /// The planner produced the calls.
+    Planner,
+    /// The planner answered with text (a question or "cannot do").
+    Reply,
+    /// Every call was refused by the safety gate.
+    Refused,
+    /// The user's physical input cancelled the request.
+    Cancelled,
+    /// Something failed before or during execution.
+    Error,
+}
+
+/// One executed tool call.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExecutedCall {
+    /// Tool name.
+    pub tool: String,
+    /// Arguments sent.
+    pub args: Value,
+    /// Whether the tool reported success; `None` if the call did not complete.
+    pub ok: Option<bool>,
+    /// Executor summary, or the failure text.
+    pub summary: String,
+    /// Error code when the tool failed.
+    pub error_code: Option<String>,
+    /// Wall time of the call in milliseconds.
+    pub ms: f64,
+}
+
+/// What the planner did for this request.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PlannerInfo {
+    /// Model requests made.
+    pub attempts: u32,
+    /// Whether a repair retry was needed.
+    pub repaired: bool,
+    /// Time to first token in milliseconds.
+    pub ttft_ms: Option<f64>,
+    /// Time in the model host in milliseconds.
+    pub llm_ms: f64,
+    /// Argument validation time in microseconds.
+    pub validate_us: u64,
+    /// HTTP-level retries against the model host.
+    pub http_retries: u32,
+    /// Prompt tokens.
+    pub prompt_tokens: u64,
+    /// Generated tokens.
+    pub completion_tokens: u64,
+}
+
+/// Everything about one handled request.
+#[derive(Debug, Clone, Serialize)]
+pub struct RequestReport {
+    /// Trace id shared by every log line of this request.
+    pub trace_id: String,
+    /// The user's words.
+    pub transcript: String,
+    /// Route taken.
+    pub route: Route,
+    /// Fast-path rule names that matched.
+    pub rules: Vec<String>,
+    /// Executed calls in order.
+    pub calls: Vec<ExecutedCall>,
+    /// Calls the safety gate refused, with reasons.
+    pub refusals: Vec<String>,
+    /// Planner text reply, if any.
+    pub reply: Option<String>,
+    /// Short message for the user.
+    pub message: String,
+    /// Per-stage timings.
+    pub stages: Vec<StageTiming>,
+    /// Total wall time in milliseconds.
+    pub total_ms: f64,
+    /// Time from request start to the first tool call being sent.
+    pub first_action_ms: Option<f64>,
+    /// Whether the planner was asked again after a failure.
+    pub replanned: bool,
+    /// Planner details when it was used.
+    pub planner: Option<PlannerInfo>,
+}
+
+impl RequestReport {
+    pub(crate) fn new(trace_id: String, transcript: String) -> Self {
+        Self {
+            trace_id,
+            transcript,
+            route: Route::Error,
+            rules: Vec::new(),
+            calls: Vec::new(),
+            refusals: Vec::new(),
+            reply: None,
+            message: String::new(),
+            stages: Vec::new(),
+            total_ms: 0.0,
+            first_action_ms: None,
+            replanned: false,
+            planner: None,
+        }
+    }
+
+    /// Whether every executed call succeeded and nothing was refused.
+    pub fn succeeded(&self) -> bool {
+        matches!(self.route, Route::Fast | Route::Planner)
+            && self.refusals.is_empty()
+            && self.calls.iter().all(|c| c.ok == Some(true))
+    }
+
+    /// Human-readable multi-line rendering with the timing breakdown.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        let route = match self.route {
+            Route::Fast => format!("fast path ({})", self.rules.join(", ")),
+            Route::Planner => "planner".to_string(),
+            Route::Reply => "planner reply".to_string(),
+            Route::Refused => "refused".to_string(),
+            Route::Cancelled => "cancelled".to_string(),
+            Route::Error => "error".to_string(),
+        };
+        out.push_str(&format!("route: {route}\n"));
+        for c in &self.calls {
+            let status = match c.ok {
+                Some(true) => "ok",
+                Some(false) => "failed",
+                None => "no result",
+            };
+            out.push_str(&format!(
+                "  {} {}  {}  {}  ({:.1} ms)\n",
+                c.tool, c.args, status, c.summary, c.ms
+            ));
+        }
+        for r in &self.refusals {
+            out.push_str(&format!("  refused: {r}\n"));
+        }
+        if let Some(p) = &self.planner {
+            out.push_str(&format!(
+                "planner: {} request(s){}{}, ttft {}, model {:.0} ms, validation {} us, tokens {}+{}\n",
+                p.attempts,
+                if p.repaired { ", repaired" } else { "" },
+                if p.http_retries > 0 {
+                    format!(", {} http retr{}", p.http_retries, if p.http_retries == 1 { "y" } else { "ies" })
+                } else {
+                    String::new()
+                },
+                p.ttft_ms.map_or("n/a".to_string(), |t| format!("{t:.0} ms")),
+                p.llm_ms,
+                p.validate_us,
+                p.prompt_tokens,
+                p.completion_tokens
+            ));
+        }
+        out.push_str(&format!("{}\n", self.message));
+        out.push_str(&format!("timing (trace {}):\n", self.trace_id));
+        let width = self
+            .stages
+            .iter()
+            .map(|s| s.stage.len())
+            .max()
+            .unwrap_or(5)
+            .max(5);
+        for s in &self.stages {
+            out.push_str(&format!("  {:<width$}  {:>9.2} ms\n", s.stage, s.millis()));
+        }
+        if let Some(f) = self.first_action_ms {
+            out.push_str(&format!("  {:<width$}  {:>9.2} ms\n", "first action", f));
+        }
+        out.push_str(&format!(
+            "  {:<width$}  {:>9.2} ms\n",
+            "total", self.total_ms
+        ));
+        out
+    }
+}

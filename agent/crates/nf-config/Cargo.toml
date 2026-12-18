@@ -1,0 +1,18 @@
+[package]
+name = "nf-config"
+description = "TOML configuration with platform defaults and validation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nf-core-types.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+dirs.workspace = true
+
+[lints]
+workspace = true

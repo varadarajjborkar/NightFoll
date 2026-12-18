@@ -1,0 +1,686 @@
+//! NightFoll configuration.
+//!
+//! The config is a single TOML file with platform defaults for everything, so
+//! an empty file (or no file) is valid. Load order: defaults, then the file,
+//! then `NIGHTFOLL_*` environment overrides, then [`Config::validate`].
+//!
+//! Default path: `~/.config/nightfoll/config.toml` on macOS and Linux,
+//! `%APPDATA%\nightfoll\config.toml` on Windows. Override with `--config` or
+//! `NIGHTFOLL_CONFIG`.
+
+use nf_core_types::Platform;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Failure while loading or validating the configuration.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// The file exists but could not be read.
+    #[error("cannot read config {path}: {source}")]
+    Io {
+        /// Path that failed.
+        path: String,
+        /// Underlying error.
+        source: std::io::Error,
+    },
+    /// TOML syntax or type error.
+    #[error("cannot parse config {path}: {message}")]
+    Parse {
+        /// Path that failed.
+        path: String,
+        /// Parser message.
+        message: String,
+    },
+    /// One or more semantic problems (all listed).
+    #[error("invalid config: {}", .0.join("; "))]
+    Invalid(Vec<String>),
+}
+
+/// What to do with a `risk: confirm` tool call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfirmPolicy {
+    /// Ask the user (spoken or clicked) before running.
+    Ask,
+    /// Refuse every confirm-risk call.
+    Deny,
+    /// Run without asking. Intended for tests only.
+    Allow,
+}
+
+/// OpenAI-compatible model host.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelHost {
+    /// Base URL up to and including `/v1`, for example `http://192.168.1.20:8080/v1`.
+    pub base_url: String,
+    /// Model id sent in requests (llama.cpp ignores it, vLLM requires it).
+    pub model: String,
+    /// Name of the environment variable holding a bearer token, if any.
+    pub api_key_env: Option<String>,
+    /// Per-request timeout in milliseconds (whole request, including the
+    /// streamed reply).
+    pub timeout_ms: u64,
+    /// TCP connect timeout in milliseconds. Short, so a powered-off LAN host
+    /// fails fast instead of eating the request budget.
+    pub connect_timeout_ms: u64,
+    /// Extra attempts after a connect failure, HTTP 429 or HTTP 5xx. Timeouts
+    /// are not retried (they already spent the whole budget).
+    pub retries: u32,
+    /// First retry delay in milliseconds; doubles per attempt, capped at 2 s.
+    pub retry_backoff_ms: u64,
+    /// Timeout of the `GET /models` health probe in milliseconds.
+    pub health_timeout_ms: u64,
+}
+
+impl Default for ModelHost {
+    fn default() -> Self {
+        Self {
+            base_url: "http://127.0.0.1:8080/v1".into(),
+            model: "qwen3.5-4b".into(),
+            api_key_env: None,
+            timeout_ms: 20_000,
+            connect_timeout_ms: 3_000,
+            retries: 2,
+            retry_backoff_ms: 250,
+            health_timeout_ms: 3_000,
+        }
+    }
+}
+
+impl ModelHost {
+    /// The URL requests are built from: `base_url` without a trailing slash,
+    /// and with `/v1` appended when the configured URL has no path. This lets
+    /// the plain `http://192.168.1.20:8080` the model host publishes work
+    /// as is.
+    pub fn api_base(&self) -> String {
+        let url = self.base_url.trim().trim_end_matches('/');
+        let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+        if after_scheme.contains('/') {
+            url.to_string()
+        } else {
+            format!("{url}/v1")
+        }
+    }
+}
+
+/// Planner settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlannerConfig {
+    /// Host and model of the planner LLM.
+    #[serde(flatten)]
+    pub host: ModelHost,
+    /// Send `chat_template_kwargs: {"enable_thinking": false}` when false.
+    pub thinking: bool,
+    /// Sampling temperature (0 for deterministic routing).
+    pub temperature: f32,
+    /// Cap on generated tokens.
+    pub max_tokens: u32,
+    /// Stream tokens (lets the agent measure time to first token).
+    pub stream: bool,
+    /// Bounded retries when the model returns invalid tool calls.
+    pub repair_retries: u32,
+    /// Offer the UI fallback tools (`ui_*`, `screen_capture`) to the planner.
+    pub include_ui_tools: bool,
+    /// Tools never offered to the planner.
+    pub exclude_tools: Vec<String>,
+    /// Max recent actions kept in the compact context.
+    pub recent_actions: usize,
+}
+
+impl Default for PlannerConfig {
+    fn default() -> Self {
+        Self {
+            host: ModelHost::default(),
+            thinking: false,
+            temperature: 0.0,
+            max_tokens: 512,
+            stream: true,
+            repair_retries: 1,
+            include_ui_tools: true,
+            exclude_tools: Vec::new(),
+            recent_actions: 5,
+        }
+    }
+}
+
+/// Vision grounder host (used by later workstreams; carried here so one file
+/// configures everything).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GrounderConfig {
+    /// Host and model of the grounder VLM.
+    #[serde(flatten)]
+    pub host: ModelHost,
+}
+
+impl Default for GrounderConfig {
+    fn default() -> Self {
+        Self {
+            host: ModelHost {
+                base_url: "http://127.0.0.1:8081/v1".into(),
+                model: "holo-3.1-4b".into(),
+                timeout_ms: 30_000,
+                ..ModelHost::default()
+            },
+        }
+    }
+}
+
+/// Platform executor settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExecutorConfig {
+    /// Path to the executor binary. Empty means "look next to the agent
+    /// binary, then in `PATH`" using the platform's default file name.
+    pub path: String,
+    /// Extra arguments passed to the executor.
+    pub args: Vec<String>,
+    /// Timeout of the MCP `initialize` handshake.
+    pub init_timeout_ms: u64,
+    /// Default timeout of one `tools/call`.
+    pub call_timeout_ms: u64,
+    /// Restarts allowed inside `restart_window_s` before giving up.
+    pub max_restarts: u32,
+    /// Window for counting restarts.
+    pub restart_window_s: u64,
+    /// Fail startup when tools/list lacks tools the spec lists for this
+    /// platform. Off by default while executors are still being built.
+    pub strict_tool_list: bool,
+}
+
+impl Default for ExecutorConfig {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            args: Vec::new(),
+            init_timeout_ms: 5_000,
+            call_timeout_ms: 10_000,
+            max_restarts: 3,
+            restart_window_s: 60,
+            strict_tool_list: false,
+        }
+    }
+}
+
+/// Global hotkey.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotkeyConfig {
+    /// Push-to-talk chord, for example `ctrl+option+space`.
+    pub push_to_talk: String,
+}
+
+impl Default for HotkeyConfig {
+    fn default() -> Self {
+        Self {
+            push_to_talk: if Platform::current() == Platform::MacOs {
+                "ctrl+option+space".into()
+            } else {
+                "ctrl+alt+space".into()
+            },
+        }
+    }
+}
+
+/// Safety policy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SafetyConfig {
+    /// Handling of `risk: confirm` tools.
+    pub confirm_policy: ConfirmPolicy,
+    /// Most tool calls one request may execute.
+    pub max_calls_per_request: usize,
+    /// Tools that are always refused.
+    pub blocked_tools: Vec<String>,
+    /// Seconds to wait for a confirmation answer.
+    pub confirm_timeout_s: u64,
+}
+
+impl Default for SafetyConfig {
+    fn default() -> Self {
+        Self {
+            confirm_policy: ConfirmPolicy::Ask,
+            max_calls_per_request: 6,
+            blocked_tools: Vec::new(),
+            confirm_timeout_s: 15,
+        }
+    }
+}
+
+/// Fast path settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FastPathConfig {
+    /// Enable the deterministic matcher.
+    pub enabled: bool,
+    /// Volume and brightness step in percentage points when the user gives no
+    /// amount ("volume up").
+    pub default_step: u8,
+}
+
+impl Default for FastPathConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_step: 10,
+        }
+    }
+}
+
+/// Telemetry sink settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelemetryConfig {
+    /// Write JSONL logs.
+    pub enabled: bool,
+    /// Log directory. Empty means `~/nightfoll-data/logs`.
+    pub dir: String,
+    /// Size of one log file before rotation, in MiB.
+    pub max_file_mb: u64,
+    /// Number of rotated files kept (plus the active one).
+    pub max_files: usize,
+    /// Level filter in `tracing` syntax, for example `info,nf_mcp=debug`.
+    pub level: String,
+}
+
+impl Default for TelemetryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            dir: String::new(),
+            max_file_mb: 16,
+            max_files: 5,
+            level: "info".into(),
+        }
+    }
+}
+
+/// The complete configuration.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// Planner LLM.
+    pub planner: PlannerConfig,
+    /// Vision grounder.
+    pub grounder: GrounderConfig,
+    /// Platform executor.
+    pub executor: ExecutorConfig,
+    /// Global hotkey.
+    pub hotkey: HotkeyConfig,
+    /// Safety policy.
+    pub safety: SafetyConfig,
+    /// Fast path.
+    pub fastpath: FastPathConfig,
+    /// Telemetry.
+    pub telemetry: TelemetryConfig,
+    /// Optional path of a `tools.json` replacing the embedded catalogue.
+    pub tools_spec: Option<String>,
+}
+
+impl Config {
+    /// Default config file location for this OS, if a home directory exists.
+    pub fn default_path() -> Option<PathBuf> {
+        dirs::config_dir().map(|d| d.join("nightfoll").join("config.toml"))
+    }
+
+    /// Default data root, `~/nightfoll-data`.
+    pub fn data_root() -> PathBuf {
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("nightfoll-data")
+    }
+
+    /// Log directory after applying the default.
+    pub fn log_dir(&self) -> PathBuf {
+        if self.telemetry.dir.is_empty() {
+            Self::data_root().join("logs")
+        } else {
+            PathBuf::from(&self.telemetry.dir)
+        }
+    }
+
+    /// Parse TOML text (no environment overrides, no validation).
+    pub fn from_toml(text: &str, origin: &str) -> Result<Self, ConfigError> {
+        toml::from_str(text).map_err(|e| ConfigError::Parse {
+            path: origin.into(),
+            message: e.to_string(),
+        })
+    }
+
+    /// Load from `path`, or from the default path when `None`. A missing
+    /// default file yields defaults; a missing explicit file is an error.
+    /// Environment overrides are applied and the result validated.
+    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+        let env_path = std::env::var_os("NIGHTFOLL_CONFIG").map(PathBuf::from);
+        let explicit = path.map(Path::to_path_buf).or(env_path);
+        let mut cfg = match &explicit {
+            Some(p) => Self::read_file(p)?,
+            None => match Self::default_path() {
+                Some(p) if p.exists() => Self::read_file(&p)?,
+                _ => Config::default(),
+            },
+        };
+        cfg.apply_env(|k| std::env::var(k).ok());
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    fn read_file(p: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(p).map_err(|source| ConfigError::Io {
+            path: p.display().to_string(),
+            source,
+        })?;
+        Self::from_toml(&text, &p.display().to_string())
+    }
+
+    /// Apply `NIGHTFOLL_*` overrides read through `get` (injectable for tests).
+    pub fn apply_env(&mut self, get: impl Fn(&str) -> Option<String>) {
+        if let Some(v) = get("NIGHTFOLL_PLANNER_URL") {
+            self.planner.host.base_url = v;
+        }
+        if let Some(v) = get("NIGHTFOLL_PLANNER_MODEL") {
+            self.planner.host.model = v;
+        }
+        if let Some(v) = get("NIGHTFOLL_GROUNDER_URL") {
+            self.grounder.host.base_url = v;
+        }
+        if let Some(v) = get("NIGHTFOLL_GROUNDER_MODEL") {
+            self.grounder.host.model = v;
+        }
+        if let Some(n) = get("NIGHTFOLL_PLANNER_TIMEOUT_MS").and_then(|v| v.parse().ok()) {
+            self.planner.host.timeout_ms = n;
+        }
+        if let Some(n) = get("NIGHTFOLL_GROUNDER_TIMEOUT_MS").and_then(|v| v.parse().ok()) {
+            self.grounder.host.timeout_ms = n;
+        }
+        if let Some(n) = get("NIGHTFOLL_MODEL_RETRIES").and_then(|v| v.parse().ok()) {
+            self.planner.host.retries = n;
+            self.grounder.host.retries = n;
+        }
+        if let Some(v) = get("NIGHTFOLL_EXECUTOR") {
+            self.executor.path = v;
+        }
+        if let Some(v) = get("NIGHTFOLL_LOG_DIR") {
+            self.telemetry.dir = v;
+        }
+        if let Some(v) = get("NIGHTFOLL_CONFIRM_POLICY") {
+            match v.as_str() {
+                "ask" => self.safety.confirm_policy = ConfirmPolicy::Ask,
+                "deny" => self.safety.confirm_policy = ConfirmPolicy::Deny,
+                "allow" => self.safety.confirm_policy = ConfirmPolicy::Allow,
+                _ => {}
+            }
+        }
+    }
+
+    /// Resolve the executor binary: configured path, else next to the running
+    /// executable, else the bare file name for `PATH` lookup.
+    pub fn executor_path(&self, platform: Platform) -> PathBuf {
+        if !self.executor.path.is_empty() {
+            return PathBuf::from(&self.executor.path);
+        }
+        let name = platform.executor_binary();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let candidate = dir.join(name);
+                if candidate.exists() {
+                    return candidate;
+                }
+            }
+        }
+        PathBuf::from(name)
+    }
+
+    /// Check every field and report all problems at once.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let mut errs = Vec::new();
+        check_host("planner", &self.planner.host, &mut errs);
+        check_host("grounder", &self.grounder.host, &mut errs);
+        if !(0.0..=2.0).contains(&self.planner.temperature) {
+            errs.push("planner.temperature must be within 0.0..=2.0".into());
+        }
+        if self.planner.max_tokens == 0 || self.planner.max_tokens > 8192 {
+            errs.push("planner.max_tokens must be within 1..=8192".into());
+        }
+        if self.planner.repair_retries > 3 {
+            errs.push("planner.repair_retries must be at most 3".into());
+        }
+        if self.planner.recent_actions > 20 {
+            errs.push("planner.recent_actions must be at most 20".into());
+        }
+        if self.executor.init_timeout_ms == 0 || self.executor.call_timeout_ms == 0 {
+            errs.push("executor timeouts must be greater than 0".into());
+        }
+        if self.executor.call_timeout_ms > 120_000 {
+            errs.push("executor.call_timeout_ms must be at most 120000".into());
+        }
+        if self.executor.max_restarts > 10 {
+            errs.push("executor.max_restarts must be at most 10".into());
+        }
+        if self.safety.max_calls_per_request == 0 || self.safety.max_calls_per_request > 50 {
+            errs.push("safety.max_calls_per_request must be within 1..=50".into());
+        }
+        if self.safety.confirm_timeout_s == 0 || self.safety.confirm_timeout_s > 300 {
+            errs.push("safety.confirm_timeout_s must be within 1..=300".into());
+        }
+        if self.fastpath.default_step == 0 || self.fastpath.default_step > 50 {
+            errs.push("fastpath.default_step must be within 1..=50".into());
+        }
+        if self.telemetry.max_file_mb == 0 || self.telemetry.max_file_mb > 1024 {
+            errs.push("telemetry.max_file_mb must be within 1..=1024".into());
+        }
+        if self.telemetry.max_files > 100 {
+            errs.push("telemetry.max_files must be at most 100".into());
+        }
+        if let Err(e) = validate_chord(&self.hotkey.push_to_talk) {
+            errs.push(format!("hotkey.push_to_talk: {e}"));
+        }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(ConfigError::Invalid(errs))
+        }
+    }
+}
+
+fn check_host(name: &str, h: &ModelHost, errs: &mut Vec<String>) {
+    if !(h.base_url.starts_with("http://") || h.base_url.starts_with("https://")) {
+        errs.push(format!(
+            "{name}.base_url must start with http:// or https://"
+        ));
+    }
+    if h.base_url.ends_with("/chat/completions") {
+        errs.push(format!(
+            "{name}.base_url must stop at /v1, not include /chat/completions"
+        ));
+    }
+    if h.model.trim().is_empty() {
+        errs.push(format!("{name}.model must not be empty"));
+    }
+    if h.timeout_ms == 0 || h.timeout_ms > 300_000 {
+        errs.push(format!("{name}.timeout_ms must be within 1..=300000"));
+    }
+    if h.connect_timeout_ms == 0 || h.connect_timeout_ms > 60_000 {
+        errs.push(format!(
+            "{name}.connect_timeout_ms must be within 1..=60000"
+        ));
+    }
+    if h.health_timeout_ms == 0 || h.health_timeout_ms > 60_000 {
+        errs.push(format!("{name}.health_timeout_ms must be within 1..=60000"));
+    }
+    if h.retries > 5 {
+        errs.push(format!("{name}.retries must be at most 5"));
+    }
+    if h.retry_backoff_ms > 10_000 {
+        errs.push(format!("{name}.retry_backoff_ms must be at most 10000"));
+    }
+}
+
+/// Check a hotkey chord such as `ctrl+option+space`: at least one key and
+/// non-empty parts separated by `+`.
+pub fn validate_chord(chord: &str) -> Result<(), String> {
+    if chord.trim().is_empty() {
+        return Err("must not be empty".into());
+    }
+    let parts: Vec<&str> = chord.split('+').map(str::trim).collect();
+    if parts.iter().any(|p| p.is_empty()) {
+        return Err("empty key name in chord".into());
+    }
+    if parts.len() < 2 {
+        return Err("needs at least one modifier and a key".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_validate() {
+        Config::default().validate().unwrap();
+    }
+
+    #[test]
+    fn empty_toml_is_defaults() {
+        assert_eq!(Config::from_toml("", "t").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn partial_toml_overrides_only_given_fields() {
+        let c = Config::from_toml(
+            r#"
+            [planner]
+            base_url = "http://192.168.1.20:8080/v1"
+            model = "qwen3.5-9b"
+            thinking = true
+            [safety]
+            confirm_policy = "deny"
+            "#,
+            "t",
+        )
+        .unwrap();
+        assert_eq!(c.planner.host.base_url, "http://192.168.1.20:8080/v1");
+        assert!(c.planner.thinking);
+        assert_eq!(c.planner.max_tokens, PlannerConfig::default().max_tokens);
+        assert_eq!(c.safety.confirm_policy, ConfirmPolicy::Deny);
+        c.validate().unwrap();
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected() {
+        assert!(Config::from_toml("bogus = 1", "t").is_err());
+    }
+
+    #[test]
+    fn validation_reports_all_problems() {
+        let mut c = Config::default();
+        c.planner.host.base_url = "ftp://x".into();
+        c.planner.temperature = 9.0;
+        c.hotkey.push_to_talk = "space".into();
+        c.safety.max_calls_per_request = 0;
+        let err = c.validate().unwrap_err().to_string();
+        assert!(err.contains("planner.base_url"));
+        assert!(err.contains("temperature"));
+        assert!(err.contains("push_to_talk"));
+        assert!(err.contains("max_calls_per_request"));
+    }
+
+    #[test]
+    fn base_url_must_stop_at_v1() {
+        let mut c = Config::default();
+        c.planner.host.base_url = "http://x/v1/chat/completions".into();
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn env_overrides_apply() {
+        let mut c = Config::default();
+        c.apply_env(|k| match k {
+            "NIGHTFOLL_PLANNER_URL" => Some("http://h:1/v1".into()),
+            "NIGHTFOLL_MODEL_RETRIES" => Some("4".into()),
+            "NIGHTFOLL_GROUNDER_TIMEOUT_MS" => Some("1234".into()),
+            "NIGHTFOLL_CONFIRM_POLICY" => Some("allow".into()),
+            _ => None,
+        });
+        assert_eq!(c.planner.host.base_url, "http://h:1/v1");
+        assert_eq!(c.planner.host.retries, 4);
+        assert_eq!(c.grounder.host.timeout_ms, 1234);
+        assert_eq!(c.safety.confirm_policy, ConfirmPolicy::Allow);
+    }
+
+    #[test]
+    fn api_base_appends_v1_only_when_there_is_no_path() {
+        let host = |u: &str| ModelHost {
+            base_url: u.into(),
+            ..ModelHost::default()
+        };
+        assert_eq!(
+            host("http://192.168.1.20:8080").api_base(),
+            "http://192.168.1.20:8080/v1"
+        );
+        assert_eq!(
+            host("http://192.168.1.20:8080/").api_base(),
+            "http://192.168.1.20:8080/v1"
+        );
+        assert_eq!(host("http://h:1/v1/").api_base(), "http://h:1/v1");
+        assert_eq!(
+            host("https://h/openai/v1").api_base(),
+            "https://h/openai/v1"
+        );
+    }
+
+    #[test]
+    fn host_limits_are_validated() {
+        let mut c = Config::default();
+        c.grounder.host.retries = 9;
+        c.grounder.host.connect_timeout_ms = 0;
+        let err = c.validate().unwrap_err().to_string();
+        assert!(err.contains("grounder.retries"));
+        assert!(err.contains("grounder.connect_timeout_ms"));
+    }
+
+    #[test]
+    fn lan_example_config_parses_and_validates() {
+        let c = Config::from_toml(include_str!("../../../config.example.toml"), "example").unwrap();
+        c.validate().unwrap();
+        assert_eq!(c.planner.host.api_base(), "http://192.168.1.20:8080/v1");
+        assert_eq!(c.grounder.host.api_base(), "http://192.168.1.20:8081/v1");
+        assert_eq!(c.grounder.host.model, "holo");
+    }
+
+    #[test]
+    fn executor_path_prefers_config() {
+        let mut c = Config::default();
+        c.executor.path = "/opt/nf-exec".into();
+        assert_eq!(
+            c.executor_path(Platform::MacOs),
+            PathBuf::from("/opt/nf-exec")
+        );
+        c.executor.path.clear();
+        let p = c.executor_path(Platform::Windows);
+        assert!(p.ends_with("nf-exec-win.exe"));
+    }
+
+    #[test]
+    fn chord_validation() {
+        assert!(validate_chord("ctrl+option+space").is_ok());
+        assert!(validate_chord("ctrl++space").is_err());
+        assert!(validate_chord("").is_err());
+    }
+
+    #[test]
+    fn log_dir_defaults_under_data_root() {
+        let c = Config::default();
+        assert!(c.log_dir().ends_with("nightfoll-data/logs"));
+    }
+
+    #[test]
+    fn config_roundtrips_through_toml() {
+        let c = Config::default();
+        let text = toml::to_string(&c).unwrap();
+        assert_eq!(Config::from_toml(&text, "t").unwrap(), c);
+    }
+}

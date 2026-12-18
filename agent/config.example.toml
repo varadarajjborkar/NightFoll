@@ -1,0 +1,32 @@
+# NightFoll agent config for the LAN model host (the RTX 4060 laptop).
+# Copy to ~/.config/nightfoll/config.toml (macOS) or %APPDATA%\nightfoll\config.toml
+# (Windows), or point NIGHTFOLL_CONFIG at it. Every key is optional.
+#
+# The model host publishes plain origins (no /v1); the agent appends /v1.
+# The DHCP address may change: override with NIGHTFOLL_PLANNER_URL and
+# NIGHTFOLL_GROUNDER_URL, or `--planner-url`. Check with `nightfoll-agent check`.
+
+[planner]
+base_url = "http://192.168.1.20:8080"   # llama.cpp, config "dual": Qwen3.5-4B
+model = "qwen"
+thinking = false
+timeout_ms = 20000          # whole request
+connect_timeout_ms = 3000   # fail fast when the laptop is off
+retries = 2                 # connect errors, HTTP 429 and 5xx; not timeouts
+retry_backoff_ms = 250      # doubles per attempt, capped at 2 s
+health_timeout_ms = 3000
+
+[grounder]
+base_url = "http://192.168.1.20:8081"   # llama.cpp: Holo-3.1-4B
+model = "holo"
+timeout_ms = 30000
+connect_timeout_ms = 3000
+retries = 2
+retry_backoff_ms = 250
+health_timeout_ms = 3000
+
+# Single-model mode (model host config "single", only :8081 is up): point the
+# planner at the grounder instead.
+# [planner]
+# base_url = "http://192.168.1.20:8081"
+# model = "holo"

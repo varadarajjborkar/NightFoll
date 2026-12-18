@@ -1,0 +1,20 @@
+[package]
+name = "nf-fastpath"
+description = "Deterministic matcher for unambiguous frequent voice commands"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nf-config.workspace = true
+nf-core-types.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+nf-planner.workspace = true
+
+[lints]
+workspace = true

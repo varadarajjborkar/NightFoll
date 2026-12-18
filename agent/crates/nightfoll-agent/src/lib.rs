@@ -1,0 +1,27 @@
+//! The NightFoll agent core: wires the fast path, planner, safety gate and
+//! platform executor into one request pipeline.
+//!
+//! ```text
+//! transcript -> fastpath --match--------------------+
+//!                  | defer                          v
+//!                  +--> planner -> validate -> safety gate -> executor (MCP)
+//!                                                   |              |
+//!                                                   +-- confirm    +-- one bounded replan on failure
+//! ```
+//!
+//! [`Agent::handle`] runs one request and returns a [`RequestReport`] with the
+//! route taken, executed calls and a per-stage timing breakdown. Speech input
+//! plugs in through [`nf_core_types::TranscriptSource`]; [`Agent::run_source`]
+//! drives any source until it ends.
+
+mod agent;
+mod bench;
+mod check;
+mod report;
+mod stdin;
+
+pub use agent::{Agent, AgentOptions, ExecutorChoice};
+pub use bench::{run_bench, BenchReport};
+pub use check::{check_agent, check_hosts, probe_host, CheckReport, HostRole, HostStatus};
+pub use report::{ExecutedCall, PlannerInfo, RequestReport, Route};
+pub use stdin::{StdinConfirmer, StdinSource};

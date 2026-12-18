@@ -1,0 +1,499 @@
+use nf_core_types::{ErrorCode, Platform, ToolCall, ToolCatalog, ToolOutcome};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::task::JoinHandle;
+
+/// Fake operating system state mutated by the mock tools.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MockState {
+    /// Output volume 0 to 100.
+    pub volume: i64,
+    /// Mute flag.
+    pub muted: bool,
+    /// Brightness 0 to 100.
+    pub brightness: i64,
+    /// Dark mode.
+    pub dark_mode: bool,
+    /// Night light.
+    pub night_light: bool,
+    /// Running apps; the first is frontmost.
+    pub running: Vec<String>,
+    /// Apps pinned to the dock or taskbar.
+    pub dock: Vec<String>,
+    /// Browser tab titles.
+    pub tabs: Vec<String>,
+    /// Index (0-based) of the current tab.
+    pub current_tab: usize,
+    /// System toggles by feature name.
+    pub toggles: HashMap<String, bool>,
+    /// Last settings pane opened.
+    pub settings_pane: Option<String>,
+    /// Whether the screen was locked.
+    pub locked: bool,
+    /// Whether media is playing.
+    pub playing: bool,
+}
+
+impl Default for MockState {
+    fn default() -> Self {
+        Self {
+            volume: 50,
+            muted: false,
+            brightness: 60,
+            dark_mode: false,
+            night_light: false,
+            running: vec!["Finder".into(), "Safari".into(), "Slack".into()],
+            dock: vec![
+                "Finder".into(),
+                "Safari".into(),
+                "Slack".into(),
+                "Notes".into(),
+            ],
+            tabs: vec!["Inbox".into(), "Docs".into(), "News".into()],
+            current_tab: 0,
+            toggles: HashMap::new(),
+            settings_pane: None,
+            locked: false,
+            playing: false,
+        }
+    }
+}
+
+/// Behaviour switches for the mock executor.
+#[derive(Debug, Clone)]
+pub struct MockConfig {
+    /// Platform whose spec tools are listed.
+    pub platform: Platform,
+    /// Tools left out of `tools/list` (and refused when called).
+    pub hide_tools: Vec<String>,
+    /// Artificial per-tool latency.
+    pub delays: HashMap<String, Duration>,
+    /// Crash (close the pipes without answering) on the Nth `tools/call`
+    /// received across all connections, counted from 1.
+    pub crash_on_call: Option<usize>,
+    /// Drop the executor's `annotations` from `tools/list`.
+    pub omit_annotations: bool,
+    /// Return outcomes only as text content, not `structuredContent`.
+    pub text_only_results: bool,
+}
+
+impl Default for MockConfig {
+    fn default() -> Self {
+        Self {
+            platform: Platform::current(),
+            hide_tools: Vec::new(),
+            delays: HashMap::new(),
+            crash_on_call: None,
+            omit_annotations: false,
+            text_only_results: false,
+        }
+    }
+}
+
+/// An in-memory MCP server for tests and demos. Clone shares state.
+#[derive(Clone)]
+pub struct MockExecutor {
+    catalog: Arc<ToolCatalog>,
+    cfg: Arc<MockConfig>,
+    state: Arc<Mutex<MockState>>,
+    calls: Arc<Mutex<Vec<ToolCall>>>,
+    call_counter: Arc<AtomicUsize>,
+}
+
+impl Default for MockExecutor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MockExecutor {
+    /// Executor with default state and config.
+    pub fn new() -> Self {
+        Self::with_config(MockConfig::default())
+    }
+
+    /// Executor with a custom config.
+    pub fn with_config(cfg: MockConfig) -> Self {
+        Self {
+            catalog: Arc::new(ToolCatalog::embedded()),
+            cfg: Arc::new(cfg),
+            state: Arc::new(Mutex::new(MockState::default())),
+            calls: Arc::new(Mutex::new(Vec::new())),
+            call_counter: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// Snapshot of the fake OS state.
+    pub fn state(&self) -> MockState {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Every `tools/call` received that reached a tool, in order.
+    pub fn calls(&self) -> Vec<ToolCall> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Start an in-memory server and return the client-side pipes and the
+    /// server task.
+    pub fn spawn_duplex(
+        &self,
+    ) -> (
+        BufReader<tokio::io::DuplexStream>,
+        tokio::io::DuplexStream,
+        JoinHandle<()>,
+    ) {
+        let (client_w, server_r) = tokio::io::duplex(1 << 20);
+        let (server_w, client_r) = tokio::io::duplex(1 << 20);
+        let me = self.clone();
+        let task = tokio::spawn(async move {
+            me.serve(BufReader::new(server_r), server_w).await;
+        });
+        (BufReader::new(client_r), client_w, task)
+    }
+
+    /// Serve MCP over this process's stdin and stdout until EOF.
+    pub async fn serve_stdio(&self) {
+        self.serve(BufReader::new(tokio::io::stdin()), tokio::io::stdout())
+            .await;
+    }
+
+    /// Serve MCP over the given pipes until EOF or a configured crash.
+    pub async fn serve<R, W>(&self, mut reader: R, mut writer: W)
+    where
+        R: AsyncBufRead + Unpin,
+        W: AsyncWrite + Unpin,
+    {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+            let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            let Some(method) = msg.get("method").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(id) = msg.get("id").cloned() else {
+                continue;
+            };
+            let params = msg.get("params").cloned().unwrap_or(Value::Null);
+            let result = match method {
+                "initialize" => Ok(json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "nf-mock-exec", "version": "0.1.0"},
+                })),
+                "tools/list" => Ok(json!({"tools": self.list_tools()})),
+                "tools/call" => {
+                    let n = self.call_counter.fetch_add(1, Ordering::SeqCst) + 1;
+                    if self.cfg.crash_on_call == Some(n) {
+                        return;
+                    }
+                    self.handle_call(&params).await
+                }
+                "ping" => Ok(json!({})),
+                _ => Err((-32601, format!("method not found: {method}"))),
+            };
+            let reply = match result {
+                Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+                Err((code, message)) => {
+                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+                }
+            };
+            let mut s = reply.to_string();
+            s.push('\n');
+            if writer.write_all(s.as_bytes()).await.is_err() || writer.flush().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    fn list_tools(&self) -> Vec<Value> {
+        self.catalog
+            .for_platform(self.cfg.platform)
+            .filter(|t| !self.cfg.hide_tools.contains(&t.name))
+            .map(|t| {
+                let mut v = json!({
+                    "name": t.name,
+                    "description": t.description,
+                    "inputSchema": t.input_schema,
+                });
+                if !self.cfg.omit_annotations {
+                    v["annotations"] = json!({
+                        "risk": match t.risk {
+                            nf_core_types::Risk::Safe => "safe",
+                            nf_core_types::Risk::Confirm => "confirm",
+                        },
+                        "idempotent": t.idempotent,
+                        "platforms": t.platforms,
+                    });
+                }
+                v
+            })
+            .collect()
+    }
+
+    async fn handle_call(&self, params: &Value) -> Result<Value, (i64, String)> {
+        let name = params
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        if self.cfg.hide_tools.contains(&name) || self.catalog.get(&name).is_none() {
+            return Err((-32602, format!("unknown tool: {name}")));
+        }
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(ToolCall {
+                id: String::new(),
+                name: name.clone(),
+                arguments: args.clone(),
+            });
+        if let Some(d) = self.cfg.delays.get(&name) {
+            tokio::time::sleep(*d).await;
+        }
+        let outcome = self.run_tool(&name, &args);
+        let v = outcome.to_value();
+        let mut result = json!({
+            "content": [{"type": "text", "text": v.to_string()}],
+            "isError": !outcome.ok,
+        });
+        if !self.cfg.text_only_results {
+            result["structuredContent"] = v;
+        }
+        Ok(result)
+    }
+
+    fn run_tool(&self, name: &str, a: &Value) -> ToolOutcome {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let int = |k: &str| a.get(k).and_then(Value::as_i64);
+        let string = |k: &str| a.get(k).and_then(Value::as_str).map(str::to_string);
+        let flag = |k: &str| a.get(k).and_then(Value::as_bool);
+        let data = |mut o: ToolOutcome, k: &str, v: Value| {
+            o.data.insert(k.into(), v);
+            o
+        };
+        match name {
+            "audio_get_volume" => data(
+                data(
+                    ToolOutcome::success(format!("Volume is {}", s.volume)),
+                    "volume",
+                    json!(s.volume),
+                ),
+                "muted",
+                json!(s.muted),
+            ),
+            "audio_set_volume" => match int("percent") {
+                Some(p) => {
+                    s.volume = p.clamp(0, 100);
+                    data(
+                        ToolOutcome::success(format!("Volume set to {}", s.volume)),
+                        "volume",
+                        json!(s.volume),
+                    )
+                }
+                None => bad("percent required"),
+            },
+            "audio_change_volume" => match int("delta") {
+                Some(d) => {
+                    s.volume = (s.volume + d).clamp(0, 100);
+                    data(
+                        ToolOutcome::success(format!("Volume now {}", s.volume)),
+                        "volume",
+                        json!(s.volume),
+                    )
+                }
+                None => bad("delta required"),
+            },
+            "audio_mute" => match flag("muted") {
+                Some(m) => {
+                    s.muted = m;
+                    ToolOutcome::success(if m { "Muted" } else { "Unmuted" })
+                }
+                None => bad("muted required"),
+            },
+            "display_set_brightness" => match int("percent") {
+                Some(p) => {
+                    s.brightness = p.clamp(0, 100);
+                    ToolOutcome::success(format!("Brightness set to {}", s.brightness))
+                }
+                None => bad("percent required"),
+            },
+            "display_change_brightness" => match int("delta") {
+                Some(d) => {
+                    s.brightness = (s.brightness + d).clamp(0, 100);
+                    ToolOutcome::success(format!("Brightness now {}", s.brightness))
+                }
+                None => bad("delta required"),
+            },
+            "display_set_dark_mode" => match flag("enabled") {
+                Some(e) => {
+                    s.dark_mode = e;
+                    ToolOutcome::success(if e { "Dark mode on" } else { "Dark mode off" })
+                }
+                None => bad("enabled required"),
+            },
+            "display_set_night_light" => match flag("enabled") {
+                Some(e) => {
+                    s.night_light = e;
+                    ToolOutcome::success("Night light updated")
+                }
+                None => bad("enabled required"),
+            },
+            "system_toggle" => match (string("feature"), flag("enabled")) {
+                (Some(f), Some(e)) => {
+                    s.toggles.insert(f.clone(), e);
+                    ToolOutcome::success(format!("{f} {}", if e { "on" } else { "off" }))
+                }
+                _ => bad("feature and enabled required"),
+            },
+            "system_lock" => {
+                s.locked = true;
+                ToolOutcome::success("Screen locked")
+            }
+            "settings_open" => match string("pane") {
+                Some(p) => {
+                    s.settings_pane = Some(p.clone());
+                    ToolOutcome::success(format!("Opened {p} settings"))
+                }
+                None => bad("pane required"),
+            },
+            "app_open" | "app_focus" => match string("app") {
+                Some(app) => {
+                    s.running.retain(|r| !r.eq_ignore_ascii_case(&app));
+                    s.running.insert(0, app.clone());
+                    ToolOutcome::success(format!("Opened {app}"))
+                }
+                None => bad("app required"),
+            },
+            "app_quit" => match string("app") {
+                Some(app) => {
+                    let before = s.running.len();
+                    s.running.retain(|r| !r.eq_ignore_ascii_case(&app));
+                    if s.running.len() == before {
+                        ToolOutcome::failure(ErrorCode::NotFound, format!("{app} is not running"))
+                    } else {
+                        ToolOutcome::success(format!("Quit {app}"))
+                    }
+                }
+                None => bad("app required"),
+            },
+            "app_list_running" => {
+                let apps: Vec<Value> = s
+                    .running
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| json!({"name": n, "frontmost": i == 0}))
+                    .collect();
+                let front = s.running.first().cloned().unwrap_or_else(|| "none".into());
+                data(
+                    data(
+                        ToolOutcome::success(format!(
+                            "{} apps running; {front} is in front.",
+                            s.running.len()
+                        )),
+                        "apps",
+                        json!(apps),
+                    ),
+                    "frontmost",
+                    json!(front),
+                )
+            }
+            "dock_list" => data(ToolOutcome::success("Dock listed"), "apps", json!(s.dock)),
+            "dock_remove" => match string("app") {
+                Some(app) => {
+                    let before = s.dock.len();
+                    s.dock.retain(|r| !r.eq_ignore_ascii_case(&app));
+                    if s.dock.len() == before {
+                        ToolOutcome::failure(
+                            ErrorCode::NotFound,
+                            format!("{app} is not in the dock"),
+                        )
+                    } else {
+                        ToolOutcome::success(format!("Removed {app} from the dock"))
+                    }
+                }
+                None => bad("app required"),
+            },
+            "dock_add" => match string("app") {
+                Some(app) => {
+                    s.dock.push(app.clone());
+                    ToolOutcome::success(format!("Added {app} to the dock"))
+                }
+                None => bad("app required"),
+            },
+            "browser_tab_list" => data(
+                ToolOutcome::success(format!("{} tabs", s.tabs.len())),
+                "tabs",
+                json!(s.tabs),
+            ),
+            "browser_tab_switch" => {
+                let n = s.tabs.len() as i64;
+                if let Some(i) = int("index") {
+                    let idx = if i > 0 { i - 1 } else { n + i };
+                    if (0..n).contains(&idx) {
+                        s.current_tab = idx as usize;
+                        return ToolOutcome::success(format!("Switched to tab {}", idx + 1));
+                    }
+                    return ToolOutcome::failure(ErrorCode::NotFound, "no such tab");
+                }
+                match string("match") {
+                    Some(m) => match s
+                        .tabs
+                        .iter()
+                        .position(|t| t.to_lowercase().contains(&m.to_lowercase()))
+                    {
+                        Some(i) => {
+                            s.current_tab = i;
+                            ToolOutcome::success(format!("Switched to tab {}", i + 1))
+                        }
+                        None => ToolOutcome::failure(ErrorCode::NotFound, "no matching tab"),
+                    },
+                    None => bad("index or match required"),
+                }
+            }
+            "browser_tab_close" => {
+                if s.tabs.is_empty() {
+                    return ToolOutcome::failure(ErrorCode::NotFound, "no tabs");
+                }
+                let idx = match int("index") {
+                    Some(i) if i > 0 => (i - 1) as usize,
+                    _ => s.current_tab,
+                };
+                if idx >= s.tabs.len() {
+                    return ToolOutcome::failure(ErrorCode::NotFound, "no such tab");
+                }
+                s.tabs.remove(idx);
+                s.current_tab = s.current_tab.min(s.tabs.len().saturating_sub(1));
+                ToolOutcome::success("Closed tab")
+            }
+            "browser_tab_new" => {
+                s.tabs
+                    .push(string("url").unwrap_or_else(|| "New Tab".into()));
+                s.current_tab = s.tabs.len() - 1;
+                ToolOutcome::success("Opened new tab")
+            }
+            "media_play_pause" => {
+                s.playing = !s.playing;
+                ToolOutcome::success(if s.playing { "Playing" } else { "Paused" })
+            }
+            _ => ToolOutcome::success(format!("{name} done")),
+        }
+    }
+}
+
+fn bad(msg: &str) -> ToolOutcome {
+    ToolOutcome::failure(ErrorCode::Failed, msg)
+}

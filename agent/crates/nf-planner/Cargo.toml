@@ -1,0 +1,27 @@
+[package]
+name = "nf-planner"
+description = "OpenAI-compatible planner client with tool calling, validation and repair"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytes.workspace = true
+futures-util.workspace = true
+jsonschema.workspace = true
+nf-config.workspace = true
+nf-core-types.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+nf-testkit.workspace = true
+
+[lints]
+workspace = true

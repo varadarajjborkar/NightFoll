@@ -1,0 +1,1010 @@
+//! The rule table. Every rule is an anchored, case-insensitive regex over a
+//! normalised view of the transcript plus a builder that turns captures into
+//! tool calls (or defers).
+
+use crate::engine::{DeferReason, FastContext};
+use crate::panes::{pane_for, strong_pane_for};
+use nf_core_types::ToolCall;
+use regex::{Captures, Regex};
+use serde_json::{json, Value};
+
+/// Which normalised text a rule runs on.
+#[derive(Clone, Copy)]
+pub(crate) enum View {
+    /// Case-preserved text, number words untouched (for app names).
+    Plain,
+    /// Number words and ordinals converted to digits.
+    Numeric,
+}
+
+/// What a rule decided.
+pub(crate) enum Built {
+    /// Exact calls.
+    Calls(Vec<ToolCall>),
+    /// Recognised but must not be run by the fast path.
+    Defer(DeferReason),
+    /// The text looked similar but is not this rule's command.
+    Skip,
+}
+
+/// Environment passed to builders.
+pub(crate) struct Env<'a> {
+    pub step: i64,
+    pub ctx: &'a FastContext,
+}
+
+type Build = Box<dyn Fn(&Captures<'_>, &Env<'_>) -> Built + Send + Sync>;
+
+/// One compiled rule.
+pub(crate) struct Rule {
+    pub name: &'static str,
+    pub tier: u8,
+    pub view: View,
+    pub re: Regex,
+    pub build: Build,
+}
+
+const V: &str = r"(?:the |my |our )?(?:(?:system|computer|mac|laptop|master|speaker|speakers|main) )?(?:volume|sound|audio)(?: level)?";
+const B: &str =
+    r"(?:the |my |our )?(?:(?:screen|display|monitor|laptop|mac) )?brightness(?: level)?";
+const UP: &str =
+    r"(?:increase|raise|turn up|bump up|crank up|boost|pump up|put up|bring up|step up|up)";
+const DOWN: &str = r"(?:decrease|reduce|lower|turn down|bring down|drop|cut|dial down|put down|step down|dial back|down)";
+const FEAT: &str = r"(?P<f>wifi|bluetooth|do not disturb|dnd|airplane mode|flight mode)";
+const SET_VERBS: &str = r"(?:set|put|make|change|adjust|turn|bring|take|move|get|keep)";
+const MOVE_VERBS: &str = r"(?:turn|bring|put|take|dial|set|make|move|get)";
+const NAME: &str = r"[A-Za-z0-9][A-Za-z0-9 .+#_]{0,38}?";
+
+/// Replace each `{N}` with a uniquely named number group (`n`, `n2`, ...)
+/// because the regex engine forbids duplicate group names.
+fn number_groups(p: &str) -> String {
+    let mut out = String::with_capacity(p.len() + 32);
+    let mut rest = p;
+    let mut i = 0;
+    while let Some(pos) = rest.find("{N}") {
+        out.push_str(&rest[..pos]);
+        i += 1;
+        let name = if i == 1 {
+            "n".to_string()
+        } else {
+            format!("n{i}")
+        };
+        out.push_str(&format!("(?P<{name}>[0-9]{{1,4}})"));
+        rest = &rest[pos + 3..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn expand(p: &str) -> String {
+    number_groups(p)
+        .replace("{V}", V)
+        .replace("{B}", B)
+        .replace("{UP}", UP)
+        .replace("{DOWN}", DOWN)
+        .replace("{FEAT}", FEAT)
+        .replace("{SET}", SET_VERBS)
+        .replace("{MOVE}", MOVE_VERBS)
+        .replace("{NAME}", NAME)
+        .replace("{PCT}", r"(?: ?percent)?")
+}
+
+fn rule(
+    name: &'static str,
+    tier: u8,
+    view: View,
+    pattern: &str,
+    build: impl Fn(&Captures<'_>, &Env<'_>) -> Built + Send + Sync + 'static,
+) -> Rule {
+    let full = format!("(?i)^(?:{})$", expand(pattern));
+    let re = Regex::new(&full)
+        .unwrap_or_else(|e| panic!("bad fast-path pattern for {name}: {e}\n{full}"));
+    Rule {
+        name,
+        tier,
+        view,
+        re,
+        build: Box::new(build),
+    }
+}
+
+fn call(name: &str, args: Value) -> ToolCall {
+    ToolCall::new(name, args)
+}
+
+fn one(name: &str, args: Value) -> Built {
+    Built::Calls(vec![call(name, args)])
+}
+
+fn num(c: &Captures<'_>) -> Option<i64> {
+    ["n", "n2", "n3"]
+        .iter()
+        .find_map(|k| c.name(k))
+        .and_then(|m| m.as_str().parse::<i64>().ok())
+}
+
+/// +1 for an `up` group, -1 for a `down` group.
+fn dir(c: &Captures<'_>) -> Option<i64> {
+    if c.name("up").is_some() {
+        Some(1)
+    } else if c.name("down").is_some() {
+        Some(-1)
+    } else {
+        None
+    }
+}
+
+fn on_off(c: &Captures<'_>, key: &str) -> Option<bool> {
+    match c.name(key)?.as_str().to_lowercase().as_str() {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
+const RESERVED_APP_WORDS: &[&str] = &[
+    "volume",
+    "sound",
+    "audio",
+    "brightness",
+    "mode",
+    "theme",
+    "wifi",
+    "wi",
+    "fi",
+    "mute",
+    "tab",
+    "tabs",
+    "window",
+    "page",
+    "file",
+    "folder",
+    "directory",
+    "document",
+    "site",
+    "website",
+    "link",
+    "url",
+    "setting",
+    "settings",
+    "preferences",
+    "menu",
+    "it",
+    "that",
+    "this",
+    "them",
+    "those",
+    "these",
+    "something",
+    "anything",
+    "everything",
+    "new",
+    "another",
+    "a",
+    "an",
+    "one",
+    "some",
+    "and",
+    "then",
+    "with",
+    "in",
+    "on",
+    "at",
+    "for",
+    "to",
+    "from",
+    "about",
+    "by",
+    "using",
+    "after",
+    "before",
+    "up",
+    "down",
+    "my",
+    "me",
+    "please",
+    "off",
+    "all",
+    "other",
+    "else",
+    "bluetooth",
+    "dock",
+    "taskbar",
+    "night",
+    "light",
+    "dark",
+    "screen",
+    "display",
+    "camera",
+    "webcam",
+    "dnd",
+    "airplane",
+    "disturb",
+    "of",
+    "the",
+];
+
+/// Whether `name` is a plausible single application name.
+fn valid_app_name(name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 40 {
+        return false;
+    }
+    let words: Vec<&str> = name.split_whitespace().collect();
+    if words.len() > 4 {
+        return false;
+    }
+    for w in &words {
+        let lw = w.to_lowercase();
+        if RESERVED_APP_WORDS.contains(&lw.as_str()) {
+            return false;
+        }
+        if lw.chars().all(|c| c.is_ascii_digit()) && words.len() == 1 {
+            return false;
+        }
+        if let Some((_, tld)) = lw.rsplit_once('.') {
+            if !tld.is_empty() {
+                return false; // looks like a URL or file name
+            }
+        }
+    }
+    true
+}
+
+fn app_name(c: &Captures<'_>) -> Option<String> {
+    let a = c.name("a")?.as_str().trim();
+    valid_app_name(a).then(|| a.to_string())
+}
+
+fn browser_in_front(ctx: &FastContext) -> bool {
+    const BROWSERS: &[&str] = &[
+        "safari", "chrome", "firefox", "edge", "brave", "arc", "comet", "chromium",
+    ];
+    ctx.frontmost_app.as_deref().is_some_and(|a| {
+        let l = a.to_lowercase();
+        l.split(|c: char| !c.is_alphanumeric())
+            .any(|w| BROWSERS.contains(&w))
+    })
+}
+
+fn tab_key(c: &FastContext, chord: &str) -> Built {
+    if browser_in_front(c) {
+        one("ui_key", json!({"chord": chord}))
+    } else {
+        Built::Defer(DeferReason::NeedsContext)
+    }
+}
+
+/// Every fast-path rule. Tier 0 are specific commands, tier 1 the generic
+/// application commands that only apply when no tier 0 rule matched.
+pub(crate) fn all_rules() -> Vec<Rule> {
+    let mut r = Vec::new();
+    volume(&mut r);
+    brightness(&mut r);
+    appearance_and_toggles(&mut r);
+    settings(&mut r);
+    browser(&mut r);
+    windows(&mut r);
+    misc(&mut r);
+    apps(&mut r);
+    r
+}
+
+fn vol_set(n: i64) -> Built {
+    if (0..=100).contains(&n) {
+        one("audio_set_volume", json!({"percent": n}))
+    } else {
+        Built::Defer(DeferReason::OutOfRange)
+    }
+}
+
+fn vol_delta(sign: i64, n: i64) -> Built {
+    if (1..=100).contains(&n) {
+        one("audio_change_volume", json!({"delta": sign * n}))
+    } else {
+        Built::Defer(DeferReason::OutOfRange)
+    }
+}
+
+fn volume(r: &mut Vec<Rule>) {
+    let num_set = |c: &Captures<'_>, _: &Env<'_>| num(c).map_or(Built::Skip, vol_set);
+    r.push(rule(
+        "volume.set",
+        0,
+        View::Numeric,
+        r"{SET} {V} (?:to|at|as|on) {N}{PCT}",
+        num_set,
+    ));
+    r.push(rule(
+        "volume.set_bare",
+        0,
+        View::Numeric,
+        r"{V} (?:to |at |is |of )?{N}{PCT}",
+        num_set,
+    ));
+    r.push(rule(
+        "volume.set_make",
+        0,
+        View::Numeric,
+        r"(?:make|set) {V} {N}{PCT}",
+        num_set,
+    ));
+    r.push(rule(
+        "volume.set_dir_to",
+        0,
+        View::Numeric,
+        r"(?:{UP}|{DOWN}) {V} to {N}{PCT}",
+        num_set,
+    ));
+    r.push(rule(
+        "volume.set_dir_after",
+        0,
+        View::Numeric,
+        r"{MOVE} {V} (?:up|down|higher|lower) to {N}{PCT}",
+        num_set,
+    ));
+
+    let rel = |c: &Captures<'_>, _: &Env<'_>| match (dir(c), num(c)) {
+        (Some(s), Some(n)) => vol_delta(s, n),
+        _ => Built::Skip,
+    };
+    r.push(rule(
+        "volume.rel_verb",
+        0,
+        View::Numeric,
+        r"(?:(?P<up>{UP})|(?P<down>{DOWN})) {V} (?:by )?{N}{PCT}",
+        rel,
+    ));
+    r.push(rule(
+        "volume.rel_after",
+        0,
+        View::Numeric,
+        r"(?:{MOVE} )?{V} (?:(?P<up>up|higher)|(?P<down>down|lower)) (?:by )?{N}{PCT}",
+        rel,
+    ));
+
+    let step = |c: &Captures<'_>, e: &Env<'_>| match dir(c) {
+        Some(s) => one("audio_change_volume", json!({"delta": s * e.step})),
+        None => Built::Skip,
+    };
+    r.push(rule(
+        "volume.step_verb",
+        0,
+        View::Numeric,
+        r"(?:(?P<up>{UP})|(?P<down>{DOWN})) {V}",
+        step,
+    ));
+    r.push(rule(
+        "volume.step_after",
+        0,
+        View::Numeric,
+        r"(?:{MOVE} )?{V} (?:(?P<up>up|higher)|(?P<down>down|lower))",
+        step,
+    ));
+    r.push(rule("volume.step_more_less", 0, View::Numeric,
+        r"(?:make|get) {V} (?:(?P<up>more|louder|higher|bigger|stronger)|(?P<down>less|softer|quieter|lower|smaller|weaker))",
+        step));
+    r.push(rule(
+        "volume.step_comparative",
+        0,
+        View::Numeric,
+        r"(?:(?:make|get|go) )?(?:it )?(?:(?P<up>louder)|(?P<down>quieter|softer))",
+        step,
+    ));
+    r.push(rule(
+        "volume.step_more_noun",
+        0,
+        View::Numeric,
+        r"(?:(?P<up>more)|(?P<down>less)) {V}",
+        step,
+    ));
+
+    let special = |c: &Captures<'_>, _: &Env<'_>| {
+        if c.name("max").is_some() {
+            vol_set(100)
+        } else if c.name("min").is_some() {
+            vol_set(0)
+        } else if c.name("half").is_some() {
+            vol_set(50)
+        } else {
+            Built::Skip
+        }
+    };
+    r.push(rule("volume.special", 0, View::Numeric,
+        r"(?:(?:set|turn|put|make) )?{V} (?:to |at )?(?:(?P<max>max|maximum|full|highest)|(?P<min>min|minimum|lowest)|(?P<half>half))",
+        special));
+    r.push(rule(
+        "volume.special_adj",
+        0,
+        View::Numeric,
+        r"(?:(?P<max>max|maximum|full|highest)|(?P<min>min|minimum|lowest)|(?P<half>half)) {V}",
+        special,
+    ));
+
+    r.push(rule("volume.mute", 0, View::Numeric,
+        r"(?P<un>un)?mute(?: {V}| (?:the |my )?(?:mac|computer|laptop|pc|speakers|everything|system|audio))?",
+        |c, _| one("audio_mute", json!({"muted": c.name("un").is_none()}))));
+    r.push(rule(
+        "volume.turn_off_on",
+        0,
+        View::Numeric,
+        r"turn (?P<s>off|on) {V}",
+        |c, _| on_off(c, "s").map_or(Built::Skip, |on| one("audio_mute", json!({"muted": !on}))),
+    ));
+    r.push(rule(
+        "volume.turn_noun_off_on",
+        0,
+        View::Numeric,
+        r"turn {V} (?P<s>off|on)",
+        |c, _| on_off(c, "s").map_or(Built::Skip, |on| one("audio_mute", json!({"muted": !on}))),
+    ));
+    r.push(rule("volume.get", 0, View::Numeric,
+        r"(?:what is|whats|tell me|show me|get|check) (?:the |my )?(?:current )?(?:system |master )?(?:volume|sound|audio)(?: level)?",
+        |_, _| one("audio_get_volume", json!({}))));
+}
+
+fn bri_set(n: i64) -> Built {
+    if (0..=100).contains(&n) {
+        one("display_set_brightness", json!({"percent": n}))
+    } else {
+        Built::Defer(DeferReason::OutOfRange)
+    }
+}
+
+fn bri_delta(sign: i64, n: i64) -> Built {
+    if (1..=100).contains(&n) {
+        one("display_change_brightness", json!({"delta": sign * n}))
+    } else {
+        Built::Defer(DeferReason::OutOfRange)
+    }
+}
+
+fn brightness(r: &mut Vec<Rule>) {
+    let num_set = |c: &Captures<'_>, _: &Env<'_>| num(c).map_or(Built::Skip, bri_set);
+    r.push(rule(
+        "brightness.set",
+        0,
+        View::Numeric,
+        r"{SET} {B} (?:to|at|as|on) {N}{PCT}",
+        num_set,
+    ));
+    r.push(rule(
+        "brightness.set_bare",
+        0,
+        View::Numeric,
+        r"{B} (?:to |at |is |of )?{N}{PCT}",
+        num_set,
+    ));
+    r.push(rule(
+        "brightness.set_make",
+        0,
+        View::Numeric,
+        r"(?:make|set) {B} {N}{PCT}",
+        num_set,
+    ));
+    r.push(rule(
+        "brightness.set_dir_to",
+        0,
+        View::Numeric,
+        r"(?:{UP}|{DOWN}) {B} to {N}{PCT}",
+        num_set,
+    ));
+    let rel = |c: &Captures<'_>, _: &Env<'_>| match (dir(c), num(c)) {
+        (Some(s), Some(n)) => bri_delta(s, n),
+        _ => Built::Skip,
+    };
+    r.push(rule(
+        "brightness.rel_verb",
+        0,
+        View::Numeric,
+        r"(?:(?P<up>{UP})|(?P<down>{DOWN})) {B} (?:by )?{N}{PCT}",
+        rel,
+    ));
+    r.push(rule(
+        "brightness.rel_after",
+        0,
+        View::Numeric,
+        r"(?:{MOVE} )?{B} (?:(?P<up>up|higher)|(?P<down>down|lower)) (?:by )?{N}{PCT}",
+        rel,
+    ));
+    let step = |c: &Captures<'_>, e: &Env<'_>| match dir(c) {
+        Some(s) => one("display_change_brightness", json!({"delta": s * e.step})),
+        None => Built::Skip,
+    };
+    r.push(rule(
+        "brightness.step_verb",
+        0,
+        View::Numeric,
+        r"(?:(?P<up>{UP})|(?P<down>{DOWN})) {B}",
+        step,
+    ));
+    r.push(rule(
+        "brightness.step_after",
+        0,
+        View::Numeric,
+        r"(?:{MOVE} )?{B} (?:(?P<up>up|higher)|(?P<down>down|lower))",
+        step,
+    ));
+    r.push(rule(
+        "brightness.step_make",
+        0,
+        View::Numeric,
+        r"(?:make|get) {B} (?:(?P<up>more|higher|brighter)|(?P<down>less|lower|dimmer))",
+        step,
+    ));
+    r.push(rule("brightness.step_comparative", 0, View::Numeric,
+        r"(?:(?:make|get) )?(?:(?:it|the screen|the display|my screen|the monitor|my display) )?(?:(?P<up>brighter)|(?P<down>dimmer))",
+        step));
+    r.push(rule(
+        "brightness.brighten_dim",
+        0,
+        View::Numeric,
+        r"(?:(?P<up>brighten)|(?P<down>dim)) (?:the |my )?(?:screen|display|monitor|laptop screen)",
+        step,
+    ));
+    let special = |c: &Captures<'_>, _: &Env<'_>| {
+        if c.name("max").is_some() {
+            bri_set(100)
+        } else {
+            bri_set(50)
+        }
+    };
+    r.push(rule(
+        "brightness.special",
+        0,
+        View::Numeric,
+        r"(?:(?:set|turn|put|make) )?{B} (?:to |at )?(?:(?P<max>max|maximum|full|highest)|(?P<half>half))",
+        special,
+    ));
+    r.push(rule(
+        "brightness.special_adj",
+        0,
+        View::Numeric,
+        r"(?:(?P<max>max|maximum|full|highest)|(?P<half>half)) {B}",
+        special,
+    ));
+}
+
+fn appearance_and_toggles(r: &mut Vec<Rule>) {
+    let dark = |v: bool| {
+        move |_: &Captures<'_>, _: &Env<'_>| one("display_set_dark_mode", json!({"enabled": v}))
+    };
+    r.push(rule(
+        "dark.turn_on_off",
+        0,
+        View::Numeric,
+        r"(?:turn|switch|set|put) (?P<s>on|off) (?:the )?dark (?:mode|theme|appearance)",
+        |c, _| {
+            on_off(c, "s").map_or(Built::Skip, |v| {
+                one("display_set_dark_mode", json!({"enabled": v}))
+            })
+        },
+    ));
+    r.push(rule(
+        "dark.turn_mode_on_off",
+        0,
+        View::Numeric,
+        r"(?:turn|switch|set|put) (?:the )?dark (?:mode|theme|appearance) (?P<s>on|off)",
+        |c, _| {
+            on_off(c, "s").map_or(Built::Skip, |v| {
+                one("display_set_dark_mode", json!({"enabled": v}))
+            })
+        },
+    ));
+    r.push(rule(
+        "dark.mode_on_off",
+        0,
+        View::Numeric,
+        r"dark (?:mode|theme) (?P<s>on|off)",
+        |c, _| {
+            on_off(c, "s").map_or(Built::Skip, |v| {
+                one("display_set_dark_mode", json!({"enabled": v}))
+            })
+        },
+    ));
+    r.push(rule(
+        "dark.enable",
+        0,
+        View::Numeric,
+        r"(?:enable|activate|use|start) (?:the )?dark (?:mode|theme|appearance)",
+        dark(true),
+    ));
+    r.push(rule(
+        "dark.disable",
+        0,
+        View::Numeric,
+        r"(?:disable|deactivate|stop using|exit|leave) (?:the )?dark (?:mode|theme|appearance)",
+        dark(false),
+    ));
+    r.push(rule(
+        "dark.switch_to_dark",
+        0,
+        View::Numeric,
+        r"(?:switch|change|go|turn|set) (?:over )?to (?:the )?dark (?:mode|theme|appearance)",
+        dark(true),
+    ));
+    r.push(rule(
+        "dark.switch_to_light",
+        0,
+        View::Numeric,
+        r"(?:switch|change|go|turn|set) (?:over )?to (?:the )?light (?:mode|theme|appearance)",
+        dark(false),
+    ));
+    r.push(rule(
+        "dark.use_light",
+        0,
+        View::Numeric,
+        r"(?:enable|activate|use) (?:the )?light (?:mode|theme|appearance)",
+        dark(false),
+    ));
+    r.push(rule(
+        "dark.light_mode_on",
+        0,
+        View::Numeric,
+        r"light mode on",
+        dark(false),
+    ));
+    r.push(rule(
+        "dark.set_appearance",
+        0,
+        View::Numeric,
+        r"set (?:the )?appearance to (?P<m>dark|light)",
+        |c, _| {
+            one(
+                "display_set_dark_mode",
+                json!({"enabled": c["m"].eq_ignore_ascii_case("dark")}),
+            )
+        },
+    ));
+
+    r.push(rule(
+        "night.turn",
+        0,
+        View::Numeric,
+        r"(?:turn|switch|set) (?P<s>on|off) (?:the )?night (?:shift|light)",
+        |c, _| {
+            on_off(c, "s").map_or(Built::Skip, |v| {
+                one("display_set_night_light", json!({"enabled": v}))
+            })
+        },
+    ));
+    r.push(rule(
+        "night.turn_after",
+        0,
+        View::Numeric,
+        r"(?:turn|switch|set) (?:the )?night (?:shift|light) (?P<s>on|off)",
+        |c, _| {
+            on_off(c, "s").map_or(Built::Skip, |v| {
+                one("display_set_night_light", json!({"enabled": v}))
+            })
+        },
+    ));
+    r.push(rule(
+        "night.bare_on_off",
+        0,
+        View::Numeric,
+        r"night (?:shift|light) (?P<s>on|off)",
+        |c, _| {
+            on_off(c, "s").map_or(Built::Skip, |v| {
+                one("display_set_night_light", json!({"enabled": v}))
+            })
+        },
+    ));
+    r.push(rule(
+        "night.enable",
+        0,
+        View::Numeric,
+        r"(?P<s>enable|disable) (?:the )?night (?:shift|light)",
+        |c, _| {
+            one(
+                "display_set_night_light",
+                json!({"enabled": c["s"].eq_ignore_ascii_case("enable")}),
+            )
+        },
+    ));
+
+    let feature = |c: &Captures<'_>| -> Option<&'static str> {
+        match c.name("f")?.as_str().to_lowercase().as_str() {
+            "wifi" => Some("wifi"),
+            "bluetooth" => Some("bluetooth"),
+            "do not disturb" | "dnd" => Some("do_not_disturb"),
+            "airplane mode" | "flight mode" => Some("airplane_mode"),
+            _ => None,
+        }
+    };
+    let toggle = move |c: &Captures<'_>, v: bool| match feature(c) {
+        Some(f) => one("system_toggle", json!({"feature": f, "enabled": v})),
+        None => Built::Skip,
+    };
+    r.push(rule(
+        "toggle.turn_on_off",
+        0,
+        View::Numeric,
+        r"(?:turn|switch|set|put) (?P<s>on|off) (?:the |my )?{FEAT}",
+        move |c, _| on_off(c, "s").map_or(Built::Skip, |v| toggle(c, v)),
+    ));
+    r.push(rule(
+        "toggle.turn_feature_on_off",
+        0,
+        View::Numeric,
+        r"(?:turn|switch|set|put) (?:the |my )?{FEAT} (?P<s>on|off)",
+        move |c, _| on_off(c, "s").map_or(Built::Skip, |v| toggle(c, v)),
+    ));
+    r.push(rule(
+        "toggle.enable_disable",
+        0,
+        View::Numeric,
+        r"(?P<s>enable|disable|activate|deactivate) (?:the |my )?{FEAT}",
+        move |c, _| {
+            let on = matches!(c["s"].to_lowercase().as_str(), "enable" | "activate");
+            toggle(c, on)
+        },
+    ));
+    r.push(rule(
+        "toggle.feature_on_off",
+        0,
+        View::Numeric,
+        r"{FEAT} (?P<s>on|off)",
+        move |c, _| on_off(c, "s").map_or(Built::Skip, |v| toggle(c, v)),
+    ));
+}
+
+const SHOW: &str =
+    r"(?:open|show|launch|go to|take me to|bring up|pull up|open up|show me|navigate to|start)";
+const SYS: &str = r"(?:system |windows |mac |pc )?";
+
+fn settings(r: &mut Vec<Rule>) {
+    let open = |pane: &str| one("settings_open", json!({"pane": pane}));
+    let pat = |s: &str| s.replace("{SHOW}", SHOW).replace("{SYS}", SYS);
+    r.push(rule("settings.of", 0, View::Plain,
+        &pat(r"{SHOW} (?:me )?(?:the )?{SYS}settings (?:of|for|to|on|about|related to) (?:the )?(?P<p>[A-Za-z ]{2,40}?)(?: settings| page| options| panel| pane)?"),
+        move |c, _| pane_for(&c["p"]).map_or(Built::Skip, open)));
+    r.push(rule("settings.named", 0, View::Plain,
+        &pat(r"{SHOW} (?:me )?(?:the )?{SYS}(?P<p>[A-Za-z ]{2,40}?) (?:settings|preferences|options)(?: page| pane| panel| screen| window| menu)?"),
+        move |c, _| pane_for(&c["p"]).map_or(Built::Skip, open)));
+    r.push(rule(
+        "settings.general",
+        0,
+        View::Plain,
+        &pat(r"{SHOW} (?:me )?(?:the )?{SYS}(?:settings|preferences)(?: app| page| window)?"),
+        move |_, _| open("general"),
+    ));
+    r.push(rule("settings.then_pane", 0, View::Plain,
+        &pat(r"{SHOW} (?:the )?{SYS}settings (?:and|then) (?:go to |open |show |click on |select |click )?(?:the )?(?P<p>[A-Za-z ]{2,40})"),
+        move |c, _| pane_for(&c["p"]).map_or(Built::Skip, open)));
+    r.push(rule(
+        "settings.strong_alias",
+        0,
+        View::Plain,
+        &pat(r"(?:open|show|launch|show me|go to) (?:the )?(?P<p>[A-Za-z ]{3,30})"),
+        move |c, _| strong_pane_for(&c["p"]).map_or(Built::Skip, open),
+    ));
+}
+
+fn tab_idx(c: &Captures<'_>, _: &Env<'_>) -> Built {
+    match num(c) {
+        Some(n) if (1..=99).contains(&n) => one("browser_tab_switch", json!({"index": n})),
+        Some(_) => Built::Defer(DeferReason::OutOfRange),
+        None => Built::Skip,
+    }
+}
+
+fn browser(r: &mut Vec<Rule>) {
+    r.push(rule(
+        "tab.close_current",
+        0,
+        View::Numeric,
+        r"close (?:(?:this|the|that|current|my|active|open|browser) )*tab",
+        |_, _| one("browser_tab_close", json!({})),
+    ));
+    r.push(rule(
+        "tab.close_index",
+        0,
+        View::Numeric,
+        r"close (?:the )?(?:tab (?:number |no |num )?{N}|{N} tab)",
+        |c, _| match num(c) {
+            Some(n) if (1..=99).contains(&n) => one("browser_tab_close", json!({"index": n})),
+            Some(_) => Built::Defer(DeferReason::OutOfRange),
+            None => Built::Skip,
+        },
+    ));
+    r.push(rule(
+        "tab.new_bare",
+        0,
+        View::Numeric,
+        r"new (?:browser )?tab",
+        |_, _| one("browser_tab_new", json!({})),
+    ));
+    r.push(rule("tab.new", 0, View::Numeric,
+        r"(?:open|create|make|start|add)(?: up)? (?:(?:a|an|another|one) (?:new )?|new )(?:browser )?tab",
+        |_, _| one("browser_tab_new", json!({}))));
+    r.push(rule("tab.reload", 0, View::Numeric,
+        r"(?:reload|refresh)(?: (?:this|the|current|that))?(?: (?:current|open))?(?: page| tab| website| site| webpage)?",
+        |_, _| one("browser_reload", json!({}))));
+    r.push(rule("tab.switch_to_index", 0, View::Numeric,
+        r"(?:go|switch|change|move|jump|navigate|flip) to (?:the )?(?:(?:browser )?tab (?:number |no |num )?{N}|{N} (?:browser )?tab)",
+        tab_idx));
+    r.push(rule(
+        "tab.change_tab_to",
+        0,
+        View::Numeric,
+        r"(?:go|switch|change|move|jump) (?:the )?tab to (?:number |no |num )?{N}",
+        tab_idx,
+    ));
+    r.push(rule("tab.open_index", 0, View::Numeric,
+        r"(?:open|show|select|focus|activate|show me) (?:the )?(?:tab (?:number |no |num )?{N}|{N} tab)", tab_idx));
+    r.push(rule(
+        "tab.bare_index",
+        0,
+        View::Numeric,
+        r"(?:browser )?tab {N}",
+        tab_idx,
+    ));
+    r.push(rule(
+        "tab.last",
+        0,
+        View::Numeric,
+        r"(?:(?:go|switch|change|move|jump|navigate) to|select|show|open|focus) (?:the )?last tab",
+        |_, _| one("browser_tab_switch", json!({"index": -1})),
+    ));
+    r.push(rule(
+        "tab.switch_by_title",
+        0,
+        View::Plain,
+        r"(?:go|switch|change|move) to (?:the )?(?P<t>[A-Za-z0-9 .]{1,40}?) tab",
+        |c, _| {
+            let t = c["t"].trim().to_string();
+            const RESERVED: &[&str] = &[
+                "next", "previous", "prev", "last", "first", "new", "other", "another", "current",
+                "this", "that", "my", "a", "an", "one", "browser", "open", "back", "same", "right",
+                "left", "second", "third", "tab",
+            ];
+            let words: Vec<String> = t.split_whitespace().map(str::to_lowercase).collect();
+            let digits = words
+                .iter()
+                .any(|w| w.chars().any(|ch| ch.is_ascii_digit()));
+            if words.is_empty()
+                || words.len() > 3
+                || digits
+                || words.iter().any(|w| RESERVED.contains(&w.as_str()))
+            {
+                Built::Skip
+            } else {
+                one("browser_tab_switch", json!({"match": t}))
+            }
+        },
+    ));
+    r.push(rule(
+        "tab.next",
+        0,
+        View::Numeric,
+        r"(?:(?:go|switch|move|change|jump) to (?:the )?)?next (?:browser )?tab",
+        |_, e| tab_key(e.ctx, "ctrl+tab"),
+    ));
+    r.push(rule("tab.previous", 0, View::Numeric,
+        r"(?:(?:go|switch|move|change|jump) (?:back )?to (?:the )?)?(?:previous|prev) (?:browser )?tab",
+        |_, e| tab_key(e.ctx, "ctrl+shift+tab")));
+}
+
+fn windows(r: &mut Vec<Rule>) {
+    r.push(rule(
+        "window.act",
+        0,
+        View::Numeric,
+        r"(?P<m>minimize|maximize|close) (?:(?:this|the|current|front|active|my) )*window",
+        |c, _| match c["m"].to_lowercase().as_str() {
+            "minimize" => one("window_minimize", json!({})),
+            "maximize" => one("window_maximize", json!({})),
+            "close" => one("window_close", json!({})),
+            _ => Built::Skip,
+        },
+    ));
+    r.push(rule("window.move_named", 0, View::Numeric,
+        r"(?:move|send|put) (?:(?:this|the|current|front) )*window to (?:the )?(?P<w>next|previous|main|primary) (?:display|screen|monitor)",
+        |c, _| {
+            let w = match c["w"].to_lowercase().as_str() {
+                "primary" => "main".to_string(),
+                other => other.to_string(),
+            };
+            one("window_move_to_display", json!({"display": w}))
+        }));
+    r.push(rule("window.move_index", 0, View::Numeric,
+        r"(?:move|send|put) (?:(?:this|the|current|front) )*window to (?:the )?(?:(?:display|screen|monitor) {N}|{N} (?:display|screen|monitor))",
+        |c, _| match num(c) {
+            Some(n) if (1..=9).contains(&n) => one("window_move_to_display", json!({"display": n.to_string()})),
+            Some(_) => Built::Defer(DeferReason::OutOfRange),
+            None => Built::Skip,
+        }));
+}
+
+fn misc(r: &mut Vec<Rule>) {
+    r.push(rule("camera.open", 0, View::Numeric,
+        r"(?:open|launch|start|turn on|switch on|show|fire up|bring up)(?: up)? (?:the |my )?(?:camera|webcam)(?: app| application)?",
+        |_, _| one("camera_open", json!({}))));
+    r.push(rule("screenshot.screen", 0, View::Numeric,
+        r"(?:(?:take|grab|capture|make)(?: me)? (?:a |an )?)?(?:screenshot|screen shot|screen capture)",
+        |_, _| one("system_screenshot", json!({}))));
+    r.push(rule("screenshot.window", 0, View::Numeric,
+        r"(?:take|grab|capture) (?:a |an )?(?:screenshot|screen shot) of (?:(?:this|the|my|current|front|active) )*window",
+        |_, _| one("system_screenshot", json!({"target": "window"}))));
+    r.push(rule(
+        "system.lock",
+        0,
+        View::Numeric,
+        r"lock (?:the |my |this )?(?:screen|computer|mac|laptop|pc|macbook|system)",
+        |_, _| one("system_lock", json!({})),
+    ));
+    r.push(rule("system.sleep", 0, View::Numeric,
+        r"(?:put (?:the |my |this )?(?:computer|mac|laptop|pc|macbook|system) (?:to sleep|in sleep mode|into sleep mode)|sleep (?:the |my |this )?(?:computer|mac|laptop|pc|system|macbook)|go to sleep)",
+        |_, _| one("system_sleep", json!({}))));
+    r.push(rule("media.play_pause", 0, View::Numeric,
+        r"(?:(?:play|pause|resume|continue)(?: (?:the )?(?:music|song|track|video|media|playback|audio))?|play pause|play or pause|toggle (?:play|playback|music|play pause))",
+        |_, _| one("media_play_pause", json!({}))));
+    r.push(rule("media.next", 0, View::Numeric,
+        r"(?:(?:play |go to |skip to |switch to )?(?:the )?next (?:song|track|one|1|music|video)|skip(?: this| the| current)?(?: song| track)?)",
+        |_, _| one("media_next", json!({}))));
+    r.push(rule(
+        "media.previous",
+        0,
+        View::Numeric,
+        r"(?:play |go to |skip to |go back to )?(?:the )?(?:previous|prev) (?:song|track|one|1)",
+        |_, _| one("media_previous", json!({})),
+    ));
+    r.push(rule("apps.list", 0, View::Numeric,
+        r"(?:(?:what|which) apps are (?:running|open)|(?:list|show)(?: me)?(?: all)?(?: the)? (?:running|open) apps)",
+        |_, _| one("app_list_running", json!({}))));
+}
+
+fn apps(r: &mut Vec<Rule>) {
+    r.push(rule("app.open", 1, View::Plain,
+        r"(?:open|launch|start|run|fire up|bring up|open up)(?: up)? (?:the )?(?P<a>{NAME})(?: app| application| program)?",
+        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_open", json!({"app": a})))));
+    r.push(rule("app.quit", 1, View::Plain,
+        r"(?:quit|exit|terminate)(?: out of)? (?:the )?(?P<a>{NAME})(?: app| application| program)?",
+        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_quit", json!({"app": a})))));
+    r.push(rule(
+        "app.close_app",
+        1,
+        View::Plain,
+        r"close (?:the )?(?P<a>{NAME}) (?:app|application|program)",
+        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_quit", json!({"app": a}))),
+    ));
+    r.push(rule(
+        "app.force_quit",
+        1,
+        View::Plain,
+        r"force quit (?:the )?(?P<a>{NAME})(?: app| application| program)?",
+        |c, _| {
+            app_name(c).map_or(Built::Skip, |a| {
+                one("app_quit", json!({"app": a, "force": true}))
+            })
+        },
+    ));
+    r.push(rule(
+        "app.hide",
+        1,
+        View::Plain,
+        r"hide (?:the )?(?P<a>{NAME})(?: app| application)?",
+        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_hide", json!({"app": a}))),
+    ));
+    r.push(rule(
+        "app.focus",
+        1,
+        View::Plain,
+        r"(?:switch to|focus|go to) (?:the )?(?P<a>{NAME}) (?:app|application)",
+        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_focus", json!({"app": a}))),
+    ));
+    r.push(rule(
+        "app.focus_front",
+        1,
+        View::Plain,
+        r"bring (?:the )?(?P<a>{NAME})(?: app)? to (?:the )?(?:front|foreground)",
+        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_focus", json!({"app": a}))),
+    ));
+    r.push(rule("dock.remove", 1, View::Plain,
+        r"(?:remove|unpin|delete|take|get rid of|drop) (?:the )?(?P<a>{NAME})(?: app| icon)? (?:from|off|off of|out of) (?:the |my )?(?:dock|taskbar|task bar)",
+        |c, _| app_name(c).map_or(Built::Skip, |a| one("dock_remove", json!({"app": a})))));
+    r.push(rule("dock.add", 1, View::Plain,
+        r"(?:add|pin|put|keep|place) (?:the )?(?P<a>{NAME})(?: app| icon)? (?:to|in|on|into) (?:the |my )?(?:dock|taskbar|task bar)",
+        |c, _| app_name(c).map_or(Built::Skip, |a| one("dock_add", json!({"app": a})))));
+}
