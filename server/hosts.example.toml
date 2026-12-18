@@ -1,0 +1,35 @@
+# Model host endpoints for nightfoll-agent. Copy to hosts.toml (gitignored) and edit.
+# Every host speaks the OpenAI-compatible API (/v1/chat/completions, /v1/models, /health).
+
+[hosts.laptop]
+# RTX 4060 laptop, llama.cpp CUDA. LAN only (firewall limits to 192.168.0.0/24); DHCP address may change.
+kind = "llama.cpp"
+base_url = "http://192.168.1.20"
+
+[roles.planner]
+host = "laptop"
+port = 8080              # config "dual": Qwen3.5-4B. In config "single" there is no 8080; use 8081.
+model = "qwen"
+thinking = false         # sent as chat_template_kwargs {"enable_thinking": false}
+temperature = 0.0
+max_tokens = 256
+
+[roles.grounder]
+host = "laptop"
+port = 8081
+model = "holo"
+thinking = false
+temperature = 0.0
+max_tokens = 48
+image_width = 960        # downscale screenshots to this width before sending; output is [0,1000] normalized
+
+# Single-model mode: point the planner at the grounder.
+# [roles.planner]
+# host = "laptop"
+# port = 8081
+# model = "holo"
+
+# AWS GPU (vLLM) when running, same shape:
+# [hosts.aws]
+# kind = "vllm"
+# base_url = "http://<instance-ip>"

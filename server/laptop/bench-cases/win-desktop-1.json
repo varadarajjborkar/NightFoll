@@ -1,0 +1,122 @@
+[
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the Google Chrome icon in the taskbar",
+  "box": [
+   1108,
+   1150,
+   1144,
+   1190
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the Windows Start button",
+  "box": [
+   503,
+   1152,
+   537,
+   1188
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the Search button in the taskbar",
+  "box": [
+   558,
+   1152,
+   594,
+   1188
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the close button of the terminal window",
+  "box": [
+   1496,
+   72,
+   1538,
+   108
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the minimize button of the terminal window",
+  "box": [
+   1380,
+   72,
+   1420,
+   108
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the Recycle Bin icon on the desktop",
+  "box": [
+   18,
+   8,
+   76,
+   96
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the Google Chrome shortcut icon on the desktop",
+  "box": [
+   8,
+   372,
+   82,
+   480
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the Microsoft Edge shortcut icon on the desktop",
+  "box": [
+   8,
+   495,
+   82,
+   600
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the Visual Studio Code icon in the taskbar",
+  "box": [
+   1050,
+   1150,
+   1092,
+   1190
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the Wi-Fi icon in the system tray",
+  "box": [
+   1662,
+   1152,
+   1698,
+   1188
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the new tab plus button in the terminal tab bar",
+  "box": [
+   386,
+   80,
+   416,
+   110
+  ]
+ },
+ {
+  "image": "~/nightfoll-data/ws-model-host/shots/desk_1.png",
+  "instruction": "the Excel shortcut icon on the desktop",
+  "box": [
+   8,
+   738,
+   82,
+   828
+  ]
+ }
+]

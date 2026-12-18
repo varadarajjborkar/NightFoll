@@ -1,0 +1,25 @@
+{
+  "files": [
+    {
+      "repo": "mradermacher/Holo-3.1-4B-GGUF",
+      "remote": "Holo-3.1-4B.Q4_K_M.gguf",
+      "name": "Holo-3.1-4B.Q4_K_M.gguf",
+      "size": 3066386464,
+      "sha256": "cfdd26e8e9ee34de0c052ea68fb5c61dd8f34986fa3e1b631e2bab6ab1b44ac9"
+    },
+    {
+      "repo": "mradermacher/Holo-3.1-4B-GGUF",
+      "remote": "Holo-3.1-4B.mmproj-f16.gguf",
+      "name": "Holo-3.1-4B.mmproj-f16.gguf",
+      "size": 672424256,
+      "sha256": "4eca6e6633c5384c4f6e220e1076fd6b96c53bc75baf421c553a8d8ba9649f5f"
+    },
+    {
+      "repo": "unsloth/Qwen3.5-4B-GGUF",
+      "remote": "Qwen3.5-4B-Q4_K_M.gguf",
+      "name": "Qwen3.5-4B-Q4_K_M.gguf",
+      "size": 2740937888,
+      "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+    }
+  ]
+}
