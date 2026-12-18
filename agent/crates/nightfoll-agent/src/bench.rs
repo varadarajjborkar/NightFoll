@@ -113,7 +113,11 @@ pub fn run_bench(iterations: usize) -> BenchReport {
     let t = Instant::now();
     let tools = ToolSet::new(
         &ToolCatalog::embedded(),
-        &ToolSetOptions::for_platform(Platform::current()),
+        // nightfoll ships no Linux tool set; benchmark the macOS one there.
+        &ToolSetOptions::for_platform(match Platform::current() {
+            Platform::Linux => Platform::MacOs,
+            p => p,
+        }),
     )
     .expect("spec schemas compile");
     let toolset_build_ms = t.elapsed().as_secs_f64() * 1000.0;

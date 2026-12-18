@@ -12,3 +12,15 @@ mod openai;
 
 pub use executor::{MockConfig, MockExecutor, MockState};
 pub use openai::{MockOpenAi, MockReply};
+
+use nf_core_types::Platform;
+
+/// Platform that tests and the mock executor emulate: the host platform
+/// on macOS and Windows, macOS elsewhere (Linux CI), since nightfoll
+/// ships no Linux tool set.
+pub fn test_platform() -> Platform {
+    match Platform::current() {
+        Platform::Linux => Platform::MacOs,
+        p => p,
+    }
+}

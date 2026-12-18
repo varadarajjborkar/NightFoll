@@ -3,9 +3,9 @@
 //! machine.
 
 use nf_config::Config;
-use nf_core_types::{Platform, Transcript};
+use nf_core_types::Transcript;
 use nf_safety::{Answer, FixedConfirmer};
-use nf_testkit::{MockConfig, MockExecutor, MockOpenAi, MockReply};
+use nf_testkit::{test_platform, MockConfig, MockExecutor, MockOpenAi, MockReply};
 use nightfoll_agent::{Agent, AgentOptions, ExecutorChoice, Route};
 use serde_json::json;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ async fn agent_with(mock: MockExecutor, url: Option<String>, answer: Answer) -> 
     Agent::new(
         cfg,
         AgentOptions {
-            platform: Platform::current(),
+            platform: test_platform(),
             executor: ExecutorChoice::Mock(mock),
             confirmer: Arc::new(FixedConfirmer(answer)),
         },
@@ -279,7 +279,7 @@ async fn real_executor_process_over_stdio() {
     let a = Agent::new(
         cfg,
         AgentOptions {
-            platform: Platform::current(),
+            platform: test_platform(),
             executor: ExecutorChoice::Process {
                 path: exe.into(),
                 args: vec!["mock-exec".into()],

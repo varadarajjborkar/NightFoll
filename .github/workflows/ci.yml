@@ -21,3 +21,23 @@ jobs:
           python-version: "3.12"
       - name: Text style gate (no em dashes, no trailing whitespace, one final newline)
         run: python3 scripts/check_style.py
+
+  agent-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests (mock executor and mock model server only)
+        run: cargo test --workspace --locked

@@ -84,7 +84,7 @@ pub struct MockConfig {
 impl Default for MockConfig {
     fn default() -> Self {
         Self {
-            platform: Platform::current(),
+            platform: crate::test_platform(),
             hide_tools: Vec::new(),
             delays: HashMap::new(),
             crash_on_call: None,

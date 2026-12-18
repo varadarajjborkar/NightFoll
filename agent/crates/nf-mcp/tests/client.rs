@@ -1,10 +1,10 @@
 //! Client tests against the in-process mock executor.
 
-use nf_core_types::{CancelToken, ErrorCode, Platform, ToolCatalog};
+use nf_core_types::{CancelToken, ErrorCode, ToolCatalog};
 use nf_mcp::{
     validate_tool_list, CallOptions, ClientOptions, Connection, FnConnector, McpClient, McpError,
 };
-use nf_testkit::{MockConfig, MockExecutor};
+use nf_testkit::{test_platform, MockConfig, MockExecutor};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
@@ -52,7 +52,7 @@ async fn handshake_lists_conformant_tools() {
     assert_eq!(info.protocol_version, "2025-06-18");
     let tools = c.tools().await.unwrap();
     let catalog = ToolCatalog::embedded();
-    let report = validate_tool_list(&tools, &catalog, Platform::current());
+    let report = validate_tool_list(&tools, &catalog, test_platform());
     assert!(report.is_conformant(), "{}", report.describe());
     assert_eq!(tools.len(), catalog.tools().len());
 }
@@ -276,7 +276,7 @@ async fn hidden_tools_show_up_as_missing() {
     let report = validate_tool_list(
         &c.tools().await.unwrap(),
         &ToolCatalog::embedded(),
-        Platform::current(),
+        test_platform(),
     );
     assert_eq!(report.missing, vec!["camera_open"]);
 }
