@@ -1,0 +1,147 @@
+{
+ "version": "1.0.0",
+ "platform": "mock",
+ "tasks": [
+  {
+   "id": "x01.volume",
+   "title": "Mock volume",
+   "request": "decrease the volume by twenty percent",
+   "calls": [
+    {
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": -20
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "state_set",
+     "args": {
+      "key": "volume",
+      "value": 60
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "state",
+     "args": {
+      "key": "volume"
+     },
+     "op": "approx",
+     "value": 40,
+     "tol": 1
+    }
+   ],
+   "cleanup": [],
+   "tags": [
+    "mock"
+   ],
+   "platform": "mock"
+  },
+  {
+   "id": "x02.dark",
+   "title": "Mock dark mode",
+   "request": "turn on dark mode",
+   "calls": [
+    {
+     "tool": "display_set_dark_mode",
+     "args": {
+      "enabled": true
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "state_set",
+     "args": {
+      "key": "dark",
+      "value": "False"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "state",
+     "args": {
+      "key": "dark"
+     },
+     "op": "eq",
+     "value": "True"
+    }
+   ],
+   "cleanup": [],
+   "tags": [
+    "mock"
+   ],
+   "platform": "mock"
+  },
+  {
+   "id": "x03.fail",
+   "title": "Mock executor reports success but state is wrong",
+   "request": "mute the sound",
+   "calls": [
+    {
+     "tool": "audio_mute",
+     "args": {
+      "muted": true
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "state_set",
+     "args": {
+      "key": "muted",
+      "value": "False"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "state",
+     "args": {
+      "key": "muted"
+     },
+     "op": "eq",
+     "value": "True"
+    }
+   ],
+   "cleanup": [],
+   "tags": [
+    "mock"
+   ],
+   "platform": "mock"
+  },
+  {
+   "id": "x04.error",
+   "title": "Mock executor error",
+   "request": "open nothing",
+   "calls": [
+    {
+     "tool": "app_open",
+     "args": {
+      "app": "Nonexistent"
+     }
+    }
+   ],
+   "setup": [],
+   "verify": [
+    {
+     "check": "state",
+     "args": {
+      "key": "volume"
+     },
+     "op": "eq",
+     "value": "x"
+    }
+   ],
+   "cleanup": [],
+   "tags": [
+    "mock"
+   ],
+   "platform": "mock"
+  }
+ ]
+}

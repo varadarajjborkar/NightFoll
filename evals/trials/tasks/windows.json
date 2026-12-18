@@ -1,0 +1,674 @@
+{
+ "version": "1.0.0",
+ "platform": "windows",
+ "tasks": [
+  {
+   "id": "w01.open_app",
+   "title": "Open an app",
+   "request": "open calculator",
+   "calls": [
+    {
+     "tool": "app_open",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "CalculatorApp"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "app_running",
+     "args": {
+      "app": "CalculatorApp"
+     },
+     "op": "eq",
+     "value": true
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "CalculatorApp"
+     }
+    }
+   ],
+   "tags": [
+    "apps",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w02.camera",
+   "title": "Turn on camera (opens the camera app)",
+   "request": "turn on the camera",
+   "calls": [
+    {
+     "tool": "camera_open",
+     "args": {}
+    }
+   ],
+   "setup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "WindowsCamera"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "app_running",
+     "args": {
+      "app": "WindowsCamera"
+     },
+     "op": "eq",
+     "value": true
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "WindowsCamera"
+     }
+    }
+   ],
+   "tags": [
+    "camera",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w03.dark_on",
+   "title": "Dark mode on",
+   "request": "turn on dark mode",
+   "calls": [
+    {
+     "tool": "display_set_dark_mode",
+     "args": {
+      "enabled": true
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "dark_mode",
+     "args": {},
+     "as": "dark0"
+    },
+    {
+     "action": "set_dark",
+     "args": {
+      "value": "false"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "dark_mode",
+     "args": {},
+     "op": "eq",
+     "value": true
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_dark",
+     "args": {
+      "value": "$dark0"
+     }
+    }
+   ],
+   "tags": [
+    "display",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w04.volume_down",
+   "title": "Decrease volume by 20 percent",
+   "request": "decrease the volume by twenty percent",
+   "calls": [
+    {
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": -20
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "volume",
+     "args": {},
+     "as": "vol0"
+    },
+    {
+     "action": "set_volume",
+     "args": {
+      "value": 60
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "volume",
+     "args": {},
+     "op": "approx",
+     "value": 40,
+     "tol": 3
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_volume",
+     "args": {
+      "value": "$vol0"
+     }
+    }
+   ],
+   "tags": [
+    "audio",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w05.volume_up",
+   "title": "Increase volume by 30 percent",
+   "request": "increase the volume by thirty percent",
+   "calls": [
+    {
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": 30
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "volume",
+     "args": {},
+     "as": "vol0"
+    },
+    {
+     "action": "set_volume",
+     "args": {
+      "value": 20
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "volume",
+     "args": {},
+     "op": "approx",
+     "value": 50,
+     "tol": 3
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_volume",
+     "args": {
+      "value": "$vol0"
+     }
+    }
+   ],
+   "tags": [
+    "audio",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w06.volume_set",
+   "title": "Set volume to 50",
+   "request": "set the volume to fifty percent",
+   "calls": [
+    {
+     "tool": "audio_set_volume",
+     "args": {
+      "percent": 50
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "volume",
+     "args": {},
+     "as": "vol0"
+    },
+    {
+     "action": "set_volume",
+     "args": {
+      "value": 10
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "volume",
+     "args": {},
+     "op": "approx",
+     "value": 50,
+     "tol": 3
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_volume",
+     "args": {
+      "value": "$vol0"
+     }
+    }
+   ],
+   "tags": [
+    "audio"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w07.settings_bluetooth",
+   "title": "Open Bluetooth settings",
+   "request": "show me the bluetooth settings",
+   "calls": [
+    {
+     "tool": "settings_open",
+     "args": {
+      "pane": "bluetooth"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "SystemSettings"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "window_title",
+     "args": {},
+     "op": "contains",
+     "value": "Settings"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "SystemSettings"
+     }
+    }
+   ],
+   "verify_manual": "Is the Settings app showing Bluetooth & devices?",
+   "tags": [
+    "settings",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w08.settings_sound",
+   "title": "Open Sound settings",
+   "request": "show me sound settings",
+   "calls": [
+    {
+     "tool": "settings_open",
+     "args": {
+      "pane": "sound"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "SystemSettings"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "window_title",
+     "args": {},
+     "op": "contains",
+     "value": "Settings"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "SystemSettings"
+     }
+    }
+   ],
+   "verify_manual": "Is Settings showing System > Sound?",
+   "tags": [
+    "settings"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w09.tab_switch",
+   "title": "Change tab to 3 (Chrome with debug port)",
+   "request": "change tab to three",
+   "calls": [
+    {
+     "tool": "browser_tab_switch",
+     "args": {
+      "index": 3
+     }
+    }
+   ],
+   "setup": [
+    {
+     "manual": "Start Chrome with --remote-debugging-port=9222 and open example.com/?tab=1 to ?tab=5 in 5 tabs, tab 1 active."
+    }
+   ],
+   "verify": [
+    {
+     "check": "chrome_active_url",
+     "args": {},
+     "op": "contains",
+     "value": "tab=3"
+    }
+   ],
+   "cleanup": [],
+   "verify_manual": "Is the third tab active?",
+   "needs": [
+    "chrome"
+   ],
+   "tags": [
+    "browser",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w10.tab_close",
+   "title": "Close that tab (Chrome with debug port)",
+   "request": "close that tab",
+   "calls": [
+    {
+     "tool": "browser_tab_close",
+     "args": {}
+    }
+   ],
+   "setup": [
+    {
+     "manual": "Start Chrome with --remote-debugging-port=9222 and open 5 tabs."
+    },
+    {
+     "capture": "chrome_tab_count",
+     "args": {},
+     "as": "tabs0"
+    }
+   ],
+   "verify": [
+    {
+     "check": "chrome_tab_count",
+     "args": {},
+     "op": "eq",
+     "value": "$tabs0-1"
+    }
+   ],
+   "cleanup": [],
+   "needs": [
+    "chrome"
+   ],
+   "tags": [
+    "browser",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w11.taskbar_remove",
+   "title": "Remove an app from the taskbar",
+   "request": "remove calculator from the taskbar",
+   "calls": [
+    {
+     "tool": "dock_remove",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "manual": "Pin Calculator to the taskbar."
+    }
+   ],
+   "verify": [
+    {
+     "check": "dock_apps",
+     "args": {},
+     "op": "not_contains",
+     "value": "Calculator"
+    }
+   ],
+   "cleanup": [
+    {
+     "manual": "Re-pin anything that should stay on the taskbar."
+    }
+   ],
+   "tags": [
+    "dock",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w12.screenshot",
+   "title": "Take a screenshot",
+   "request": "take a screenshot",
+   "calls": [
+    {
+     "tool": "system_screenshot",
+     "args": {
+      "target": "screen"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "now_epoch",
+     "args": {},
+     "as": "t0"
+    }
+   ],
+   "verify": [
+    {
+     "check": "latest_screenshot_epoch",
+     "args": {},
+     "op": "ge",
+     "value": "$t0-1"
+    }
+   ],
+   "cleanup": [],
+   "tags": [
+    "system"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w13.wifi_off",
+   "title": "Wi-Fi off (cuts the network)",
+   "request": "turn off wifi",
+   "calls": [
+    {
+     "tool": "system_toggle",
+     "args": {
+      "feature": "wifi",
+      "enabled": false
+     }
+    }
+   ],
+   "setup": [],
+   "verify": [
+    {
+     "check": "wifi_power",
+     "args": {},
+     "op": "eq",
+     "value": false
+    }
+   ],
+   "cleanup": [
+    {
+     "manual": "Turn Wi-Fi back on."
+    }
+   ],
+   "disruptive": true,
+   "tags": [
+    "system",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w14.night_light",
+   "title": "Night light on",
+   "request": "turn on night light",
+   "calls": [
+    {
+     "tool": "display_set_night_light",
+     "args": {
+      "enabled": true
+     }
+    }
+   ],
+   "setup": [],
+   "verify": [],
+   "cleanup": [
+    {
+     "manual": "Turn Night light off again."
+    }
+   ],
+   "verify_manual": "Did the screen turn warmer (Night light on)?",
+   "tags": [
+    "display",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w15.dnd",
+   "title": "Do not disturb on",
+   "request": "turn on do not disturb",
+   "calls": [
+    {
+     "tool": "system_toggle",
+     "args": {
+      "feature": "do_not_disturb",
+      "enabled": true
+     }
+    }
+   ],
+   "setup": [],
+   "verify": [],
+   "cleanup": [
+    {
+     "manual": "Turn it off again."
+    }
+   ],
+   "verify_manual": "Is Do not disturb on (bell icon in the tray)?",
+   "tags": [
+    "system",
+    "user_trial"
+   ],
+   "platform": "windows"
+  },
+  {
+   "id": "w16.multi",
+   "title": "Two actions in one request",
+   "request": "turn on dark mode and decrease the volume by twenty percent",
+   "calls": [
+    {
+     "tool": "display_set_dark_mode",
+     "args": {
+      "enabled": true
+     }
+    },
+    {
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": -20
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "volume",
+     "args": {},
+     "as": "vol0"
+    },
+    {
+     "capture": "dark_mode",
+     "args": {},
+     "as": "dark0"
+    },
+    {
+     "action": "set_volume",
+     "args": {
+      "value": 60
+     }
+    },
+    {
+     "action": "set_dark",
+     "args": {
+      "value": "false"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "dark_mode",
+     "args": {},
+     "op": "eq",
+     "value": true
+    },
+    {
+     "check": "volume",
+     "args": {},
+     "op": "approx",
+     "value": 40,
+     "tol": 3
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_volume",
+     "args": {
+      "value": "$vol0"
+     }
+    },
+    {
+     "action": "set_dark",
+     "args": {
+      "value": "$dark0"
+     }
+    }
+   ],
+   "tags": [
+    "multi",
+    "user_trial"
+   ],
+   "platform": "windows"
+  }
+ ]
+}

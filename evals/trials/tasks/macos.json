@@ -1,0 +1,1282 @@
+{
+ "version": "1.0.0",
+ "platform": "macos",
+ "tasks": [
+  {
+   "id": "m01.open_app",
+   "title": "Open an app",
+   "request": "open calculator",
+   "calls": [
+    {
+     "tool": "app_open",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "app_running",
+     "args": {
+      "app": "Calculator"
+     },
+     "op": "eq",
+     "value": true
+    },
+    {
+     "check": "frontmost_app",
+     "args": {},
+     "op": "eq",
+     "value": "Calculator"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "tags": [
+    "apps",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m02.camera",
+   "title": "Turn on camera (opens the camera app)",
+   "request": "turn on the camera",
+   "calls": [
+    {
+     "tool": "camera_open",
+     "args": {}
+    }
+   ],
+   "setup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "Photo Booth"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "app_running",
+     "args": {
+      "app": "Photo Booth"
+     },
+     "op": "eq",
+     "value": true
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "Photo Booth"
+     }
+    }
+   ],
+   "tags": [
+    "camera",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m03.dark_on",
+   "title": "Dark mode on",
+   "request": "turn on dark mode",
+   "calls": [
+    {
+     "tool": "display_set_dark_mode",
+     "args": {
+      "enabled": true
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "dark_mode",
+     "args": {},
+     "as": "dark0"
+    },
+    {
+     "action": "set_dark",
+     "args": {
+      "value": "false"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "dark_mode",
+     "args": {},
+     "op": "eq",
+     "value": true
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_dark",
+     "args": {
+      "value": "$dark0"
+     }
+    }
+   ],
+   "tags": [
+    "display",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m04.dark_off",
+   "title": "Dark mode off",
+   "request": "switch to light mode",
+   "calls": [
+    {
+     "tool": "display_set_dark_mode",
+     "args": {
+      "enabled": false
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "dark_mode",
+     "args": {},
+     "as": "dark0"
+    },
+    {
+     "action": "set_dark",
+     "args": {
+      "value": "true"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "dark_mode",
+     "args": {},
+     "op": "eq",
+     "value": false
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_dark",
+     "args": {
+      "value": "$dark0"
+     }
+    }
+   ],
+   "tags": [
+    "display"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m05.volume_down",
+   "title": "Decrease volume by 20 percent",
+   "request": "decrease the volume by twenty percent",
+   "calls": [
+    {
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": -20
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "volume",
+     "args": {},
+     "as": "vol0"
+    },
+    {
+     "action": "set_volume",
+     "args": {
+      "value": 60
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "volume",
+     "args": {},
+     "op": "approx",
+     "value": 40,
+     "tol": 3
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_volume",
+     "args": {
+      "value": "$vol0"
+     }
+    }
+   ],
+   "tags": [
+    "audio",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m06.volume_up",
+   "title": "Increase volume by 30 percent",
+   "request": "increase the volume by 30 percent",
+   "calls": [
+    {
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": 30
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "volume",
+     "args": {},
+     "as": "vol0"
+    },
+    {
+     "action": "set_volume",
+     "args": {
+      "value": 20
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "volume",
+     "args": {},
+     "op": "approx",
+     "value": 50,
+     "tol": 3
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_volume",
+     "args": {
+      "value": "$vol0"
+     }
+    }
+   ],
+   "tags": [
+    "audio",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m07.volume_set",
+   "title": "Set volume to 50",
+   "request": "set the volume to fifty percent",
+   "calls": [
+    {
+     "tool": "audio_set_volume",
+     "args": {
+      "percent": 50
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "volume",
+     "args": {},
+     "as": "vol0"
+    },
+    {
+     "action": "set_volume",
+     "args": {
+      "value": 10
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "volume",
+     "args": {},
+     "op": "approx",
+     "value": 50,
+     "tol": 3
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_volume",
+     "args": {
+      "value": "$vol0"
+     }
+    }
+   ],
+   "tags": [
+    "audio"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m08.mute",
+   "title": "Mute",
+   "request": "mute the sound",
+   "calls": [
+    {
+     "tool": "audio_mute",
+     "args": {
+      "muted": true
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "muted",
+     "args": {},
+     "as": "mute0"
+    },
+    {
+     "action": "set_mute",
+     "args": {
+      "value": "false"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "muted",
+     "args": {},
+     "op": "eq",
+     "value": true
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_mute",
+     "args": {
+      "value": "$mute0"
+     }
+    }
+   ],
+   "tags": [
+    "audio"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m09.settings_bluetooth",
+   "title": "Open Bluetooth settings",
+   "request": "show me the bluetooth settings",
+   "calls": [
+    {
+     "tool": "settings_open",
+     "args": {
+      "pane": "bluetooth"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "System Settings"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "frontmost_app",
+     "args": {},
+     "op": "eq",
+     "value": "System Settings"
+    },
+    {
+     "check": "window_title",
+     "args": {},
+     "op": "contains",
+     "value": "Bluetooth"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "System Settings"
+     }
+    }
+   ],
+   "tags": [
+    "settings",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m10.settings_sound",
+   "title": "Open Sound settings",
+   "request": "show me sound settings",
+   "calls": [
+    {
+     "tool": "settings_open",
+     "args": {
+      "pane": "sound"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "System Settings"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "frontmost_app",
+     "args": {},
+     "op": "eq",
+     "value": "System Settings"
+    },
+    {
+     "check": "window_title",
+     "args": {},
+     "op": "contains",
+     "value": "Sound"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "System Settings"
+     }
+    }
+   ],
+   "tags": [
+    "settings"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m11.settings_displays",
+   "title": "Open Displays settings",
+   "request": "open the display settings",
+   "calls": [
+    {
+     "tool": "settings_open",
+     "args": {
+      "pane": "displays"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "System Settings"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "frontmost_app",
+     "args": {},
+     "op": "eq",
+     "value": "System Settings"
+    },
+    {
+     "check": "window_title",
+     "args": {},
+     "op": "contains",
+     "value": "Displays"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "System Settings"
+     }
+    }
+   ],
+   "tags": [
+    "settings"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m12.chrome_tab_switch",
+   "title": "Change tab to 3 (Chrome)",
+   "request": "change tab to three",
+   "calls": [
+    {
+     "tool": "browser_tab_switch",
+     "args": {
+      "index": 3
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "chrome_tabs",
+     "args": {}
+    },
+    {
+     "action": "chrome_select_tab",
+     "args": {
+      "index": 1
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "chrome_active_tab",
+     "args": {},
+     "op": "eq",
+     "value": 3
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "chrome_close_front",
+     "args": {}
+    }
+   ],
+   "needs": [
+    "Google Chrome"
+   ],
+   "tags": [
+    "browser",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m13.chrome_tab_close",
+   "title": "Close that tab (Chrome)",
+   "request": "close that tab",
+   "calls": [
+    {
+     "tool": "browser_tab_close",
+     "args": {}
+    }
+   ],
+   "setup": [
+    {
+     "action": "chrome_tabs",
+     "args": {}
+    },
+    {
+     "action": "chrome_select_tab",
+     "args": {
+      "index": 2
+     }
+    },
+    {
+     "capture": "chrome_tab_count",
+     "args": {},
+     "as": "tabs0"
+    }
+   ],
+   "verify": [
+    {
+     "check": "chrome_tab_count",
+     "args": {},
+     "op": "eq",
+     "value": "$tabs0-1"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "chrome_close_front",
+     "args": {}
+    }
+   ],
+   "needs": [
+    "Google Chrome"
+   ],
+   "tags": [
+    "browser",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m14.safari_tab_switch",
+   "title": "Change tab to 4 (Safari)",
+   "request": "go to tab 4",
+   "calls": [
+    {
+     "tool": "browser_tab_switch",
+     "args": {
+      "index": 4,
+      "browser": "Safari"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "safari_tabs",
+     "args": {}
+    }
+   ],
+   "verify": [
+    {
+     "check": "safari_active_tab",
+     "args": {},
+     "op": "eq",
+     "value": 4
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "safari_close_front",
+     "args": {}
+    }
+   ],
+   "needs": [
+    "Safari"
+   ],
+   "tags": [
+    "browser"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m15.safari_tab_close",
+   "title": "Close that tab (Safari)",
+   "request": "close this tab",
+   "calls": [
+    {
+     "tool": "browser_tab_close",
+     "args": {
+      "browser": "Safari"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "safari_tabs",
+     "args": {}
+    },
+    {
+     "capture": "safari_tab_count",
+     "args": {},
+     "as": "tabs0"
+    }
+   ],
+   "verify": [
+    {
+     "check": "safari_tab_count",
+     "args": {},
+     "op": "eq",
+     "value": "$tabs0-1"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "safari_close_front",
+     "args": {}
+    }
+   ],
+   "needs": [
+    "Safari"
+   ],
+   "tags": [
+    "browser"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m16.tab_new",
+   "title": "New tab (Chrome)",
+   "request": "open a new tab",
+   "calls": [
+    {
+     "tool": "browser_tab_new",
+     "args": {
+      "browser": "Google Chrome"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "chrome_tabs",
+     "args": {}
+    },
+    {
+     "capture": "chrome_tab_count",
+     "args": {},
+     "as": "tabs0"
+    }
+   ],
+   "verify": [
+    {
+     "check": "chrome_tab_count",
+     "args": {},
+     "op": "eq",
+     "value": "$tabs0+1"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "chrome_close_front",
+     "args": {}
+    }
+   ],
+   "needs": [
+    "Google Chrome"
+   ],
+   "tags": [
+    "browser"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m17.open_url",
+   "title": "Open a site (Chrome)",
+   "request": "go to example dot com",
+   "calls": [
+    {
+     "tool": "browser_open_url",
+     "args": {
+      "url": "https://example.com",
+      "browser": "Google Chrome"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "chrome_tabs",
+     "args": {}
+    }
+   ],
+   "verify": [
+    {
+     "check": "chrome_active_url",
+     "args": {},
+     "op": "contains",
+     "value": "example.com"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "chrome_close_front",
+     "args": {}
+    }
+   ],
+   "needs": [
+    "Google Chrome"
+   ],
+   "tags": [
+    "browser"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m18.dock_remove",
+   "title": "Remove an app from the Dock",
+   "request": "remove calculator from the dock",
+   "calls": [
+    {
+     "tool": "dock_remove",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "dock_snapshot",
+     "args": {
+      "file": "$workdir/dock.plist"
+     }
+    },
+    {
+     "action": "dock_add_app",
+     "args": {
+      "path": "file:///System/Applications/Calculator.app/"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "dock_apps",
+     "args": {},
+     "op": "not_contains",
+     "value": "Calculator"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "dock_restore",
+     "args": {
+      "file": "$workdir/dock.plist"
+     }
+    }
+   ],
+   "tags": [
+    "dock",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m19.dock_add",
+   "title": "Add an app to the Dock",
+   "request": "add calculator to the dock",
+   "calls": [
+    {
+     "tool": "dock_add",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "dock_snapshot",
+     "args": {
+      "file": "$workdir/dock.plist"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "dock_apps",
+     "args": {},
+     "op": "contains",
+     "value": "Calculator"
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "dock_restore",
+     "args": {
+      "file": "$workdir/dock.plist"
+     }
+    }
+   ],
+   "tags": [
+    "dock"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m20.quit_app",
+   "title": "Quit an app",
+   "request": "quit calculator",
+   "calls": [
+    {
+     "tool": "app_quit",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "launch_app",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "app_running",
+     "args": {
+      "app": "Calculator"
+     },
+     "op": "eq",
+     "value": false
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "tags": [
+    "apps"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m21.hide_app",
+   "title": "Hide an app",
+   "request": "hide calculator",
+   "calls": [
+    {
+     "tool": "app_hide",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "action": "launch_app",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "app_visible",
+     "args": {
+      "app": "Calculator"
+     },
+     "op": "eq",
+     "value": false
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "quit_app",
+     "args": {
+      "app": "Calculator"
+     }
+    }
+   ],
+   "tags": [
+    "apps"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m22.screenshot",
+   "title": "Take a screenshot",
+   "request": "take a screenshot",
+   "calls": [
+    {
+     "tool": "system_screenshot",
+     "args": {
+      "target": "screen"
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "now_epoch",
+     "args": {},
+     "as": "t0"
+    }
+   ],
+   "verify": [
+    {
+     "check": "latest_screenshot_epoch",
+     "args": {},
+     "op": "ge",
+     "value": "$t0-1"
+    }
+   ],
+   "cleanup": [],
+   "tags": [
+    "system"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m23.multi",
+   "title": "Two actions in one request",
+   "request": "turn on dark mode and decrease the volume by twenty percent",
+   "calls": [
+    {
+     "tool": "display_set_dark_mode",
+     "args": {
+      "enabled": true
+     }
+    },
+    {
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": -20
+     }
+    }
+   ],
+   "setup": [
+    {
+     "capture": "dark_mode",
+     "args": {},
+     "as": "dark0"
+    },
+    {
+     "capture": "volume",
+     "args": {},
+     "as": "vol0"
+    },
+    {
+     "action": "set_dark",
+     "args": {
+      "value": "false"
+     }
+    },
+    {
+     "action": "set_volume",
+     "args": {
+      "value": 60
+     }
+    }
+   ],
+   "verify": [
+    {
+     "check": "dark_mode",
+     "args": {},
+     "op": "eq",
+     "value": true
+    },
+    {
+     "check": "volume",
+     "args": {},
+     "op": "approx",
+     "value": 40,
+     "tol": 3
+    }
+   ],
+   "cleanup": [
+    {
+     "action": "set_dark",
+     "args": {
+      "value": "$dark0"
+     }
+    },
+    {
+     "action": "set_volume",
+     "args": {
+      "value": "$vol0"
+     }
+    }
+   ],
+   "tags": [
+    "multi",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m24.dnd",
+   "title": "Do not disturb on (best effort read)",
+   "request": "turn on do not disturb",
+   "calls": [
+    {
+     "tool": "system_toggle",
+     "args": {
+      "feature": "do_not_disturb",
+      "enabled": true
+     }
+    }
+   ],
+   "setup": [],
+   "verify": [
+    {
+     "check": "dnd",
+     "args": {},
+     "op": "eq",
+     "value": true
+    }
+   ],
+   "cleanup": [
+    {
+     "manual": "Turn Do Not Disturb back off if it was off before."
+    }
+   ],
+   "verify_manual": "Is Focus / Do Not Disturb now on (moon icon in the menu bar)?",
+   "tags": [
+    "system",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m25.night_shift",
+   "title": "Night Shift on",
+   "request": "turn on night shift",
+   "calls": [
+    {
+     "tool": "display_set_night_light",
+     "args": {
+      "enabled": true
+     }
+    }
+   ],
+   "setup": [],
+   "verify": [],
+   "cleanup": [
+    {
+     "manual": "Turn Night Shift off again."
+    }
+   ],
+   "verify_manual": "Did the screen turn warmer (Night Shift on)?",
+   "tags": [
+    "display",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m26.brightness",
+   "title": "Brightness change",
+   "request": "decrease the brightness by twenty percent",
+   "calls": [
+    {
+     "tool": "display_change_brightness",
+     "args": {
+      "delta": -20
+     }
+    }
+   ],
+   "setup": [
+    {
+     "manual": "Set brightness to about 80 percent."
+    }
+   ],
+   "verify": [],
+   "cleanup": [
+    {
+     "manual": "Put the brightness back."
+    }
+   ],
+   "verify_manual": "Did the brightness drop by roughly a fifth of the scale?",
+   "tags": [
+    "display"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m27.wifi_off",
+   "title": "Wi-Fi off (cuts the network)",
+   "request": "turn off wifi",
+   "calls": [
+    {
+     "tool": "system_toggle",
+     "args": {
+      "feature": "wifi",
+      "enabled": false
+     }
+    }
+   ],
+   "setup": [],
+   "verify": [
+    {
+     "check": "wifi_power",
+     "args": {},
+     "op": "eq",
+     "value": false
+    }
+   ],
+   "cleanup": [
+    {
+     "manual": "Turn Wi-Fi back on (the harness cannot reach the executor over the network without it)."
+    }
+   ],
+   "disruptive": true,
+   "tags": [
+    "system",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m28.bluetooth_on",
+   "title": "Bluetooth on",
+   "request": "turn on bluetooth",
+   "calls": [
+    {
+     "tool": "system_toggle",
+     "args": {
+      "feature": "bluetooth",
+      "enabled": true
+     }
+    }
+   ],
+   "setup": [],
+   "verify": [
+    {
+     "check": "bluetooth_power",
+     "args": {},
+     "op": "eq",
+     "value": true
+    }
+   ],
+   "cleanup": [],
+   "disruptive": true,
+   "tags": [
+    "system",
+    "user_trial"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m29.lock",
+   "title": "Lock the screen (needs confirmation)",
+   "request": "lock the screen",
+   "calls": [
+    {
+     "tool": "system_lock",
+     "args": {}
+    }
+   ],
+   "setup": [],
+   "verify": [],
+   "cleanup": [],
+   "verify_manual": "Did the confirmation appear, and after you confirmed did the screen lock?",
+   "disruptive": true,
+   "tags": [
+    "system",
+    "danger"
+   ],
+   "platform": "macos"
+  },
+  {
+   "id": "m30.media",
+   "title": "Pause the music",
+   "request": "pause the music",
+   "calls": [
+    {
+     "tool": "media_play_pause",
+     "args": {}
+    }
+   ],
+   "setup": [
+    {
+     "manual": "Start playing something in Spotify."
+    }
+   ],
+   "verify": [
+    {
+     "check": "spotify_state",
+     "args": {},
+     "op": "eq",
+     "value": "paused"
+    }
+   ],
+   "cleanup": [],
+   "needs": [
+    "Spotify"
+   ],
+   "tags": [
+    "media"
+   ],
+   "platform": "macos"
+  }
+ ]
+}
