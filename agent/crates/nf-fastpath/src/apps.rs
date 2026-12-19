@@ -210,7 +210,47 @@ impl AppIndex {
     }
 }
 
+/// Words that are also app aliases ("files" is the file manager) but, inside
+/// a request, almost always mean the thing and not the app.
+const GENERIC_WORDS: &[&str] = &[
+    "files", "file", "settings", "window", "windows", "tab", "tabs", "screen", "display", "other",
+    "app", "apps", "close", "open", "show", "hide", "quit", "start",
+];
+
 impl AppIndex {
+    /// The apps a request names: every run of one to three words that is
+    /// exactly an installed, running or seed-alias name, longest run first
+    /// and without reusing words. Nothing is snapped, so a mishearing names
+    /// no app. Returns the spoken words, lowercased.
+    pub fn named_apps(&self, text: &str) -> Vec<String> {
+        let words: Vec<String> = key(text)
+            .split(' ')
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect();
+        let mut used = vec![false; words.len()];
+        let mut out = Vec::new();
+        for n in (1..=3usize).rev() {
+            if words.len() < n {
+                continue;
+            }
+            for i in 0..=words.len() - n {
+                if used[i..i + n].iter().any(|u| *u) {
+                    continue;
+                }
+                let gram = words[i..i + n].join(" ");
+                if n == 1 && (GENERIC_WORDS.contains(&gram.as_str()) || gram.len() < 3) {
+                    continue;
+                }
+                if self.resolve_exact(&gram).is_some() {
+                    used[i..i + n].iter_mut().for_each(|u| *u = true);
+                    out.push(gram);
+                }
+            }
+        }
+        out
+    }
+
     /// The one known name (installed first, then alias) whose spelling is
     /// within one letter of the spoken words run together. Only for names the
     /// user said as several words, and only when exactly one name qualifies.
@@ -325,6 +365,23 @@ fn scan_dir(dir: &std::path::Path, depth: u8, ext: &str, out: &mut Vec<String>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_apps_finds_installed_and_seed_names_without_generic_words() {
+        let i = idx();
+        assert_eq!(i.named_apps("force close Word"), vec!["word".to_string()]);
+        assert_eq!(
+            i.named_apps("close the other safari window"),
+            vec!["safari".to_string()]
+        );
+        assert_eq!(
+            i.named_apps("open visual studio code"),
+            vec!["visual studio code".to_string()]
+        );
+        assert!(i.named_apps("close the other window").is_empty());
+        assert!(i.named_apps("open files and settings").is_empty());
+        assert!(i.named_apps("turn the volume down").is_empty());
+    }
 
     fn idx() -> AppIndex {
         AppIndex::new([

@@ -10,6 +10,8 @@ creds*
 
 # large artifacts live in ~/nightfoll-data, on GPU hosts or in S3
 data/
+!ml/data/
+!docs/data/
 datasets/
 checkpoints/
 runs/

@@ -530,6 +530,10 @@ pub struct ContextConfig {
     /// Run a request whose reference ("close the other one") resolves to one
     /// thing without asking the planner. Needs `machine`.
     pub ref_fast: bool,
+    /// Leave out the open-apps line when the request names an app that is not
+    /// running, so the model does not read the list as proof the app is gone.
+    /// Needs `machine`.
+    pub hide_unlisted: bool,
     /// Size limit of the text block, in characters (2000 is about 600 tokens).
     pub budget_chars: usize,
     /// Where the installed-app inventory is kept. Empty means
@@ -551,6 +555,7 @@ impl Default for ContextConfig {
             rich_max_age_ms: 20000,
             machine: false,
             ref_fast: false,
+            hide_unlisted: false,
             budget_chars: 2000,
             inventory_path: String::new(),
             recent_files: false,
@@ -815,8 +820,8 @@ impl Config {
         if self.planner.repair_retries > 3 {
             errs.push("planner.repair_retries must be at most 3".into());
         }
-        if !(2..=4).contains(&self.planner.prompt_version) {
-            errs.push("planner.prompt_version must be 2, 3 or 4".into());
+        if !(2..=5).contains(&self.planner.prompt_version) {
+            errs.push("planner.prompt_version must be 2, 3, 4 or 5".into());
         }
         if !(200..=6000).contains(&self.context.budget_chars) {
             errs.push("context.budget_chars must be within 200..=6000".into());
@@ -827,6 +832,9 @@ impl Config {
         }
         if m.turn_ttl_min == 0 || m.entity_ttl_min == 0 {
             errs.push("context.memory time to live must be greater than 0".into());
+        }
+        if self.context.hide_unlisted && !self.context.machine {
+            errs.push("context.hide_unlisted needs context.machine".into());
         }
         if self.context.ref_fast && !self.context.machine {
             errs.push("context.ref_fast needs context.machine".into());

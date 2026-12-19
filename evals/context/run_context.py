@@ -8,7 +8,8 @@ One agent process per row (the mock machine differs per row); earlier requests
   run_context.py --compare A.jsonl B.jsonl
 
 Arms: A = prompt v3, no machine context (baseline); C0 = prompt v4, no context
-(isolates the prompt change); B = prompt v4 + machine context; C = B + ref_fast.
+(isolates the prompt change); B = prompt v4 + machine context; C = B + ref_fast;
+B3 = prompt v5 + context + hide-unlisted; C3 = B3 + ref_fast.
 """
 import argparse, json, os, subprocess, sys, tempfile
 from pathlib import Path
@@ -19,6 +20,11 @@ ARMS = {
     "C0": ["--prompt-version", "4"],
     "B": ["--prompt-version", "4", "--machine"],
     "C": ["--prompt-version", "4", "--machine", "--ref-fast"],
+    # B3: prompt v5 (a missing line means unknown) + machine context, open-apps line hidden when the request names an app that is not running.
+    "B3": ["--prompt-version", "5", "--machine", "--hide-unlisted"],
+    # B5: prompt v5 + context, no hide gate (separates the prompt sentence from the gate).
+    "B5": ["--prompt-version", "5", "--machine"],
+    "C3": ["--prompt-version", "5", "--machine", "--hide-unlisted", "--ref-fast"],
 }
 READS = ("app_list_running", "window_list", "browser_tab_list", "dock_list")
 RECOVERY_WORDS = ["not installed", "isn't installed", "is not installed", "don't have", "do not have", "download", "website", "install", "can't find", "cannot find", "couldn't find", "not found", "not available"]
@@ -82,6 +88,8 @@ def run_row(a, row):
     if len(reps) < len(lines):
         return {"id": row["id"], "family": row["family"], "failure": "request_error", "pass": False}
     rep = reps[-1]
+    if rep.get("route") == "error":  # planner timeout or host error: not a model answer, retried on resume
+        return {"id": row["id"], "family": row["family"], "failure": "request_error", "pass": False}
     ctx = rep.get("context") or {}
     pl = rep.get("planner") or {}
     return {

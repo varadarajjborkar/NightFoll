@@ -1,0 +1,143 @@
+{
+ "root": "~/nightfoll-data/kaggle",
+ "total_train": 40000,
+ "leak_bits": 6,
+ "val_frac": 0.03,
+ "val_min_rows": 600,
+ "val_min_per_source": 25,
+ "max_per_image": 4,
+ "eval_hash_files": [
+  "~/nightfoll-data/eval_hashes_ext.jsonl",
+  "~/nightfoll-data/eval_hashes.jsonl",
+  "~/nightfoll-data/guirilla_test_hashes.jsonl",
+  "~/nightfoll-data/eval_hashes_zoom.jsonl"
+ ],
+ "sources": {
+  "osatlas_macos": {
+   "files": [
+    "nfdata_guiset/guiset/osatlas_macos.jsonl"
+   ],
+   "image_job": "guiset",
+   "weight": 0.12,
+   "check_text": true,
+   "inst_type": "name",
+   "max_per_image": 10
+  },
+  "screen2ax_task": {
+   "files": [
+    "nfdata_guiset/guiset/screen2ax_task.jsonl"
+   ],
+   "image_job": "guiset",
+   "weight": 0.07,
+   "inst_type": "task",
+   "max_per_image": 10
+  },
+  "uground_8k": {
+   "files": [
+    "nfdata_guirilla/guirilla/uground_8k.jsonl"
+   ],
+   "image_job": "guirilla",
+   "weight": 0.04,
+   "point_source": true,
+   "inst_type": "point"
+  },
+  "guirilla_train": {
+   "files": [
+    "nfdata_guirilla-train/guirilla_train/guirilla_train.jsonl"
+   ],
+   "image_job": "guirilla_train",
+   "weight": 0.05,
+   "inst_type": "task"
+  },
+  "gx_groundcua": {
+   "files": [
+    "nfdata_gxgroundcua/gxgroundcua/gx_groundcua.jsonl"
+   ],
+   "image_job": "gxgroundcua",
+   "weight": 0.16,
+   "drop_cursor_phrasing": true
+  },
+  "gx_intentloc": {
+   "files": [
+    "nfdata_gxintentloc/gxintentloc/gx_intentloc.jsonl"
+   ],
+   "image_job": "gxintentloc",
+   "weight": 0.09
+  },
+  "gx_osatlas_windows": {
+   "files": [
+    "nfdata_gxosatlaswin/gxosatlaswin/gx_osatlas_windows.jsonl"
+   ],
+   "image_job": "gxosatlaswin",
+   "weight": 0.1,
+   "check_text": true
+  },
+  "gx_osatlas_linux": {
+   "files": [
+    "nfdata_gxosatlaslinux/gxosatlaslinux/gx_osatlas_linux.jsonl"
+   ],
+   "image_job": "gxosatlaslinux",
+   "weight": 0.04,
+   "check_text": true
+  },
+  "gx_agentnet_macos": {
+   "files": [
+    "nfdata_gxagentnet/gxagentnet/gx_agentnet0_click.jsonl",
+    "nfdata_gxagentnet/gxagentnet/gx_agentnet1_click.jsonl",
+    "nfdata_gxagentnet/gxagentnet/gx_agentnet2_click.jsonl",
+    "nfdata_gxagentnet/gxagentnet/gx_agentnet3_click.jsonl"
+   ],
+   "image_job": "agentnet0",
+   "weight": 0.14,
+   "point_source": true,
+   "platform": [
+    "macos"
+   ]
+  },
+  "gx_agentnet_windows": {
+   "files": [
+    "nfdata_gxagentnet/gxagentnet/gx_agentnet0_click.jsonl"
+   ],
+   "image_job": "agentnet0",
+   "weight": 0.06,
+   "point_source": true,
+   "platform": [
+    "windows"
+   ]
+  },
+  "gx_showui": {
+   "files": [
+    "nfdata_gxshowui/gxshowui/gx_showui.jsonl"
+   ],
+   "image_job": "gxshowui",
+   "weight": 0.03,
+   "max_per_image": 15
+  },
+  "gx_molmopoint": {
+   "files": [
+    "nfdata_gxmolmopoint/gxmolmopoint/gx_molmopoint.jsonl"
+   ],
+   "image_job": "gxmolmopoint",
+   "weight": 0.0,
+   "experimental": true
+  },
+  "gx_screenref_desktop": {
+   "files": [
+    "~/nightfoll-data/gated/screenref/gx_screenref.jsonl"
+   ],
+   "image_job": "screenref",
+   "weight": 0.1,
+   "point_source": true,
+   "max_per_image": 4
+  },
+  "gx_uground_web": {
+   "files": [
+    "~/nightfoll-data/gated/uground/gx_uground.jsonl"
+   ],
+   "image_job": "uground",
+   "weight": 0.05,
+   "point_source": true,
+   "max_per_image": 4
+  }
+ }
+}

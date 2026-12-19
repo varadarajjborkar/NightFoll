@@ -615,8 +615,15 @@ impl Agent {
             };
         };
         let now = unix_now();
+        let hide_apps = self.cfg.context.hide_unlisted
+            && nf_context::names_unlisted_app(
+                request,
+                &self.fast.resolver().apps().named_apps(request),
+                &m,
+            );
         let opts = RenderOpts {
             budget_chars: self.cfg.context.budget_chars,
+            hide_apps,
             ..RenderOpts::default()
         };
         let g = self.mlock();

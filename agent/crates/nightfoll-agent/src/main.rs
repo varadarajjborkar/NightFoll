@@ -49,6 +49,10 @@ struct Cli {
     /// Run unambiguous references without the planner (config context.ref_fast).
     #[arg(long, global = true)]
     ref_fast: bool,
+    /// Leave out the open-apps line when the request names an app that is not
+    /// running (config context.hide_unlisted).
+    #[arg(long, global = true)]
+    hide_unlisted: bool,
     /// Turn the session memory off (config context.memory.enabled).
     #[arg(long, global = true)]
     no_memory: bool,
@@ -144,6 +148,9 @@ fn load_config(cli: &Cli) -> Result<Config> {
     }
     if cli.ref_fast {
         cfg.context.ref_fast = true;
+    }
+    if cli.hide_unlisted {
+        cfg.context.hide_unlisted = true;
     }
     if cli.no_memory {
         cfg.context.memory.enabled = false;

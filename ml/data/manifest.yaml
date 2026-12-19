@@ -1,0 +1,410 @@
+# NightFoll data manifest. Edit entries by hand, then run `python3 ml/data/fetch.py --pin`
+# to refresh revision, expected_bytes and expected_files from the Hugging Face API.
+version: 1
+budgets:
+  laptop:
+    data_root: ~/nightfoll-data
+    max_data_gb: 350
+    min_c_free_gb: 150
+    max_workers: 4
+    max_extract_threads: 4
+  kaggle:
+    data_root: /tmp/nfdata
+    max_data_gb: 700
+    max_workers: 24
+    worker_cap: 64
+    max_extract_threads: 4
+  vast:
+    data_root: /workspace/data/work
+    max_data_gb: 150
+    max_workers: 12
+    worker_cap: 16
+    max_extract_threads: 4
+  mac:
+    data_root: ~/nightfoll-data
+    max_data_gb: 40
+    max_workers: 4
+    max_extract_threads: 4
+datasets:
+  groundcua:
+    repo: ServiceNow/GroundCUA
+    role: train
+    license: MIT
+    hosts:
+    - laptop
+    allow_patterns:
+    - data/**
+    - images/**
+    - README.md
+    notes: 87 desktop apps, dense element boxes with text and category. 100k+ small files.
+    revision: 5d6845b0116029d46ec762e734701c5b8ce207c3
+    expected_bytes: 22338982383
+    expected_files: 102351
+  groundcua_sample:
+    repo: ServiceNow/GroundCUA
+    role: train
+    license: MIT
+    hosts:
+    - mac
+    allow_patterns:
+    - data/GIMP/**
+    - images/GIMP/**
+    - data/Anki/**
+    - images/Anki/**
+    - data/Calibre/**
+    - images/Calibre/**
+    notes: Three apps only, for local converter tests on the Mac.
+    revision: 5d6845b0116029d46ec762e734701c5b8ce207c3
+    expected_bytes: 1150758777
+    expected_files: 4658
+  agentnet_meta:
+    repo: xlangai/AgentNet
+    role: train
+    license: MIT
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - meta_data_merged.jsonl
+    - agentnet_win_mac_18k.jsonl
+    - README.md
+    - LICENSE.txt
+    notes: Trajectory text for Windows and macOS (plus platform metadata). Images are in agentnet_images.
+    revision: d76ee50a63fad81cfdbe576416757d7c2091ed50
+    expected_bytes: 1419456977
+    expected_files: 4
+  agentnet_images:
+    repo: xlangai/AgentNet
+    role: train
+    license: MIT
+    hosts:
+    - laptop
+    allow_patterns:
+    - win_mac_images/*
+    archive:
+      kind: splitzip
+      delete_archive: true
+      extract_to: agentnet_images
+    notes: 18 split-zip parts (Windows and macOS mixed). Downloaded one part at a time, extracted, part deleted once no entry
+      needs it.
+    revision: d76ee50a63fad81cfdbe576416757d7c2091ed50
+    expected_bytes: 124336125227
+    expected_files: 24
+  osatlas_macos:
+    repo: OS-Copilot/OS-Atlas-data
+    role: train
+    license: Apache-2.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - desktop_domain/macos_images.zip
+    - desktop_domain/macos_splited.json
+    archive:
+      kind: zip
+      delete_archive: true
+      extract_to: osatlas_macos
+    revision: e3a4c90c5f6129c25efdaa0671b08a11f7cb8f3f
+    expected_bytes: 5515090086
+    expected_files: 2
+  screen2ax_task:
+    repo: macpaw-research/Screen2AX-Task
+    role: train
+    license: Apache-2.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - data/*
+    - README.md
+    - LICENSE
+    revision: e721f729d22db7e38d2a0359bce8fe77037d6ab0
+    expected_bytes: 712713376
+    expected_files: 5
+  screen2ax_tree:
+    repo: macpaw-research/Screen2AX-Tree
+    role: train
+    license: Apache-2.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - data/*
+    - README.md
+    - LICENSE
+    revision: be62204c771ab82b40640252408d1e98102abf0c
+    expected_bytes: 618172486
+    expected_files: 4
+  screen2ax_element:
+    repo: macpaw-research/Screen2AX-Element
+    role: train
+    license: Apache-2.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - data/*
+    - README.md
+    - LICENSE
+    revision: 1077e7cb5b8a05aeec67a8477cfc5a4a4da63bd7
+    expected_bytes: 119402368
+    expected_files: 5
+  videocua:
+    repo: ServiceNow/VideoCUA
+    role: stage2
+    license: MIT
+    hosts:
+    - laptop
+    allow_patterns:
+    - raw_data/*.zip
+    - README.md
+    archive:
+      kind: zip
+      delete_archive: true
+      extract_to: videocua
+    notes: 87 per-app zips with 30 fps mp4 and action_log.json. Frames are decoded at action timestamps by the converter.
+    revision: 6ecc530df848f916bf0d195c66823ef8363abb93
+    expected_bytes: 26091007570
+    expected_files: 88
+  procua_sft_sample:
+    repo: nvidia/ProCUA-SFT
+    role: stage2
+    license: CC-BY-4.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - manifest.jsonl
+    - manifest_summary.json
+    - runs_manifest.jsonl
+    - packaging_plan.json
+    - README.md
+    stream_sample:
+      shards:
+      - shards/procua_sft_00000.tar.zst
+      - shards/procua_sft_00025.tar.zst
+      trajectories_per_shard: 40
+      extract_to: procua_sft_sample
+      shard_bytes:
+      - 18788749297
+      - 17332843564
+    notes: 916 GB in total. Only a streamed prefix of two shards is read (range requests), no shard is stored. Bulk processing
+      happens on AWS.
+    revision: 120de7e954f851c2d24399230367f2b01ff815f9
+    expected_bytes: 281619
+    expected_files: 5
+  nightwatch_desktop:
+    repo: nullptr04/NightWatch-Data
+    role: experimental
+    license: Apache-2.0
+    hosts:
+    - laptop
+    allow_patterns:
+    - desktop/*
+    - README.md
+    archive:
+      kind: tar
+      delete_archive: false
+      extract_to: nightwatch_desktop
+    notes: Quality inspection on the desktop split first. settledness and synthweb splits are not fetched.
+    revision: 776de9bafa713073aeba006f36a3ffb074501be7
+    expected_bytes: 5118676433
+    expected_files: 7
+  screenspot_v2:
+    repo: OS-Copilot/ScreenSpot-v2
+    role: eval
+    license: Apache-2.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - '*.json'
+    - screenspotv2_image.zip
+    - README.md
+    archive:
+      kind: zip
+      delete_archive: true
+      extract_to: screenspot_v2
+    revision: 5efbb1f1b5463a575f2eb7bc30fe29e49c15f93c
+    expected_bytes: 1331311931
+    expected_files: 5
+  screenspot_pro:
+    repo: likaixin/ScreenSpot-Pro
+    role: eval
+    license: MIT
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - annotations/*
+    - images/**
+    - README.md
+    revision: 210e78d3844251110bff86c95835ebd37a6930fa
+    expected_bytes: 3375929464
+    expected_files: 1615
+  ui_vision:
+    repo: ServiceNow/ui-vision
+    role: eval
+    license: MIT
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - annotations/**
+    - images/**
+    - README.md
+    revision: 766c66aeffef16608d4916525902d9fb2598d7ce
+    expected_bytes: 783881179
+    expected_files: 1468
+  osworld_g:
+    repo: MMInstruction/OSWorld-G
+    role: eval
+    license: unspecified
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - data/*
+    - README.md
+    notes: No license tag on the Hub. Eval only, never trained on, never redistributed.
+    revision: e387cfda6fbc69a98034decb2f6f52552883d3cc
+    expected_bytes: 127374928
+    expected_files: 2
+  agentnetbench:
+    repo: xlangai/AgentNetBench
+    role: eval
+    license: unspecified
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - test_data.zip
+    - README.md
+    archive:
+      kind: zip
+      delete_archive: true
+      extract_to: agentnetbench
+    notes: No license tag on the Hub. Eval only.
+    revision: 4b7e03a4bcfefc466117310fb095f13ac5e57132
+    expected_bytes: 434288943
+    expected_files: 1
+  toolace:
+    repo: Team-ACE/ToolACE
+    role: planner
+    license: Apache-2.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - data.json
+    - README.md
+    revision: 6bda777c88d21e5a204703c1ee45597a8fa4f734
+    expected_bytes: 37156608
+    expected_files: 2
+  hermes_function_calling:
+    repo: NousResearch/hermes-function-calling-v1
+    role: planner
+    license: Apache-2.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - '*.json'
+    - README.md
+    revision: dae3e1d28cfbcf4b915c04ea1e072030529b4bda
+    expected_bytes: 66774246
+    expected_files: 6
+  when2call:
+    repo: nvidia/When2Call
+    role: planner
+    license: CC-BY-4.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - train/*
+    - test/*
+    - README.md
+    revision: 0582f7749df63a96fdc3070932e83e72396ace53
+    expected_bytes: 63423546
+    expected_files: 5
+  glaive_function_calling_v2:
+    repo: glaiveai/glaive-function-calling-v2
+    role: planner
+    license: Apache-2.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - '*.json'
+    - README.md
+    revision: e7f4b6456019f5d8bcb991ef0dd67d8ff23221ac
+    expected_bytes: 271190171
+    expected_files: 2
+  xlam_function_calling_60k:
+    repo: Salesforce/xlam-function-calling-60k
+    role: planner
+    license: CC-BY-4.0
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - xlam_function_calling_60k.json
+    - README.md
+    optional: true
+    notes: Gated (auto approval). Skipped with a note if the token has not accepted the terms.
+    revision: 26d14ebfe18b1f7b524bd39b404b50af5dc97866
+    expected_bytes: 96127272
+    expected_files: 2
+  guirilla_task:
+    repo: macpaw-research/GUIrilla-Task
+    role: train
+    license: CC-BY-NC-4.0
+    noncommercial: true
+    priority: low
+    hosts:
+    - laptop
+    allow_patterns:
+    - data/train-*.parquet
+    - README.md
+    - LICENSE
+    notes: macOS only, 1,108 apps, click and type tasks with AX tree. Tasks written by GPT-4 agents upstream. Non-commercial, allowed for this learning project by the user (2026-12-18).
+  guirilla_test:
+    repo: macpaw-research/GUIrilla-Task
+    role: eval
+    license: CC-BY-NC-4.0
+    noncommercial: true
+    priority: low
+    hosts:
+    - laptop
+    - mac
+    allow_patterns:
+    - data/test-*.parquet
+    notes: The only large in-distribution macOS test set. Eval only, never mixed into training.
+  uground_8k:
+    repo: zonghanHZH/UGround-V1-8k
+    role: train
+    license: Apache-2.0 tag on the Hub (derived from CC-BY-NC-SA UGround)
+    noncommercial: true
+    priority: low
+    hosts:
+    - laptop
+    allow_patterns:
+    - images/**
+    - metadata/*.json
+    - README.md
+    notes: 8k curated web samples, 2.7 GB. Inherits the non-commercial upstream license.
+  uground_box_sample:
+    repo: osunlp/UGround-V1-Data-Box
+    role: train
+    license: CC-BY-NC-SA-4.0
+    noncommercial: true
+    priority: low
+    optional: true
+    hosts:
+    - laptop
+    allow_patterns:
+    - shard_000*.parquet
+    - shard_001*.parquet
+    - README.md
+    notes: 20 of 154 shards (about 40 GB of 265 GB), web grounding with boxes. Gated (auto approval) and the token returns 403 until the user clicks accept on the dataset page, so the fetch is skipped with a note until then.

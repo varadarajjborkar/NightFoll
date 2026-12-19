@@ -22,4 +22,4 @@ pub use memory::{
     Offer, TurnRec,
 };
 pub use refs::{resolve as resolve_refs, RefCtx, RefHint};
-pub use render::{est_tokens, render, wants, RenderOpts, Rendered, Wants};
+pub use render::{est_tokens, names_unlisted_app, render, wants, RenderOpts, Rendered, Wants};

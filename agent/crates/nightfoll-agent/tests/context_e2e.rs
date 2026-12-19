@@ -128,6 +128,41 @@ async fn the_planner_sees_apps_windows_and_references() {
 }
 
 #[tokio::test]
+async fn hide_unlisted_drops_the_open_apps_line_only_for_a_request_naming_an_app_that_is_not_running(
+) {
+    for (text, hidden) in [
+        ("force close Slate", false),
+        ("force close Zoom", true),
+        ("close the other window of safari", false),
+    ] {
+        let mut st = state();
+        st.installed = Some(vec![
+            "Safari".into(),
+            "Notes".into(),
+            "Slack".into(),
+            "Zoom".into(),
+        ]);
+        let mock = MockExecutor::from_state(st);
+        let model = MockOpenAi::start().await;
+        model.push(MockReply::Text("ok".into()));
+        let a = agent(
+            mock,
+            Some(model.base_url()),
+            |c| {
+                c.fastpath.enabled = false;
+                c.context.hide_unlisted = true;
+                c.planner.prompt_version = 5;
+            },
+            None,
+        )
+        .await;
+        say(&a, text).await;
+        let m = user_message(&model);
+        assert_eq!(!m.contains("open apps"), hidden, "{text}: {m}");
+    }
+}
+
+#[tokio::test]
 async fn machine_off_changes_nothing() {
     let mock = MockExecutor::from_state(state());
     let model = MockOpenAi::start().await;
