@@ -1,7 +1,16 @@
 use crate::context::{self, ContextCache, Rich};
-use crate::report::{ExecutedCall, FloorAction, FloorEvent, PlannerInfo, RequestReport, Route};
+use crate::machine_ctx::{
+    covers, is_forget, make_offer, missing_message, offer_answer, recent_files, title_case,
+    unix_now, MachineState, OfferAnswer,
+};
+use crate::report::{
+    ContextInfo, ExecutedCall, FloorAction, FloorEvent, PlannerInfo, RequestReport, Route,
+};
 use anyhow::{anyhow, Context, Result};
 use nf_config::Config;
+use nf_context::{
+    apps_from_running, resolve_refs, wants, ActionRec, Machine, RefCtx, RefHint, RenderOpts, Wants,
+};
 use nf_core_types::ContextSnapshot;
 use nf_core_types::{
     CancelHub, CancelToken, ErrorCode, Platform, ToolCall, ToolCatalog, Transcript,
@@ -52,6 +61,19 @@ pub struct AgentOptions {
     pub executor: ExecutorChoice,
     /// Asked before `risk: confirm` calls run.
     pub confirmer: Arc<dyn Confirmer>,
+    /// Installed apps to use instead of scanning the application folders
+    /// (tests and trials with a mock machine).
+    pub installed_override: Option<Vec<String>>,
+    /// Installed apps at the previous scan, to make the inventory diff
+    /// reproducible (tests and trials).
+    pub previous_installed: Option<Vec<String>>,
+}
+
+/// The text block for one request, with what it was built from.
+struct Block {
+    text: String,
+    hints: Vec<RefHint>,
+    info: ContextInfo,
 }
 
 /// `haystack` with every occurrence of `secret` replaced (whole words only for short secrets).
@@ -97,6 +119,8 @@ pub struct Agent {
     installed: Vec<String>,
     running_sig: Mutex<Vec<String>>,
     conformance: String,
+    mstate: Mutex<MachineState>,
+    scan_real: bool,
 }
 
 #[cfg(feature = "mock")]
@@ -186,7 +210,18 @@ impl Agent {
             cfg.planner.repair_retries,
         )
         .with_prompt_version(cfg.planner.prompt_version);
-        let installed = scan_installed();
+        let scan_real = opts.installed_override.is_none();
+        let installed = opts
+            .installed_override
+            .clone()
+            .unwrap_or_else(scan_installed);
+        let mstate = MachineState::new(
+            &cfg,
+            installed.clone(),
+            opts.previous_installed.clone(),
+            cfg.context.machine && scan_real,
+            unix_now(),
+        );
         let fast = FastPath::new(&cfg.fastpath)
             .with_available_tools(listed_names)
             .with_platform(opts.platform)
@@ -205,6 +240,8 @@ impl Agent {
             ctx_cache: ContextCache::default(),
             installed,
             running_sig: Mutex::new(Vec::new()),
+            mstate: Mutex::new(mstate),
+            scan_real,
             cfg,
             platform: opts.platform,
             catalog,
@@ -359,6 +396,237 @@ impl Agent {
         self.ctx_cache.set_rich(rich);
     }
 
+    fn mlock(&self) -> std::sync::MutexGuard<'_, MachineState> {
+        self.mstate.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Read apps, windows and tabs for what `request` can use (`None`: the
+    /// user started to speak, so read everything cheap). Returns `None`
+    /// without any executor call when the request can use none of it.
+    /// Reuses a read younger than `rich_max_age_ms` that covers the need.
+    async fn read_machine(
+        &self,
+        cancel: &CancelToken,
+        request: Option<&str>,
+    ) -> Option<(Machine, u32)> {
+        let max_age = Duration::from_millis(self.cfg.context.rich_max_age_ms);
+        let now = unix_now();
+        let need0 = match request {
+            Some(r) => {
+                let w = wants(r, &Machine::default());
+                if !w.any() {
+                    return None;
+                }
+                w
+            }
+            None => Wants {
+                apps: true,
+                tabs: true,
+                ..Wants::default()
+            },
+        };
+        {
+            let g = self.mlock();
+            if let Some((m, at, have)) = &g.machine {
+                let need = request.map_or(need0, |r| wants(r, m));
+                if at.elapsed() <= max_age && covers(have, &need) {
+                    return Some((m.clone(), 0));
+                }
+            }
+        }
+        let mut reads = 1;
+        let o = self
+            .mcp
+            .call_tool("app_list_running", json!({}), Self::call_opts(cancel, 1500))
+            .await;
+        let mut m = Machine::default();
+        if let Ok(o) = &o {
+            if o.ok {
+                m.apps = apps_from_running(o);
+            }
+        }
+        let need = request.map_or(need0, |r| wants(r, &m));
+        if need.apps {
+            reads += 1;
+            if let Ok(o) = self
+                .mcp
+                .call_tool("window_list", json!({}), Self::call_opts(cancel, 1000))
+                .await
+            {
+                if o.ok {
+                    m.apply_windows(&o);
+                }
+            }
+        }
+        if need.tabs {
+            if let Some(f) = m
+                .front()
+                .map(|a| a.name.clone())
+                .filter(|f| context::browser(f))
+            {
+                reads += 1;
+                if let Ok(o) = self
+                    .mcp
+                    .call_tool(
+                        "browser_tab_list",
+                        json!({"browser": f}),
+                        Self::call_opts(cancel, 1000),
+                    )
+                    .await
+                {
+                    if o.ok {
+                        m.apply_tabs(&f, &o);
+                    }
+                }
+            }
+        }
+        if need.files && self.cfg.context.recent_files {
+            m.files = recent_files(now);
+        }
+        let mut g = self.mlock();
+        m.inventory = Some(g.inventory.summary(&g.diff, now, 30));
+        g.memory.observe(&m);
+        g.machine = Some((m.clone(), Instant::now(), need));
+        Some((m, reads))
+    }
+
+    /// The text block and resolved references for a request.
+    async fn context_block(&self, cancel: &CancelToken, request: &str) -> Block {
+        let t = Instant::now();
+        let mut info = ContextInfo::default();
+        let Some((m, reads)) = self.read_machine(cancel, Some(request)).await else {
+            return Block {
+                text: String::new(),
+                hints: Vec::new(),
+                info,
+            };
+        };
+        let now = unix_now();
+        let opts = RenderOpts {
+            budget_chars: self.cfg.context.budget_chars,
+            ..RenderOpts::default()
+        };
+        let g = self.mlock();
+        let hints = resolve_refs(
+            request,
+            &RefCtx {
+                machine: &m,
+                memory: &g.memory,
+                now,
+            },
+        );
+        let r = nf_context::render(&m, &g.memory, &hints, request, now, &opts);
+        drop(g);
+        info.tokens = r.est_tokens;
+        info.chars = r.text.chars().count();
+        info.sections = r.sections.iter().map(|s| s.to_string()).collect();
+        info.dropped = r.dropped.iter().map(|s| s.to_string()).collect();
+        info.refs = hints.len();
+        info.reads = reads;
+        info.build_ms = t.elapsed().as_secs_f64() * 1000.0;
+        Block {
+            text: r.text,
+            hints,
+            info,
+        }
+    }
+
+    /// Build the block for `request` from a fresh read (the cache is cleared
+    /// first) and report what it cost. For `nightfoll-agent bench`.
+    pub async fn context_probe(&self, request: &str) -> ContextInfo {
+        self.mlock().machine = None;
+        let cancel = CancelToken::default();
+        self.context_block(&cancel, request).await.info
+    }
+
+    /// A reference that names exactly one close, focus or minimise target:
+    /// the call, ready to run without the planner.
+    async fn try_ref_fast(
+        &self,
+        tr: &Transcript,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<ToolCall> {
+        let b = self.context_block(cancel, &tr.text).await;
+        rep.context = Some(b.info);
+        match b.hints.as_slice() {
+            [h] if !h.ambiguous => h.action.clone(),
+            _ => None,
+        }
+    }
+
+    /// Short answers to a standing offer, and "forget that". `Some(None)`:
+    /// the request is complete; `Some(Some(calls))`: run these.
+    fn pre_route(&self, tr: &Transcript, rep: &mut RequestReport) -> Option<Option<Vec<ToolCall>>> {
+        if !self.cfg.context.machine {
+            return None;
+        }
+        let now = unix_now();
+        if is_forget(&tr.text) {
+            let mut g = self.mlock();
+            g.memory.clear();
+            g.machine = None;
+            g.save_memory();
+            rep.route = Route::Reply;
+            rep.message = "Forgotten.".into();
+            rep.reply = Some(rep.message.clone());
+            return Some(None);
+        }
+        let ans = offer_answer(&tr.text)?;
+        let offer = self.mlock().memory.take_offer(now)?;
+        let url = match ans {
+            OfferAnswer::Site => offer.site_url,
+            OfferAnswer::Install => offer.install_url,
+        };
+        rep.rules.push("offer_accept".into());
+        Some(Some(vec![ToolCall::new(
+            "browser_open_url",
+            json!({"url": url}),
+        )]))
+    }
+
+    /// The app that a failed `app_open` or `app_focus` could not find.
+    fn missing_app(steps: &[PriorStep]) -> Option<String> {
+        steps.iter().find_map(|s| {
+            let nf = s
+                .outcome
+                .error
+                .as_ref()
+                .is_some_and(|e| e.code == ErrorCode::NotFound);
+            (!s.outcome.ok && nf && matches!(s.call.name.as_str(), "app_open" | "app_focus"))
+                .then(|| s.call.arguments.get("app").and_then(|a| a.as_str()))
+                .flatten()
+                .map(str::to_string)
+        })
+    }
+
+    /// Say the app is not there and offer the website or the download.
+    fn recover_missing(&self, app: &str, rep: &mut RequestReport) {
+        let now = unix_now();
+        let spoken = app;
+        let app = &title_case(app);
+        let site = nf_fastpath::lookup_site(spoken, true).map(|h| h.domain);
+        let mut g = self.mlock();
+        let gone = g.inventory.gone_since(spoken);
+        g.memory.set_offer(make_offer(app, site.as_deref(), now));
+        drop(g);
+        rep.route = Route::Reply;
+        rep.message = missing_message(app, gone);
+        rep.reply = Some(rep.message.clone());
+    }
+
+    /// Keep a request that ended in a text reply.
+    fn record_reply(&self, tr: &Transcript, rep: &RequestReport) {
+        if !self.cfg.context.machine {
+            return;
+        }
+        let mut g = self.mlock();
+        let text = rep.reply.clone().unwrap_or_default();
+        g.memory
+            .record(unix_now(), &tr.text, &[], &format!("replied: {text}"));
+        g.save_memory();
+    }
+
     /// Refresh the cached context. Hosts call this when the user starts to
     /// speak (push to talk, wake word) so the request finds it ready.
     pub async fn refresh_context(&self) {
@@ -370,6 +638,14 @@ impl Agent {
             if self.cfg.context.rich {
                 self.refresh_rich(&cancel, &front).await;
             }
+        }
+        if self.cfg.context.machine {
+            if self.scan_real {
+                if let Ok(names) = tokio::task::spawn_blocking(scan_installed).await {
+                    self.mlock().rescan(names, unix_now());
+                }
+            }
+            self.read_machine(&cancel, None).await;
         }
     }
 
@@ -415,59 +691,109 @@ impl Agent {
         rep: &mut RequestReport,
         started: Instant,
     ) {
+        // 0. Short answers to an offer, "forget that".
+        let pre = match self.pre_route(tr, rep) {
+            Some(None) => return,
+            Some(Some(c)) => Some(c),
+            None => None,
+        };
         // 1. Fast path.
-        let mut fctx = {
-            let g = trace.stage("context_read");
-            let c = self.context_snapshot();
-            g.finish();
-            c
-        };
-        let mut decision = {
-            let g = trace.stage("fastpath");
-            let d = self.fast.decide(&tr.text, &fctx);
-            g.finish();
-            d
-        };
-        if matches!(decision, Decision::Defer(DeferReason::NeedsContext)) {
-            let g = trace.stage("context");
-            self.refresh_front(cancel).await;
-            fctx = self.context_snapshot();
-            g.finish();
-            let g = trace.stage("fastpath");
-            decision = self.fast.decide(&tr.text, &fctx);
-            g.finish();
-        }
-        self.set_decided(&fctx);
-        let (calls, route) = match decision {
-            Decision::Match(m) => {
-                rep.rules = m.rules.iter().map(|r| r.to_string()).collect();
-                rep.resolutions = m
-                    .resolutions
-                    .iter()
-                    .map(|r| format!("{}: {} -> {}", r.tier, r.input, r.output))
-                    .collect();
-                rep.web_search = m.web_search.clone();
-                (m.calls, Route::Fast)
+        let (calls, route) = if let Some(c) = pre {
+            (c, Route::Fast)
+        } else {
+            let mut fctx = {
+                let g = trace.stage("context_read");
+                let c = self.context_snapshot();
+                g.finish();
+                c
+            };
+            let mut decision = {
+                let g = trace.stage("fastpath");
+                let d = self.fast.decide(&tr.text, &fctx);
+                g.finish();
+                d
+            };
+            if matches!(decision, Decision::Defer(DeferReason::NeedsContext)) {
+                let g = trace.stage("context");
+                self.refresh_front(cancel).await;
+                fctx = self.context_snapshot();
+                g.finish();
+                let g = trace.stage("fastpath");
+                decision = self.fast.decide(&tr.text, &fctx);
+                g.finish();
             }
-            Decision::Defer(why) => {
-                tracing::debug!(?why, "fast path deferred");
-                match self.plan(tr, trace, cancel, rep, &[]).await {
-                    Ok(Some(calls)) => (calls, Route::Planner),
-                    Ok(None) => return,
-                    Err(msg) => {
-                        rep.route = Route::Error;
-                        rep.message = msg;
-                        return;
+            self.set_decided(&fctx);
+            match decision {
+                Decision::Match(m) => {
+                    rep.rules = m.rules.iter().map(|r| r.to_string()).collect();
+                    rep.resolutions = m
+                        .resolutions
+                        .iter()
+                        .map(|r| format!("{}: {} -> {}", r.tier, r.input, r.output))
+                        .collect();
+                    rep.web_search = m.web_search.clone();
+                    (m.calls, Route::Fast)
+                }
+                Decision::Defer(why) => {
+                    tracing::debug!(?why, "fast path deferred");
+                    let direct = if self.cfg.context.ref_fast {
+                        self.try_ref_fast(tr, cancel, rep).await
+                    } else {
+                        None
+                    };
+                    if let Some(call) = direct {
+                        rep.rules.push("ref_fast".into());
+                        (vec![call], Route::Fast)
+                    } else {
+                        match self.plan(tr, trace, cancel, rep, &[]).await {
+                            Ok(Some(calls)) => (calls, Route::Planner),
+                            Ok(None) => {
+                                self.record_reply(tr, rep);
+                                return;
+                            }
+                            Err(msg) => {
+                                rep.route = Route::Error;
+                                rep.message = msg;
+                                return;
+                            }
+                        }
                     }
                 }
             }
         };
         rep.route = route;
+        // Let memory see the tab and app that are about to be left, so "the
+        // tab I had before" works after a fast-path switch. A fresh read made
+        // when speech started is reused at no cost.
+        if self.cfg.context.machine
+            && calls.iter().any(|c| {
+                matches!(
+                    c.name.as_str(),
+                    "browser_tab_switch"
+                        | "browser_tab_new"
+                        | "browser_tab_close"
+                        | "browser_open_url"
+                        | "app_focus"
+                        | "app_open"
+                        | "window_focus"
+                )
+            })
+        {
+            self.read_machine(cancel, None).await;
+        }
         let steps = self
             .authorize_and_run(calls, &tr.text, true, trace, cancel, rep, started)
             .await;
         if rep.route == Route::Cancelled || rep.route == Route::Refused {
             return;
+        }
+        // The app is not there: say so and offer the site, no replan.
+        if self.cfg.context.machine && !cancel.is_cancelled() {
+            if let Some(app) = Self::missing_app(&steps) {
+                self.recover_missing(&app, rep);
+                self.remember(&tr.text, &steps);
+                return;
+            }
         }
         // 2. One bounded replan after a failure the planner could fix.
         let fixable = steps.iter().any(|s| {
@@ -487,7 +813,7 @@ impl Agent {
                     let retry = self
                         .authorize_and_run(calls, &tr.text, false, trace, cancel, rep, started)
                         .await;
-                    self.remember(&retry);
+                    self.remember(&tr.text, &retry);
                     self.finish_message(rep);
                     return;
                 }
@@ -497,7 +823,7 @@ impl Agent {
                 }
             }
         }
-        self.remember(&steps);
+        self.remember(&tr.text, &steps);
         self.finish_message(rep);
     }
 
@@ -532,11 +858,19 @@ impl Agent {
             g.finish();
             snap
         };
+        let block = if self.cfg.context.machine {
+            let b = self.context_block(cancel, &tr.text).await;
+            rep.context = Some(b.info.clone());
+            (!b.text.is_empty()).then_some(b.text)
+        } else {
+            None
+        };
         self.set_decided(&snap);
         let ctx = {
             let mut c = self.context.lock().unwrap_or_else(|e| e.into_inner());
             c.frontmost_app = snap.frontmost_app.clone();
             c.snapshot_line = snap.compact_line();
+            c.context_block = block;
             c.clone()
         };
         let g = trace.stage("planner");
@@ -812,6 +1146,15 @@ impl Agent {
             {
                 if o.ok {
                     f.front_app = context::front_from(&o);
+                    // The floor just looked at the real front app: a machine read
+                    // that disagrees is stale, so the next block rereads.
+                    let mut g = self.mlock();
+                    let stale = g.machine.as_ref().is_some_and(|(m, _, _)| {
+                        m.front().map(|a| a.name.as_str()) != f.front_app.as_deref()
+                    });
+                    if stale {
+                        g.machine = None;
+                    }
                 }
             }
             if needs.window_title {
@@ -885,6 +1228,7 @@ impl Agent {
                 }
                 Verdict::Replan(why) => {
                     if may_replan {
+                        self.mlock().machine = None;
                         self.floor_event(rep, &why, FloorAction::Replanned, &call.name);
                         return Gate::Replan(why);
                     }
@@ -939,7 +1283,26 @@ impl Agent {
         }
     }
 
-    fn remember(&self, steps: &[PriorStep]) {
+    fn remember(&self, request: &str, steps: &[PriorStep]) {
+        if self.cfg.context.machine && !steps.is_empty() {
+            let recs: Vec<ActionRec<'_>> = steps
+                .iter()
+                .map(|s| ActionRec {
+                    call: &s.call,
+                    ok: s.outcome.ok,
+                })
+                .collect();
+            let outcome = steps
+                .last()
+                .map(|s| s.outcome.summary.clone())
+                .unwrap_or_default();
+            let mut g = self.mlock();
+            g.memory.record(unix_now(), request, &recs, &outcome);
+            if steps.iter().any(|s| s.outcome.ok) {
+                g.machine = None;
+            }
+            g.save_memory();
+        }
         let keep = self.cfg.planner.recent_actions;
         let mut c = self.context.lock().unwrap_or_else(|e| e.into_inner());
         for s in steps {

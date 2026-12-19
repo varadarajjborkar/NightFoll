@@ -1298,6 +1298,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-context"
+version = "0.1.0"
+dependencies = [
+ "nf-core-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nf-core-types"
 version = "0.1.0"
 dependencies = [
@@ -1393,6 +1403,7 @@ name = "nf-testkit"
 version = "0.1.0"
 dependencies = [
  "nf-core-types",
+ "serde",
  "serde_json",
  "tokio",
 ]
@@ -1421,6 +1432,7 @@ dependencies = [
  "async-trait",
  "clap",
  "nf-config",
+ "nf-context",
  "nf-core-types",
  "nf-fastpath",
  "nf-input",

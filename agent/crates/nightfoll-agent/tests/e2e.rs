@@ -25,6 +25,8 @@ async fn agent_with(mock: MockExecutor, url: Option<String>, answer: Answer) -> 
             platform: test_platform(),
             executor: ExecutorChoice::Mock(mock),
             confirmer: Arc::new(FixedConfirmer(answer)),
+            installed_override: None,
+            previous_installed: None,
         },
     )
     .await
@@ -347,6 +349,8 @@ async fn real_executor_process_over_stdio() {
                 args: vec!["mock-exec".into()],
             },
             confirmer: Arc::new(FixedConfirmer(Answer::No)),
+            installed_override: None,
+            previous_installed: None,
         },
     )
     .await

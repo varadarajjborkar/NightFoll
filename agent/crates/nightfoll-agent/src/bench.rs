@@ -1,5 +1,5 @@
 use nf_config::FastPathConfig;
-use nf_core_types::{Platform, ToolCall, ToolCatalog};
+use nf_core_types::{Platform, ToolCall, ToolCatalog, ToolOutcome};
 use nf_fastpath::{Decision, FastContext, FastPath};
 use nf_planner::{ToolSet, ToolSetOptions};
 use nf_telemetry::percentile;
@@ -87,6 +87,211 @@ impl fmt::Display for BenchReport {
     }
 }
 
+/// Overhead of the machine context and memory.
+#[derive(Debug, Clone, Default)]
+pub struct ContextBench {
+    /// Parse getter outcomes, resolve references and render, p50 microseconds.
+    pub build_p50_us: f64,
+    /// Same, 95th percentile.
+    pub build_p95_us: f64,
+    /// Inventory diff over 300 app names, p95 microseconds.
+    pub inventory_p95_us: f64,
+    /// Memory record plus compaction (50 requests in memory), p95 microseconds.
+    pub memory_p95_us: f64,
+    /// Tokens of the worst-case block (every section forced).
+    pub worst_tokens: usize,
+    /// Tokens of the typical block (the "close the other window" request).
+    pub typical_tokens: usize,
+    /// Full block against the mock executor (3 reads over the pipe), p50 ms.
+    pub mock_block_p50_ms: f64,
+    /// Same, p95.
+    pub mock_block_p95_ms: f64,
+    /// Executor reads per block.
+    pub mock_reads: u32,
+}
+
+impl fmt::Display for ContextBench {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "context build (parse, references, render): p50 {:.1} us, p95 {:.1} us; typical block {} tokens, worst case {} tokens",
+            self.build_p50_us, self.build_p95_us, self.typical_tokens, self.worst_tokens
+        )?;
+        writeln!(
+            f,
+            "inventory diff (300 apps): p95 {:.1} us; memory record + compact: p95 {:.1} us",
+            self.inventory_p95_us, self.memory_p95_us
+        )?;
+        write!(
+            f,
+            "context block against the mock executor ({} reads): p50 {:.2} ms, p95 {:.2} ms",
+            self.mock_reads, self.mock_block_p50_ms, self.mock_block_p95_ms
+        )
+    }
+}
+
+fn synthetic_outcomes() -> (ToolOutcome, ToolOutcome, ToolOutcome) {
+    let mut apps = ToolOutcome::success("apps");
+    let names: Vec<_> = (0..14)
+        .map(|i| json!({"name": format!("App {i}"), "frontmost": i == 0}))
+        .collect();
+    apps.data.insert("apps".into(), json!(names));
+    let mut wins = ToolOutcome::success("windows");
+    let ws: Vec<_> = (0..30)
+        .map(|i| json!({"app": format!("App {}", i % 14), "title": format!("Window title number {i}"), "display": 1 + i % 2, "focused": i == 0}))
+        .collect();
+    wins.data.insert("windows".into(), json!(ws));
+    let mut tabs = ToolOutcome::success("tabs");
+    let ts: Vec<_> = (0..12)
+        .map(|i| json!({"index": i + 1, "title": format!("Page title {i}"), "url": format!("https://site{i}.example.com/a"), "active": i == 4}))
+        .collect();
+    tabs.data.insert("tabs".into(), json!(ts));
+    (apps, wins, tabs)
+}
+
+/// Measure the CPU cost of the context pieces (no executor).
+pub fn run_context_cpu(iterations: usize) -> ContextBench {
+    let (apps, wins, tabs) = synthetic_outcomes();
+    let mem0 = nf_context::Memory::new(nf_context::MemoryConfig::default());
+    let opts = nf_context::RenderOpts::default();
+    let mut build = Vec::new();
+    let mut typical = 0;
+    for i in 0..iterations.max(1) {
+        let t = Instant::now();
+        let mut m = nf_context::Machine {
+            apps: nf_context::apps_from_running(&apps),
+            ..Default::default()
+        };
+        m.apply_windows(&wins);
+        m.apply_tabs("Safari", &tabs);
+        let req = "close the other window";
+        let hints = nf_context::resolve_refs(
+            req,
+            &nf_context::RefCtx {
+                machine: &m,
+                memory: &mem0,
+                now: 1_000,
+            },
+        );
+        let r = nf_context::render(&m, &mem0, &hints, req, 1_000, &opts);
+        build.push(t.elapsed().as_secs_f64() * 1e6);
+        if i == 0 {
+            typical = r.est_tokens;
+        }
+    }
+    let mut m = nf_context::Machine {
+        apps: nf_context::apps_from_running(&apps),
+        ..Default::default()
+    };
+    m.apply_windows(&wins);
+    m.apply_tabs("Safari", &tabs);
+    let worst = nf_context::render(
+        &m,
+        &mem0,
+        &[],
+        "x",
+        1_000,
+        &nf_context::RenderOpts {
+            force_all: true,
+            ..opts.clone()
+        },
+    );
+    let names: Vec<String> = (0..300).map(|i| format!("Application {i}")).collect();
+    let (prev, _) = nf_context::refresh_inventory(None, names.clone(), 1, None);
+    let mut next = names;
+    next.remove(7);
+    next.push("Brand New".into());
+    let mut inv = Vec::new();
+    for _ in 0..iterations.max(1) {
+        let t = Instant::now();
+        let _ = std::hint::black_box(nf_context::refresh_inventory(
+            Some(&prev),
+            next.clone(),
+            2,
+            None,
+        ));
+        inv.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+    let mut memv = Vec::new();
+    let mut mem = nf_context::Memory::new(nf_context::MemoryConfig::default());
+    for i in 0..50u64 {
+        let c = ToolCall::new("app_open", json!({"app": format!("App {}", i % 9)}));
+        mem.record(
+            i,
+            "open an app",
+            &[nf_context::ActionRec { call: &c, ok: true }],
+            "Opened",
+        );
+    }
+    for i in 0..iterations.max(1) as u64 {
+        let c = ToolCall::new("app_open", json!({"app": format!("App {}", i % 9)}));
+        let t = Instant::now();
+        mem.record(
+            100 + i,
+            "open an app",
+            &[nf_context::ActionRec { call: &c, ok: true }],
+            "Opened",
+        );
+        mem.compact(100 + i);
+        memv.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+    ContextBench {
+        build_p50_us: percentile(&build, 50.0).unwrap_or(0.0),
+        build_p95_us: percentile(&build, 95.0).unwrap_or(0.0),
+        inventory_p95_us: percentile(&inv, 95.0).unwrap_or(0.0),
+        memory_p95_us: percentile(&memv, 95.0).unwrap_or(0.0),
+        worst_tokens: worst.est_tokens,
+        typical_tokens: typical,
+        ..Default::default()
+    }
+}
+
+/// Add the cost of building the block against the mock executor.
+#[cfg(feature = "mock")]
+pub async fn run_context_bench(iterations: usize) -> anyhow::Result<ContextBench> {
+    use crate::{Agent, AgentOptions, ExecutorChoice};
+    let mut b = run_context_cpu(iterations);
+    let mut cfg = nf_config::Config::default();
+    cfg.telemetry.enabled = false;
+    cfg.context.machine = true;
+    let wins: Vec<_> = (0..12)
+        .map(|i| nf_testkit::MockWindow {
+            app: ["Safari", "Notes", "Slack"][i % 3].into(),
+            title: format!("Window {i}"),
+            display: 1 + (i as u32 % 2),
+            ..Default::default()
+        })
+        .collect();
+    let st = nf_testkit::MockState {
+        windows: wins,
+        running: vec!["Safari".into(), "Notes".into(), "Slack".into()],
+        installed: Some(vec!["Safari".into(), "Notes".into(), "Slack".into()]),
+        ..Default::default()
+    };
+    let agent = Agent::new(
+        cfg,
+        AgentOptions {
+            platform: Platform::current(),
+            executor: ExecutorChoice::Mock(nf_testkit::MockExecutor::from_state(st)),
+            confirmer: std::sync::Arc::new(nf_safety::FixedConfirmer(nf_safety::Answer::No)),
+            installed_override: Some(vec!["Safari".into()]),
+            previous_installed: None,
+        },
+    )
+    .await?;
+    let mut ms = Vec::new();
+    for _ in 0..iterations.clamp(20, 300) {
+        let t = Instant::now();
+        let info = agent.context_probe("close the other window").await;
+        ms.push(t.elapsed().as_secs_f64() * 1e3);
+        b.mock_reads = info.reads;
+    }
+    agent.shutdown().await;
+    b.mock_block_p50_ms = percentile(&ms, 50.0).unwrap_or(0.0);
+    b.mock_block_p95_ms = percentile(&ms, 95.0).unwrap_or(0.0);
+    Ok(b)
+}
+
 /// Measure fast-path and validation overhead. `iterations` passes over the
 /// corpus are timed per phrase.
 pub fn run_bench(iterations: usize) -> BenchReport {
@@ -170,6 +375,14 @@ pub fn run_bench(iterations: usize) -> BenchReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_cpu_bench_stays_inside_the_budget() {
+        let b = run_context_cpu(3);
+        assert!(b.worst_tokens <= 600, "{}", b.worst_tokens);
+        assert!(b.typical_tokens > 0 && b.typical_tokens < 400);
+        assert!(b.to_string().contains("context build"));
+    }
 
     #[test]
     fn bench_runs_and_matches_some_phrases() {

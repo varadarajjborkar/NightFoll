@@ -36,9 +36,22 @@ struct Cli {
     /// Planner model id.
     #[arg(long, global = true)]
     planner_model: Option<String>,
-    /// Planner system prompt version, 2 or 3 (default 3).
+    /// Planner system prompt version, 2, 3 or 4 (default 3).
     #[arg(long, global = true)]
     prompt_version: Option<u32>,
+    /// Describe the mock machine in a JSON file (windows, tabs, installed
+    /// apps; see MockState). Needs --mock.
+    #[arg(long, global = true)]
+    mock_state: Option<PathBuf>,
+    /// Build the machine context for the planner (config context.machine).
+    #[arg(long, global = true)]
+    machine: bool,
+    /// Run unambiguous references without the planner (config context.ref_fast).
+    #[arg(long, global = true)]
+    ref_fast: bool,
+    /// Turn the session memory off (config context.memory.enabled).
+    #[arg(long, global = true)]
+    no_memory: bool,
     /// Disable the deterministic fast path (always use the planner).
     #[arg(long, global = true)]
     no_fastpath: bool,
@@ -126,6 +139,15 @@ fn load_config(cli: &Cli) -> Result<Config> {
     if cli.no_fastpath {
         cfg.fastpath.enabled = false;
     }
+    if cli.machine {
+        cfg.context.machine = true;
+    }
+    if cli.ref_fast {
+        cfg.context.ref_fast = true;
+    }
+    if cli.no_memory {
+        cfg.context.memory.enabled = false;
+    }
     cfg.validate()?;
     Ok(cfg)
 }
@@ -137,10 +159,24 @@ async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
     } else {
         Arc::new(StdinConfirmer)
     };
+    let mut installed_override = None;
+    let mut previous_installed = None;
     let executor = if cli.mock {
         #[cfg(feature = "mock")]
         {
-            ExecutorChoice::Mock(nf_testkit::MockExecutor::new())
+            match &cli.mock_state {
+                Some(p) => {
+                    let text = std::fs::read_to_string(p)?;
+                    let v: serde_json::Value = serde_json::from_str(&text)?;
+                    let st: nf_testkit::MockState = serde_json::from_value(v.clone())?;
+                    installed_override = st.installed.clone();
+                    previous_installed = v
+                        .get("previous_installed")
+                        .and_then(|x| serde_json::from_value(x.clone()).ok());
+                    ExecutorChoice::Mock(nf_testkit::MockExecutor::from_state(st))
+                }
+                None => ExecutorChoice::Mock(nf_testkit::MockExecutor::new()),
+            }
         }
         #[cfg(not(feature = "mock"))]
         {
@@ -158,6 +194,8 @@ async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
             platform,
             executor,
             confirmer,
+            installed_override,
+            previous_installed,
         },
     )
     .await
@@ -184,6 +222,10 @@ async fn main() -> Result<()> {
     }
     if let Command::Bench { iterations } = &cli.command {
         println!("{}", run_bench(*iterations));
+        #[cfg(feature = "mock")]
+        println!("{}", nightfoll_agent::run_context_bench(*iterations).await?);
+        #[cfg(not(feature = "mock"))]
+        println!("{}", nightfoll_agent::run_context_cpu(*iterations));
         return Ok(());
     }
     let cfg = load_config(&cli)?;

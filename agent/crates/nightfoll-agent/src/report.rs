@@ -91,6 +91,25 @@ pub struct PlannerInfo {
     pub completion_tokens: u64,
 }
 
+/// What the machine context added to one request.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ContextInfo {
+    /// Estimated tokens of the text block (0 when nothing was added).
+    pub tokens: usize,
+    /// Characters of the text block.
+    pub chars: usize,
+    /// Sections present.
+    pub sections: Vec<String>,
+    /// Sections cut to fit the budget.
+    pub dropped: Vec<String>,
+    /// References resolved.
+    pub refs: usize,
+    /// Time reading the machine and building the block, milliseconds.
+    pub build_ms: f64,
+    /// Executor read calls made for it.
+    pub reads: u32,
+}
+
 /// Everything about one handled request.
 #[derive(Debug, Clone, Serialize)]
 pub struct RequestReport {
@@ -127,6 +146,8 @@ pub struct RequestReport {
     pub replanned: bool,
     /// Planner details when it was used.
     pub planner: Option<PlannerInfo>,
+    /// Machine context details; `None` when `context.machine` is off.
+    pub context: Option<ContextInfo>,
 }
 
 impl RequestReport {
@@ -148,6 +169,7 @@ impl RequestReport {
             first_action_ms: None,
             replanned: false,
             planner: None,
+            context: None,
         }
     }
 
@@ -210,6 +232,16 @@ impl RequestReport {
                 p.validate_us,
                 p.prompt_tokens,
                 p.completion_tokens
+            ));
+        }
+        if let Some(c) = &self.context {
+            out.push_str(&format!(
+                "context: {} tokens, sections [{}], {} reference(s), {:.1} ms, {} read(s)\n",
+                c.tokens,
+                c.sections.join(", "),
+                c.refs,
+                c.build_ms,
+                c.reads
             ));
         }
         out.push_str(&format!("{}\n", self.message));

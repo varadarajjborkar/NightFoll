@@ -30,6 +30,8 @@ async fn agent(
             platform: test_platform(),
             executor: ExecutorChoice::Mock(mock),
             confirmer: Arc::new(FixedConfirmer(answer)),
+            installed_override: None,
+            previous_installed: None,
         },
     )
     .await

@@ -1,4 +1,5 @@
 use nf_core_types::{ErrorCode, Platform, ToolCall, ToolCatalog, ToolOutcome};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -7,8 +8,26 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::task::JoinHandle;
 
-/// Fake operating system state mutated by the mock tools.
-#[derive(Debug, Clone, PartialEq)]
+/// One fake window.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct MockWindow {
+    /// Owning application.
+    pub app: String,
+    /// Window title.
+    pub title: String,
+    /// Display index (0-based).
+    pub display: u32,
+    /// Minimised.
+    pub minimized: bool,
+    /// The focused window of the front app.
+    pub focused: bool,
+}
+
+/// Fake operating system state mutated by the mock tools. Deserialisable
+/// (every field optional) so a test row can describe its own machine.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct MockState {
     /// Output volume 0 to 100.
     pub volume: i64,
@@ -26,6 +45,15 @@ pub struct MockState {
     pub dock: Vec<String>,
     /// Browser tab titles.
     pub tabs: Vec<String>,
+    /// Addresses of the tabs, same order (missing entries are empty).
+    pub tab_urls: Vec<String>,
+    /// Open windows, front first; empty means the mock lists none.
+    pub windows: Vec<MockWindow>,
+    /// Installed apps. `None`: any app opens. `Some`: opening an app that is
+    /// neither listed nor running fails with `not_found`.
+    pub installed: Option<Vec<String>>,
+    /// Instances per app name when more than one process runs.
+    pub instances: HashMap<String, u32>,
     /// Index (0-based) of the current tab.
     pub current_tab: usize,
     /// System toggles by feature name.
@@ -64,6 +92,10 @@ impl Default for MockState {
                 "Notes".into(),
             ],
             tabs: vec!["Inbox".into(), "Docs".into(), "News".into()],
+            tab_urls: Vec::new(),
+            windows: Vec::new(),
+            installed: None,
+            instances: HashMap::new(),
             current_tab: 0,
             toggles: HashMap::new(),
             settings_pane: None,
@@ -152,6 +184,13 @@ impl MockExecutor {
             hook: Arc::new(Mutex::new(None)),
             call_counter: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Executor starting from this fake state.
+    pub fn from_state(state: MockState) -> Self {
+        let m = Self::new();
+        *m.state.lock().unwrap_or_else(|e| e.into_inner()) = state;
+        m
     }
 
     /// Snapshot of the fake OS state.
@@ -492,6 +531,16 @@ impl MockExecutor {
             }
             "app_open" | "app_focus" => match string("app") {
                 Some(app) => {
+                    let known = s.running.iter().any(|r| r.eq_ignore_ascii_case(&app))
+                        || s.installed
+                            .as_ref()
+                            .is_none_or(|i| i.iter().any(|n| n.eq_ignore_ascii_case(&app)));
+                    if !known {
+                        return ToolOutcome::failure(
+                            ErrorCode::NotFound,
+                            format!("{app} is not installed"),
+                        );
+                    }
                     s.running.retain(|r| !r.eq_ignore_ascii_case(&app));
                     s.running.insert(0, app.clone());
                     ToolOutcome::success(format!("Opened {app}"))
@@ -511,12 +560,13 @@ impl MockExecutor {
                 None => bad("app required"),
             },
             "app_list_running" => {
-                let apps: Vec<Value> = s
-                    .running
-                    .iter()
-                    .enumerate()
-                    .map(|(i, n)| json!({"name": n, "frontmost": i == 0}))
-                    .collect();
+                let mut apps: Vec<Value> = Vec::new();
+                for (i, n) in s.running.iter().enumerate() {
+                    let k = s.instances.get(n).copied().unwrap_or(1).max(1);
+                    for c in 0..k {
+                        apps.push(json!({"name": n, "frontmost": i == 0 && c == 0}));
+                    }
+                }
                 let front = s.running.first().cloned().unwrap_or_else(|| "none".into());
                 data(
                     data(
@@ -554,11 +604,68 @@ impl MockExecutor {
                 }
                 None => bad("app required"),
             },
-            "browser_tab_list" => data(
-                ToolOutcome::success(format!("{} tabs", s.tabs.len())),
-                "tabs",
-                json!(s.tabs),
-            ),
+            "browser_tab_list" => {
+                let tabs: Vec<Value> = s
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        json!({
+                            "index": i + 1,
+                            "title": t,
+                            "url": s.tab_urls.get(i).cloned().unwrap_or_default(),
+                            "active": i == s.current_tab,
+                        })
+                    })
+                    .collect();
+                data(
+                    ToolOutcome::success(format!("{} tabs", tabs.len())),
+                    "tabs",
+                    json!(tabs),
+                )
+            }
+            "window_list" if s.windows.is_empty() => {
+                // No windows described: one front window title, when a test set it.
+                let title = s.front_window_title.clone();
+                let app = string("app").unwrap_or_default();
+                let front = s.running.first().cloned().unwrap_or_default();
+                let windows: Vec<Value> = match title {
+                    Some(t) if app.eq_ignore_ascii_case(&front) => {
+                        vec![json!({"title": t, "focused": true})]
+                    }
+                    _ => Vec::new(),
+                };
+                data(
+                    ToolOutcome::success(format!("{} windows", windows.len())),
+                    "windows",
+                    json!(windows),
+                )
+            }
+            "window_list" => {
+                let only = string("app");
+                let ws: Vec<Value> = s
+                    .windows
+                    .iter()
+                    .filter(|w| only.as_ref().is_none_or(|a| w.app.eq_ignore_ascii_case(a)))
+                    .map(|w| {
+                        json!({
+                            "app": w.app,
+                            "title": w.title,
+                            "display": w.display,
+                            "minimized": w.minimized,
+                            "focused": w.focused,
+                        })
+                    })
+                    .collect();
+                data(
+                    ToolOutcome::success(format!("{} windows", ws.len())),
+                    "windows",
+                    json!(ws),
+                )
+            }
+            "window_focus" | "window_close" | "window_minimize" => {
+                window_tool(&mut s, name, string("app"), string("title"))
+            }
             "browser_tab_switch" => {
                 let n = s.tabs.len() as i64;
                 if let Some(rel) = string("relative") {
@@ -609,6 +716,9 @@ impl MockExecutor {
                     return ToolOutcome::failure(ErrorCode::NotFound, "no such tab");
                 }
                 s.tabs.remove(idx);
+                if idx < s.tab_urls.len() {
+                    s.tab_urls.remove(idx);
+                }
                 s.current_tab = s.current_tab.min(s.tabs.len().saturating_sub(1));
                 ToolOutcome::success("Closed tab")
             }
@@ -621,22 +731,6 @@ impl MockExecutor {
             "media_play_pause" => {
                 s.playing = !s.playing;
                 ToolOutcome::success(if s.playing { "Playing" } else { "Paused" })
-            }
-            "window_list" => {
-                let title = s.front_window_title.clone();
-                let app = string("app").unwrap_or_default();
-                let front = s.running.first().cloned().unwrap_or_default();
-                let windows: Vec<Value> = match title {
-                    Some(t) if app.eq_ignore_ascii_case(&front) => {
-                        vec![json!({"title": t, "focused": true})]
-                    }
-                    _ => Vec::new(),
-                };
-                data(
-                    ToolOutcome::success(format!("{} windows", windows.len())),
-                    "windows",
-                    json!(windows),
-                )
             }
             "ui_type" => {
                 // The executor guard: a password field refuses typing unless the agent said, out
@@ -668,6 +762,60 @@ impl MockExecutor {
                 pointer_tool(&mut s, name, a)
             }
             _ => ToolOutcome::success(format!("{name} done")),
+        }
+    }
+}
+
+/// `window_focus`, `window_close` and `window_minimize` on the fake windows.
+/// With no windows described the call just succeeds, as before.
+fn window_tool(
+    s: &mut MockState,
+    name: &str,
+    app: Option<String>,
+    title: Option<String>,
+) -> ToolOutcome {
+    if s.windows.is_empty() {
+        return ToolOutcome::success(format!("{name} done"));
+    }
+    let app = app.or_else(|| s.running.first().cloned());
+    let title_l = title.as_ref().map(|t| t.to_lowercase());
+    let hits: Vec<usize> = s
+        .windows
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| app.as_ref().is_none_or(|a| w.app.eq_ignore_ascii_case(a)))
+        .filter(|(_, w)| {
+            title_l
+                .as_ref()
+                .is_none_or(|t| w.title.to_lowercase().contains(t))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let Some(&first) = hits.first() else {
+        return ToolOutcome::failure(ErrorCode::NotFound, "no such window");
+    };
+    if hits.len() > 1 && title_l.is_some() && name != "window_focus" {
+        return ToolOutcome::failure(ErrorCode::Ambiguous, "several windows match");
+    }
+    match name {
+        "window_close" => {
+            s.windows.remove(first);
+            ToolOutcome::success("Closed the window")
+        }
+        "window_minimize" => {
+            s.windows[first].minimized = true;
+            ToolOutcome::success("Minimised the window")
+        }
+        _ => {
+            for w in &mut s.windows {
+                w.focused = false;
+            }
+            s.windows[first].focused = true;
+            s.windows[first].minimized = false;
+            let a = s.windows[first].app.clone();
+            s.running.retain(|r| !r.eq_ignore_ascii_case(&a));
+            s.running.insert(0, a);
+            ToolOutcome::success("Focused the window")
         }
     }
 }

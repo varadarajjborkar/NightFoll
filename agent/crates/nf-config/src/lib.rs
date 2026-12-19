@@ -127,8 +127,9 @@ pub struct PlannerConfig {
     pub exclude_tools: Vec<String>,
     /// Max recent actions kept in the compact context.
     pub recent_actions: usize,
-    /// System prompt version (2 or 3). 3 adds the web-search convention, the
-    /// ask-do-not-act rule and the `now:` line rule; 2 is kept to repeat runs.
+    /// System prompt version (2, 3 or 4). 3 adds the web-search convention, the
+    /// ask-do-not-act rule and the `now:` line rule; 4 adds a paragraph about
+    /// the machine lines of the context block; 2 is kept to repeat runs.
     pub prompt_version: u32,
 }
 
@@ -478,6 +479,23 @@ pub struct ContextConfig {
     pub max_age_ms: u64,
     /// How long window and tab details stay valid, in milliseconds.
     pub rich_max_age_ms: u64,
+    /// Build the machine buckets (all open apps and windows, tabs, installed
+    /// apps) and give the planner a short text block about them. Off until
+    /// measured.
+    pub machine: bool,
+    /// Run a request whose reference ("close the other one") resolves to one
+    /// thing without asking the planner. Needs `machine`.
+    pub ref_fast: bool,
+    /// Size limit of the text block, in characters (2000 is about 600 tokens).
+    pub budget_chars: usize,
+    /// Where the installed-app inventory is kept. Empty means
+    /// `<data root>/context/inventory.json`.
+    pub inventory_path: String,
+    /// Also list the newest files of Downloads, Desktop and Documents (names
+    /// only).
+    pub recent_files: bool,
+    /// Session memory.
+    pub memory: ContextMemoryConfig,
 }
 
 impl Default for ContextConfig {
@@ -487,6 +505,44 @@ impl Default for ContextConfig {
             rich: true,
             max_age_ms: 3000,
             rich_max_age_ms: 20000,
+            machine: false,
+            ref_fast: false,
+            budget_chars: 2000,
+            inventory_path: String::new(),
+            recent_files: false,
+            memory: ContextMemoryConfig::default(),
+        }
+    }
+}
+
+/// Session memory settings: earlier requests, what they touched and the
+/// compacted history. Local only; never holds window contents or typed text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ContextMemoryConfig {
+    /// Master switch for the memory (the off switch).
+    pub enabled: bool,
+    /// Requests kept in full before they are folded into entities.
+    pub keep_turns: usize,
+    /// Minutes a request stays visible.
+    pub turn_ttl_min: u64,
+    /// Minutes a touched app, tab or file stays visible.
+    pub entity_ttl_min: u64,
+    /// Keep the compacted layer between runs.
+    pub persist: bool,
+    /// File of the compacted layer. Empty means `<data root>/context/memory.json`.
+    pub path: String,
+}
+
+impl Default for ContextMemoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            keep_turns: 4,
+            turn_ttl_min: 30,
+            entity_ttl_min: 120,
+            persist: false,
+            path: String::new(),
         }
     }
 }
@@ -554,6 +610,24 @@ impl Config {
         dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("nightfoll-data")
+    }
+
+    /// Inventory file after applying the default.
+    pub fn inventory_file(&self) -> PathBuf {
+        if self.context.inventory_path.is_empty() {
+            Self::data_root().join("context").join("inventory.json")
+        } else {
+            PathBuf::from(&self.context.inventory_path)
+        }
+    }
+
+    /// Memory file after applying the default.
+    pub fn memory_file(&self) -> PathBuf {
+        if self.context.memory.path.is_empty() {
+            Self::data_root().join("context").join("memory.json")
+        } else {
+            PathBuf::from(&self.context.memory.path)
+        }
     }
 
     /// Log directory after applying the default.
@@ -671,8 +745,21 @@ impl Config {
         if self.planner.repair_retries > 3 {
             errs.push("planner.repair_retries must be at most 3".into());
         }
-        if !(2..=3).contains(&self.planner.prompt_version) {
-            errs.push("planner.prompt_version must be 2 or 3".into());
+        if !(2..=4).contains(&self.planner.prompt_version) {
+            errs.push("planner.prompt_version must be 2, 3 or 4".into());
+        }
+        if !(200..=6000).contains(&self.context.budget_chars) {
+            errs.push("context.budget_chars must be within 200..=6000".into());
+        }
+        let m = &self.context.memory;
+        if !(1..=10).contains(&m.keep_turns) {
+            errs.push("context.memory.keep_turns must be within 1..=10".into());
+        }
+        if m.turn_ttl_min == 0 || m.entity_ttl_min == 0 {
+            errs.push("context.memory time to live must be greater than 0".into());
+        }
+        if self.context.ref_fast && !self.context.machine {
+            errs.push("context.ref_fast needs context.machine".into());
         }
         if self.planner.recent_actions > 20 {
             errs.push("planner.recent_actions must be at most 20".into());
