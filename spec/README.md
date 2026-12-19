@@ -4,6 +4,10 @@
 
 Tests: `python3 -m unittest discover -s spec/tests -v` (needs `jsonschema`).
 
+## 0.3.1 (user decision 2026-12-19)
+
+Compatible patch over 0.3.0 (`versions/tools.0.3.0.json`): only the `ui_key` risk rule changed, no schema change, no new tool. `cmd+q`, `command+q`, `ctrl+q`, `alt+f4`, `cmd+delete` and `cmd+backspace` no longer ask for confirmation (quit and move-to-Trash stay instant, as the typed tools are). `cmd+shift+delete` (empty Trash), force quit (`cmd+option+esc`), `ctrl+alt+delete`, `shift+delete`, `ctrl+shift+delete`, `cmd+opt+q` and `cmd+shift+q` still ask. A test compares the two files and fails on any other difference.
+
 ## 0.3.0 (52 tools)
 
 Additive over 0.2.0: every 0.2.0 call is still valid and behaves the same (a test checks the schema delta against `versions/tools.0.2.0.json` and replays every call of the command suite).
@@ -63,7 +67,7 @@ Known gap: holding a non-modifier key while doing something else (hold Space and
 Applied in 0.3.0:
 - `app_quit` with `force: true`: confirm (it was a hard-coded rule in the agent; now in the spec).
 - `file_open` of a program, installer or script (`.exe`, `.msi`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.scr`, `.com`, `.jar`, `.lnk`, `.app`, `.command`, `.sh`, `.pkg`, `.dmg`, `.workflow`, `.scpt`, `.terminal`): confirm, because opening it runs code.
-- `ui_key` quit and delete chords (`cmd+q`, `alt+f4`, `cmd+delete` and the rest of the list that was hard-coded in the agent): confirm.
+- `ui_key` force-quit, log-out and permanent-delete chords (0.3.0 also asked for `cmd+q`, `alt+f4` and `cmd+delete`; relaxed in 0.3.1): confirm.
 - `system_toggle` wifi off or airplane mode on: now `confirm` through `risk_rules` (user decision, 2026-12-19). Both cut the link to a LAN model host, so a misheard command could strand the agent. Turning them back on stays instant.
 - Windows `browser_tab_close` by `match` refuses more than 5 matching tabs, the limit macOS already had (executor behaviour, not a risk class).
 

@@ -4,9 +4,10 @@ use crate::machine_ctx::{
     unix_now, MachineState, OfferAnswer,
 };
 use crate::report::{
-    ContextInfo, ExecutedCall, FloorAction, FloorEvent, PlannerInfo, RequestReport, Route,
+    ContextInfo, ExecutedCall, FloorAction, FloorEvent, PlannerInfo, RequestReport, Route, SnapInfo,
 };
 use anyhow::{anyhow, Context, Result};
+use base64::Engine;
 use nf_config::Config;
 use nf_context::{
     apps_from_running, resolve_refs, wants, ActionRec, Machine, RefCtx, RefHint, RenderOpts, Wants,
@@ -19,6 +20,7 @@ use nf_core_types::{
 use nf_fastpath::{
     scan_bookmarks, scan_installed, AppIndex, Bookmarks, Decision, DeferReason, FastPath,
 };
+use nf_grounder::{Grounded, Grounder};
 use nf_mcp::{
     validate_tool_list, CallOptions, ClientOptions, Connector, McpClient, McpError,
     ProcessConnector,
@@ -36,6 +38,10 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// Longest side of the screenshot the vision click asks the executor for. Larger than the grounder's
+/// pixel budget on purpose: the zoom pass crops from this image, so the extra pixels are what it adds.
+const CAPTURE_MAX_SIDE: u32 = 2048;
 
 /// Where the executor comes from.
 pub enum ExecutorChoice {
@@ -108,6 +114,7 @@ pub struct Agent {
     mcp: McpClient,
     fast: FastPath,
     planner: Planner,
+    grounder: Grounder,
     gate: SafetyGate,
     floor: Floor,
     tracker: Arc<ActivityTracker>,
@@ -156,7 +163,12 @@ impl Agent {
             None => ToolCatalog::embedded(),
         };
         let connector: Box<dyn Connector> = match opts.executor {
-            ExecutorChoice::Process { path, args } => Box::new(ProcessConnector::new(path, args)),
+            ExecutorChoice::Process { path, args } => {
+                Box::new(ProcessConnector::new(path, args).with_env(vec![(
+                    "NIGHTFOLL_SNAP_PX".into(),
+                    cfg.executor.snap_px.to_string(),
+                )]))
+            }
             ExecutorChoice::Connector(c) => c,
             #[cfg(feature = "mock")]
             ExecutorChoice::Mock(m) => mock_connector(m),
@@ -210,6 +222,7 @@ impl Agent {
             cfg.planner.repair_retries,
         )
         .with_prompt_version(cfg.planner.prompt_version);
+        let grounder = Grounder::new(&cfg.grounder).map_err(|e| anyhow!("{e}"))?;
         let scan_real = opts.installed_override.is_none();
         let installed = opts
             .installed_override
@@ -248,6 +261,7 @@ impl Agent {
             mcp,
             fast,
             planner,
+            grounder,
             confirmer: opts.confirmer,
             hub: CancelHub::new(),
             conformance,
@@ -297,6 +311,105 @@ impl Agent {
     /// Stop the executor.
     pub async fn shutdown(&self) {
         self.mcp.shutdown().await;
+    }
+
+    /// Vision click: capture the screen, ask the grounder for the point that matches `instruction`
+    /// (with the configured test-time zoom, `[grounder.zoom]`), convert it to screen space and click.
+    ///
+    /// The click goes through the safety gate and the executor like any planner call, so the report
+    /// lists it. The grounding itself is returned as well. Used when no direct tool or accessibility
+    /// target fits; the zoom mode only changes how the point is found, never whether the click runs.
+    pub async fn click_target(&self, instruction: &str) -> (RequestReport, Option<Grounded>) {
+        let started = Instant::now();
+        let trace = Trace::new();
+        let cancel = self.hub.arm();
+        let mut rep = RequestReport::new(trace.id().to_string(), instruction.to_string());
+        let grounded = self
+            .vision_click(instruction, &trace, &cancel, &mut rep, started)
+            .await;
+        self.hub.disarm();
+        rep.stages = trace.stages();
+        rep.total_ms = started.elapsed().as_secs_f64() * 1000.0;
+        (rep, grounded)
+    }
+
+    async fn vision_click(
+        &self,
+        instruction: &str,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> Option<Grounded> {
+        let fail = |rep: &mut RequestReport, msg: String| {
+            rep.route = Route::Error;
+            rep.message = msg;
+        };
+        let g = trace.stage("capture");
+        let shot = self
+            .mcp
+            .call_tool(
+                "screen_capture",
+                json!({"target": "screen", "max_side": CAPTURE_MAX_SIDE}),
+                Self::call_opts(cancel, 5000),
+            )
+            .await;
+        g.finish();
+        let shot = match shot {
+            Ok(o) if o.ok => o,
+            Ok(o) => {
+                fail(rep, format!("Could not capture the screen: {}", o.summary));
+                return None;
+            }
+            Err(e) => {
+                fail(rep, format!("Could not capture the screen: {e}"));
+                return None;
+            }
+        };
+        let Some(b64) = shot.data["images"][0]["data"].as_str() else {
+            fail(rep, "The screen capture returned no image.".into());
+            return None;
+        };
+        let bytes = match base64::engine::general_purpose::STANDARD.decode(b64) {
+            Ok(b) => b,
+            Err(e) => {
+                fail(rep, format!("The screen capture image is not base64: {e}"));
+                return None;
+            }
+        };
+        let num = |k: &str, d: f64| shot.data.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
+        let (ox, oy, spp) = (
+            num("origin_x", 0.0),
+            num("origin_y", 0.0),
+            num("screen_per_pixel", 1.0),
+        );
+        let g = trace.stage("grounder");
+        let res = self.grounder.ground_encoded(&bytes, instruction).await;
+        g.finish();
+        let grounded = match res {
+            Ok((gr, _, _)) => gr,
+            Err(e) => {
+                fail(rep, format!("The grounder failed: {e}"));
+                return None;
+            }
+        };
+        let call = ToolCall {
+            id: String::new(),
+            name: "ui_click".into(),
+            arguments: json!({
+                "x": (ox + grounded.point.x * spp).round(),
+                "y": (oy + grounded.point.y * spp).round(),
+            }),
+        };
+        rep.route = Route::Planner;
+        let steps = self
+            .authorize_and_run(vec![call], instruction, false, trace, cancel, rep, started)
+            .await;
+        if rep.route != Route::Cancelled && rep.route != Route::Refused {
+            self.remember(instruction, &steps);
+            self.finish_message(rep);
+        }
+        Some(grounded)
     }
 
     /// Handle utterances from `source` until it ends, calling `on_report`
@@ -1053,7 +1166,21 @@ impl Agent {
                             rep.message = scrub(&rep.message, t);
                         }
                     }
+                    let snap = SnapInfo::from_outcome(&outcome);
+                    if let Some(sn) = &snap {
+                        // One event per decision: the user trial counts moved clicks and the roles.
+                        tracing::info!(
+                            target: "nf_snap",
+                            tool = %call.name,
+                            reason = %sn.reason,
+                            from = ?sn.from,
+                            to = ?sn.to,
+                            role = sn.role.as_deref().unwrap_or(""),
+                            "click snap"
+                        );
+                    }
                     rep.calls.push(ExecutedCall {
+                        snap,
                         tool: call.name.clone(),
                         args: logged.clone(),
                         ok: Some(outcome.ok),
@@ -1083,6 +1210,7 @@ impl Agent {
                 Err(e) => {
                     let cancelled = matches!(e, McpError::Cancelled);
                     rep.calls.push(ExecutedCall {
+                        snap: None,
                         tool: call.name.clone(),
                         args: guard.loggable_args(&call),
                         ok: None,

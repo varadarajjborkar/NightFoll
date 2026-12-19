@@ -28,6 +28,6 @@ pub use bench::run_context_bench;
 pub use bench::{run_bench, run_context_cpu, BenchReport, ContextBench};
 pub use check::{check_agent, check_hosts, probe_host, CheckReport, HostRole, HostStatus};
 pub use report::{
-    ContextInfo, ExecutedCall, FloorAction, FloorEvent, PlannerInfo, RequestReport, Route,
+    ContextInfo, ExecutedCall, FloorAction, FloorEvent, PlannerInfo, RequestReport, Route, SnapInfo,
 };
 pub use stdin::{StdinConfirmer, StdinSource};

@@ -474,6 +474,49 @@ pub(super) fn resolve_point(a: &Args, ref_key: &str, x_key: &str, y_key: &str, l
     }
 }
 
+/// Controls around a click point, found by UI Automation hit-testing: the element under the point and
+/// under eight neighbours one snap radius away, each with up to three ancestors (a label inside a
+/// button reports the button). Read-only: no input, no focus change.
+pub fn snap_candidates(p: (i32, i32), radius: f64) -> Vec<crate::snap::Candidate> {
+    use crate::snap::Candidate;
+    use windows::Win32::Foundation::POINT;
+    let mut out: Vec<Candidate> = Vec::new();
+    let Ok(uia) = automation() else { return out };
+    unsafe {
+        let walker = uia.ControlViewWalker().ok();
+        for (px, py) in crate::snap::probe_points(p, radius) {
+            let Ok(mut el) = uia.ElementFromPoint(POINT { x: px, y: py }) else { continue };
+            for _ in 0..4 {
+                if let (Ok(ct), Ok(r), Ok(en)) = (el.CurrentControlType(), el.CurrentBoundingRectangle(), el.CurrentIsEnabled()) {
+                    let c = Candidate { control_type: ct.0, rect: (r.left, r.top, r.right, r.bottom), enabled: en.as_bool() };
+                    if !out.contains(&c) {
+                        out.push(c);
+                    }
+                }
+                match walker.as_ref().and_then(|w| w.GetParentElement(&el).ok()) {
+                    Some(parent) => el = parent,
+                    None => break,
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Near-miss snap for a coordinate click (default 4 px, controls up to 160 x 64; `NIGHTFOLL_SNAP_PX=0`
+/// turns it off). Returns the point to click and the decision.
+pub fn snap_click_point(p: (i32, i32)) -> crate::snap::SnapResult {
+    let cfg = crate::snap::SnapConfig::from_env(|k| std::env::var(k).ok());
+    if cfg.radius <= 0.0 {
+        return crate::snap::apply(p, &[], &cfg);
+    }
+    let r = crate::snap::apply(p, &snap_candidates(p, cfg.radius), &cfg);
+    if r.point != p && !point_in_screen(f64::from(r.point.0), f64::from(r.point.1)) {
+        return crate::snap::SnapResult { point: p, ..r };
+    }
+    r
+}
+
 pub fn ui_click(a: &Args) -> ToolResult {
     let button = match arg_str(a, "button").unwrap_or("left") {
         "right" => Button::Right,
@@ -516,11 +559,15 @@ pub fn ui_click(a: &Args) -> ToolResult {
             if !point_in_screen(x, y) {
                 return Err(ToolError::failed(format!("point {x},{y} is outside the screen")));
             }
-            input::click_with(x.round() as i32, y.round() as i32, button, count, &mods, hold)?;
-            Ok(Out::new(format!("Clicked at {},{}.", x.round(), y.round()))
-                .with("method", "mouse")
-                .with("x", x.round())
-                .with("y", y.round()))
+            let from = (x.round() as i32, y.round() as i32);
+            let snap = snap_click_point(from);
+            let (cx, cy) = snap.point;
+            input::click_with(cx, cy, button, count, &mods, hold)?;
+            let mut out = Out::new(format!("Clicked at {cx},{cy}.")).with("method", "mouse").with("x", cx).with("y", cy);
+            for (k, v) in snap.fields(from, snap.control_type.map(role_name)) {
+                out = out.with(k, v);
+            }
+            Ok(out)
         }
         _ => Err(ToolError::failed("give either ref, or both x and y")),
     }

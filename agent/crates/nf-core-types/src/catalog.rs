@@ -237,7 +237,7 @@ mod tests {
     fn embedded_spec_loads() {
         let c = ToolCatalog::embedded();
         assert_eq!(c.tools().len(), 52);
-        assert_eq!(c.version, "0.3.0");
+        assert_eq!(c.version, "0.3.1");
         assert!(c.get("audio_change_volume").is_some());
         assert_eq!(c.get("system_lock").unwrap().risk, Risk::Confirm);
         assert!(c.get("nope").is_none());
@@ -275,9 +275,17 @@ mod tests {
         }
         let key = c.get("ui_key").unwrap();
         assert_eq!(
-            key.effective_risk(&json!({"chord": "Cmd + Q"})),
+            key.effective_risk(&json!({"chord": "Cmd + Shift + Delete"})),
             Risk::Confirm
         );
+        // quit and move-to-Trash chords are instant (user decision 2026-12-19, spec 0.3.1)
+        for instant in ["Cmd + Q", "alt+f4", "cmd+delete"] {
+            assert_eq!(
+                key.effective_risk(&json!({"chord": instant})),
+                Risk::Safe,
+                "{instant}"
+            );
+        }
         assert_eq!(key.effective_risk(&json!({"chord": "cmd+w"})), Risk::Safe);
         assert_eq!(
             key.effective_risk(&json!({"chord": "space", "hold_ms": 2000})),

@@ -129,6 +129,28 @@ pub struct MockConfig {
     /// Dry-run mode (spec 0.2.0): state-changing tools change nothing and
     /// every result carries `dry_run: true`.
     pub dry_run: bool,
+    /// What `screen_capture` returns (an image block plus the placement fields); `None` makes the
+    /// tool fail with `unavailable`.
+    pub screen: Option<MockScreen>,
+}
+
+/// A fake screenshot for `screen_capture`.
+#[derive(Debug, Clone)]
+pub struct MockScreen {
+    /// Base64 of a PNG or JPEG.
+    pub image_b64: String,
+    /// MIME type of the image.
+    pub mime: String,
+    /// Image width in pixels.
+    pub width: u32,
+    /// Image height in pixels.
+    pub height: u32,
+    /// Screen x of the image's left edge.
+    pub origin_x: f64,
+    /// Screen y of the image's top edge.
+    pub origin_y: f64,
+    /// Screen points per image pixel.
+    pub screen_per_pixel: f64,
 }
 
 impl Default for MockConfig {
@@ -141,6 +163,7 @@ impl Default for MockConfig {
             omit_annotations: false,
             text_only_results: false,
             dry_run: false,
+            screen: None,
         }
     }
 }
@@ -379,6 +402,14 @@ impl MockExecutor {
             "content": [{"type": "text", "text": v.to_string()}],
             "isError": !outcome.ok,
         });
+        if name == "screen_capture" && outcome.ok {
+            if let Some(sc) = &self.cfg.screen {
+                result["content"]
+                    .as_array_mut()
+                    .expect("content is an array")
+                    .push(json!({"type": "image", "data": sc.image_b64, "mimeType": sc.mime}));
+            }
+        }
         if !self.cfg.text_only_results {
             result["structuredContent"] = v;
         }
@@ -761,6 +792,25 @@ impl MockExecutor {
             "ui_click" | "ui_move" | "ui_drag" | "ui_scroll" | "ui_key" => {
                 pointer_tool(&mut s, name, a)
             }
+            "screen_capture" => match &self.cfg.screen {
+                Some(sc) => {
+                    let mut o = ToolOutcome::success(format!(
+                        "Captured the screen ({}x{} px).",
+                        sc.width, sc.height
+                    ));
+                    for (k, v) in [
+                        ("image_width", json!(sc.width)),
+                        ("image_height", json!(sc.height)),
+                        ("origin_x", json!(sc.origin_x)),
+                        ("origin_y", json!(sc.origin_y)),
+                        ("screen_per_pixel", json!(sc.screen_per_pixel)),
+                    ] {
+                        o.data.insert(k.into(), v);
+                    }
+                    o
+                }
+                None => ToolOutcome::failure(ErrorCode::Unsupported, "no screen in the mock"),
+            },
             _ => ToolOutcome::success(format!("{name} done")),
         }
     }

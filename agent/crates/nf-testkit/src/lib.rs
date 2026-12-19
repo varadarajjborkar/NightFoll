@@ -10,7 +10,7 @@
 mod executor;
 mod openai;
 
-pub use executor::{CallHook, MockConfig, MockExecutor, MockState, MockWindow};
+pub use executor::{CallHook, MockConfig, MockExecutor, MockScreen, MockState, MockWindow};
 pub use openai::{MockOpenAi, MockReply};
 
 use nf_core_types::Platform;

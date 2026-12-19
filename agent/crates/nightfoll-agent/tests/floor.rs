@@ -165,15 +165,19 @@ async fn a_second_drift_is_refused_not_replanned_again() {
 #[tokio::test]
 async fn protected_surfaces_refuse_clicks_and_typing_unless_named() {
     for (request, front, refused) in [
-        ("press the button under the cursor for me", "Terminal", true),
+        (
+            "press the button under the cursor for me",
+            "Keychain Access",
+            true,
+        ),
         (
             "press the button under the cursor for me",
             "1Password",
             true,
         ),
         (
-            "press the button in terminal under the cursor",
-            "Terminal",
+            "press the button in keychain access under the cursor",
+            "Keychain Access",
             false,
         ),
         ("press the button under the cursor for me", "Notes", false),
@@ -521,7 +525,7 @@ async fn the_floor_can_be_switched_off() {
     let mock = MockExecutor::new();
     mock.with_state(|s| {
         s.focused_secure = true;
-        s.running.insert(0, "Terminal".into());
+        s.running.insert(0, "Keychain Access".into());
     });
     let a = agent(mock.clone(), &model, Answer::No, |c| {
         c.safety.floor.enabled = false;
@@ -531,4 +535,93 @@ async fn the_floor_can_be_switched_off() {
     let r = say(&a, "put the word hunter2 into that box for me").await;
     assert!(r.succeeded(), "{}", r.render());
     assert_eq!(mock.state().typed, vec!["hunter2".to_string()]);
+}
+
+#[tokio::test]
+async fn terminals_are_not_protected_any_more() {
+    let model = MockOpenAi::start().await;
+    plan(&model, vec![("ui_click", json!({"x": 50, "y": 60}))]);
+    let mock = MockExecutor::new();
+    mock.with_state(|s| s.running.insert(0, "Terminal".into()));
+    let a = agent(mock.clone(), &model, Answer::No, |_| {}).await;
+    let r = say(&a, "press the button under the cursor for me").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert_eq!(mock.state().gestures.len(), 1);
+}
+
+/// User decision 2026-12-19: emptying the Trash and purchases ask by default.
+#[tokio::test]
+async fn emptying_the_trash_and_purchases_ask_by_default() {
+    for (request, front, title) in [
+        ("empty the trash for me please", "Finder", None),
+        ("buy it now please", "Safari", Some("Checkout - Shop")),
+    ] {
+        for (answer, runs) in [(Answer::No, false), (Answer::Yes, true)] {
+            let model = MockOpenAi::start().await;
+            plan(
+                &model,
+                vec![
+                    ("ui_click", json!({"x": 50, "y": 60})),
+                    ("ui_click", json!({"x": 300, "y": 300})),
+                ],
+            );
+            let mock = MockExecutor::new();
+            mock.with_state(|s| {
+                s.running.insert(0, front.into());
+                s.front_window_title = title.map(str::to_string);
+            });
+            let a = agent(mock.clone(), &model, answer, |_| {}).await;
+            let r = say(&a, request).await;
+            if runs {
+                assert!(r.succeeded(), "{request}: {}", r.render());
+                // one yes covers the plan
+                assert_eq!(mock.state().gestures.len(), 2);
+                assert!(r
+                    .floor
+                    .iter()
+                    .any(|e| e.action == FloorAction::Approved
+                        && e.code.starts_with("floor.confirm.")));
+            } else {
+                assert_eq!(r.route, Route::Refused, "{request}: {}", r.render());
+                assert!(r.message.contains("floor.confirm."), "{}", r.message);
+                assert!(mock.state().gestures.is_empty());
+            }
+        }
+    }
+}
+
+/// User decision 2026-12-19: quit, move-to-Trash and Alt+F4 chords are instant; empty Trash asks
+/// once (the spec rule), not twice.
+#[tokio::test]
+async fn key_chords_quit_and_trash_instant_empty_trash_asks() {
+    for (chord, asks) in [
+        ("cmd+q", false),
+        ("alt+f4", false),
+        ("cmd+delete", false),
+        ("cmd+shift+delete", true),
+    ] {
+        let model = MockOpenAi::start().await;
+        plan(&model, vec![("ui_key", json!({"chord": chord}))]);
+        let mock = MockExecutor::new();
+        let a = agent(mock.clone(), &model, Answer::No, |_| {}).await;
+        let r = say(&a, "do that key press for me please").await;
+        if asks {
+            assert_eq!(r.route, Route::Refused, "{chord}: {}", r.render());
+            assert!(mock.state().gestures.is_empty());
+        } else {
+            assert!(r.succeeded(), "{chord}: {}", r.render());
+            assert_eq!(mock.state().gestures.len(), 1);
+        }
+    }
+    // with a yes the empty-Trash chord runs and the floor does not ask a second time
+    let model = MockOpenAi::start().await;
+    plan(
+        &model,
+        vec![("ui_key", json!({"chord": "cmd+shift+delete"}))],
+    );
+    let mock = MockExecutor::new();
+    let a = agent(mock.clone(), &model, Answer::Yes, |_| {}).await;
+    let r = say(&a, "empty the trash for me please").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert!(r.floor.is_empty());
 }

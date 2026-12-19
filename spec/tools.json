@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.3.1",
   "error_codes": [
     "not_found",
     "ambiguous",
@@ -1220,18 +1220,12 @@
       "risk_rules": [
         {
           "risk": "confirm",
-          "reason": "quits an app, force quits or deletes",
+          "reason": "force quits, logs out, deletes permanently or empties the Trash",
           "when": {
             "chord": {
               "in": [
-                "cmd+q",
-                "command+q",
-                "ctrl+q",
-                "alt+f4",
                 "cmd+option+esc",
                 "ctrl+alt+delete",
-                "cmd+delete",
-                "cmd+backspace",
                 "shift+delete",
                 "ctrl+shift+delete",
                 "cmd+shift+delete",

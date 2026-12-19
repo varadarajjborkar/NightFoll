@@ -1,0 +1,794 @@
+{
+"guirilla_test:8580:5": {
+"verdict": "v"
+},
+"guirilla_test:8913:11": {
+"verdict": "w",
+"note": "Website text field"
+},
+"guirilla_test:6889:13": {
+"verdict": "w"
+},
+"guirilla_test:5254:15": {
+"verdict": "w",
+"note": "\"Why upgrade to Pro?\" link"
+},
+"guirilla_test:7503:16": {
+"verdict": "v"
+},
+"guirilla_test:2071:17": {
+"verdict": "v"
+},
+"guirilla_test:7963:18": {
+"verdict": "w"
+},
+"guirilla_test:8117:19": {
+"verdict": "v"
+},
+"guirilla_test:59:22": {
+"verdict": "w"
+},
+"guirilla_test:2620:28": {
+"verdict": "w"
+},
+"guirilla_test:3150:29": {
+"verdict": "w"
+},
+"guirilla_test:7955:34": {
+"verdict": "v"
+},
+"guirilla_test:6873:37": {
+"verdict": "w"
+},
+"guirilla_test:50:44": {
+"verdict": "v"
+},
+"guirilla_test:4149:45": {
+"verdict": "v"
+},
+"guirilla_test:7952:47": {
+"verdict": "w",
+"note": "Cancel button"
+},
+"guirilla_test:57:50": {
+"verdict": "v"
+},
+"guirilla_test:6447:60": {
+"verdict": "w"
+},
+"guirilla_test:2645:63": {
+"verdict": "w",
+"note": "third icon palettes"
+},
+"guirilla_test:4579:65": {
+"verdict": "a"
+},
+"guirilla_test:365:67": {
+"verdict": "v"
+},
+"guirilla_test:157:68": {
+"verdict": "w"
+},
+"guirilla_test:4125:70": {
+"verdict": "w"
+},
+"guirilla_test:7901:75": {
+"verdict": "w"
+},
+"guirilla_test:2689:77": {
+"verdict": "v"
+},
+"guirilla_test:7762:78": {
+"verdict": "v"
+},
+"guirilla_test:159:80": {
+"verdict": "v"
+},
+"guirilla_test:4745:83": {
+"verdict": "v"
+},
+"guirilla_test:7796:86": {
+"verdict": "v"
+},
+"guirilla_test:7765:91": {
+"verdict": "v"
+},
+"guirilla_test:161:95": {
+"verdict": "w"
+},
+"guirilla_test:5263:98": {
+"verdict": "v"
+},
+"guirilla_test:8118:100": {
+"verdict": "v"
+},
+"guirilla_test:8120:109": {
+"verdict": "v"
+},
+"guirilla_test:6627:111": {
+"verdict": "v"
+},
+"guirilla_test:3503:112": {
+"verdict": "v"
+},
+"guirilla_test:51:113": {
+"verdict": "v"
+},
+"guirilla_test:6243:116": {
+"verdict": "v"
+},
+"guirilla_test:5264:119": {
+"verdict": "v"
+},
+"guirilla_test:8586:120": {
+"verdict": "v"
+},
+"guirilla_test:8116:127": {
+"verdict": "v"
+},
+"guirilla_test:7962:128": {
+"verdict": "v"
+},
+"guirilla_test:2083:130": {
+"verdict": "v"
+},
+"guirilla_test:7737:132": {
+"verdict": "a"
+},
+"guirilla_test:8129:135": {
+"verdict": "v"
+},
+"guirilla_test:6629:143": {
+"verdict": "v"
+},
+"guirilla_test:94:145": {
+"verdict": "a"
+},
+"guirilla_test:2070:148": {
+"verdict": "v"
+},
+"guirilla_test:7502:149": {
+"verdict": "v"
+},
+"guirilla_test:2084:151": {
+"verdict": "v"
+},
+"guirilla_test:1057:152": {
+"verdict": "a"
+},
+"guirilla_test:7764:158": {
+"verdict": "v"
+},
+"guirilla_test:4743:160": {
+"verdict": "v"
+},
+"guirilla_test:4576:165": {
+"verdict": "v"
+},
+"guirilla_test:7797:168": {
+"verdict": "v"
+},
+"guirilla_test:158:170": {
+"verdict": "w",
+"note": "dashboard grid icon"
+},
+"guirilla_test:7763:171": {
+"verdict": "a"
+},
+"guirilla_test:6448:173": {
+"verdict": "a"
+},
+"guirilla_test:1209:175": {
+"verdict": "v"
+},
+"guirilla_test:6446:194": {
+"verdict": "v"
+},
+"guirilla_test:7799:197": {
+"verdict": "v"
+},
+"guirilla_test:4578:198": {
+"verdict": "w"
+},
+"guirilla_test:6150:202": {
+"verdict": "w"
+},
+"guirilla_test:7244:204": {
+"verdict": "v"
+},
+"guirilla_test:2160:205": {
+"verdict": "w",
+"note": "red close button"
+},
+"guirilla_test:1943:211": {
+"verdict": "w",
+"note": "red close button"
+},
+"guirilla_test:6398:217": {
+"verdict": "w"
+},
+"guirilla_test:3874:219": {
+"verdict": "w"
+},
+"guirilla_test:1182:220": {
+"verdict": "w",
+"note": "sidebar icon"
+},
+"guirilla_test:2535:221": {
+"verdict": "w"
+},
+"guirilla_test:6195:222": {
+"verdict": "v"
+},
+"guirilla_test:7047:223": {
+"verdict": "v"
+},
+"guirilla_test:218:226": {
+"verdict": "v"
+},
+"guirilla_test:1176:228": {
+"verdict": "w"
+},
+"guirilla_test:3873:230": {
+"verdict": "w"
+},
+"guirilla_test:6159:232": {
+"verdict": "v"
+},
+"guirilla_test:220:234": {
+"verdict": "v"
+},
+"guirilla_test:4890:235": {
+"verdict": "v"
+},
+"guirilla_test:6166:236": {
+"verdict": "w"
+},
+"guirilla_test:1171:237": {
+"verdict": "a"
+},
+"guirilla_test:6502:238": {
+"verdict": "w"
+},
+"guirilla_test:5387:239": {
+"verdict": "w"
+},
+"guirilla_test:5373:241": {
+"verdict": "w"
+},
+"guirilla_test:6132:249": {
+"verdict": "v"
+},
+"guirilla_test:3024:251": {
+"verdict": "a"
+},
+"guirilla_test:3229:255": {
+"verdict": "v"
+},
+"guirilla_test:7477:262": {
+"verdict": "a"
+},
+"guirilla_test:5911:269": {
+"verdict": "a"
+},
+"guirilla_test:5918:274": {
+"verdict": "a"
+},
+"guirilla_test:7025:276": {
+"verdict": "v"
+},
+"guirilla_test:7819:277": {
+"verdict": "a"
+},
+"guirilla_test:3643:281": {
+"verdict": "v"
+},
+"guirilla_test:3482:291": {
+"verdict": "v"
+},
+"guirilla_test:7479:297": {
+"verdict": "a"
+},
+"guirilla_test:8431:298": {
+"verdict": "v"
+},
+"guirilla_test:221:304": {
+"verdict": "a"
+},
+"guirilla_test:3872:305": {
+"verdict": "w"
+},
+"guirilla_test:5386:314": {
+"verdict": "w"
+},
+"guirilla_test:484:315": {
+"verdict": "v"
+},
+"guirilla_test:3875:316": {
+"verdict": "w"
+},
+"guirilla_test:8455:317": {
+"verdict": "v"
+},
+"guirilla_test:6504:323": {
+"verdict": "w"
+},
+"guirilla_test:6160:324": {
+"verdict": "w",
+"note": "Exchange tab"
+},
+"guirilla_test:1177:325": {
+"verdict": "w"
+},
+"guirilla_test:219:330": {
+"verdict": "v"
+},
+"guirilla_test:1942:333": {
+"verdict": "w",
+"note": "red close button"
+},
+"guirilla_test:674:335": {
+"verdict": "v"
+},
+"guirilla_test:4291:340": {
+"verdict": "v"
+},
+"guirilla_test:1179:347": {
+"verdict": "w"
+},
+"guirilla_test:1945:348": {
+"verdict": "v"
+},
+"guirilla_test:6151:353": {
+"verdict": "v"
+},
+"guirilla_test:7478:361": {
+"verdict": "a"
+},
+"guirilla_test:9186:365": {
+"verdict": "v"
+},
+"guirilla_test:4807:368": {
+"verdict": "w"
+},
+"guirilla_test:3828:372": {
+"verdict": "a"
+},
+"guirilla_test:7818:375": {
+"verdict": "v"
+},
+"guirilla_test:5926:380": {
+"verdict": "v"
+},
+"guirilla_test:6762:385": {
+"verdict": "w",
+"note": "Ads block enable checkbox"
+},
+"guirilla_test:3674:386": {
+"verdict": "v"
+},
+"guirilla_test:6306:387": {
+"verdict": "v"
+},
+"guirilla_test:8065:390": {
+"verdict": "v"
+},
+"guirilla_test:5928:391": {
+"verdict": "v"
+},
+"guirilla_test:7227:394": {
+"verdict": "v"
+},
+"guirilla_test:3673:396": {
+"verdict": "v"
+},
+"guirilla_test:8634:398": {
+"verdict": "v"
+},
+"guirilla_test:4813:407": {
+"verdict": "w"
+},
+"guirilla_test:8629:409": {
+"verdict": "v"
+},
+"guirilla_test:4814:414": {
+"verdict": "w"
+},
+"guirilla_test:3669:415": {
+"verdict": "w"
+},
+"guirilla_test:4822:428": {
+"verdict": "v"
+},
+"guirilla_test:7234:435": {
+"verdict": "v"
+},
+"guirilla_test:8620:438": {
+"verdict": "v"
+},
+"guirilla_test:4825:439": {
+"verdict": "v"
+},
+"guirilla_test:8082:440": {
+"verdict": "a"
+},
+"guirilla_test:5100:441": {
+"verdict": "w"
+},
+"guirilla_test:5968:446": {
+"verdict": "v"
+},
+"guirilla_test:5366:447": {
+"verdict": "w",
+"note": "Cancel button"
+},
+"guirilla_test:3091:448": {
+"verdict": "v"
+},
+"guirilla_test:6173:452": {
+"verdict": "v"
+},
+"guirilla_test:4416:454": {
+"verdict": "a"
+},
+"guirilla_test:6379:475": {
+"verdict": "v"
+},
+"guirilla_test:3868:482": {
+"verdict": "w"
+},
+"guirilla_test:7256:484": {
+"verdict": "v"
+},
+"guirilla_test:4418:487": {
+"verdict": "v"
+},
+"guirilla_test:6145:493": {
+"verdict": "w"
+},
+"guirilla_test:8828:497": {
+"verdict": "v"
+},
+"guirilla_test:8245:503": {
+"verdict": "w"
+},
+"guirilla_test:8077:504": {
+"verdict": "a"
+},
+"guirilla_test:1131:508": {
+"verdict": "v"
+},
+"guirilla_test:4685:513": {
+"verdict": "v"
+},
+"guirilla_test:8084:518": {
+"verdict": "w"
+},
+"guirilla_test:7235:522": {
+"verdict": "v"
+},
+"guirilla_test:5106:523": {
+"verdict": "v"
+},
+"guirilla_test:1136:525": {
+"verdict": "v"
+},
+"guirilla_test:9194:528": {
+"verdict": "v"
+},
+"guirilla_test:8274:529": {
+"verdict": "v"
+},
+"guirilla_test:4815:531": {
+"verdict": "w"
+},
+"guirilla_test:6128:532": {
+"verdict": "v"
+},
+"guirilla_test:2315:534": {
+"verdict": "v"
+},
+"guirilla_test:1332:537": {
+"verdict": "v"
+},
+"guirilla_test:6628:6": {
+"verdict": "v"
+},
+"guirilla_test:7964:9": {
+"verdict": "v"
+},
+"guirilla_test:9009:10": {
+"verdict": "v"
+},
+"guirilla_test:95:12": {
+"verdict": "v"
+},
+"guirilla_test:790:23": {
+"verdict": "v"
+},
+"guirilla_test:3998:25": {
+"verdict": "v"
+},
+"guirilla_test:2616:39": {
+"verdict": "v"
+},
+"guirilla_test:3996:49": {
+"verdict": "v"
+},
+"guirilla_test:4774:58": {
+"verdict": "v"
+},
+"guirilla_test:2221:61": {
+"verdict": "v"
+},
+"guirilla_test:3300:69": {
+"verdict": "v"
+},
+"guirilla_test:7908:81": {
+"verdict": "a"
+},
+"guirilla_test:6220:85": {
+"verdict": "v"
+},
+"guirilla_test:354:87": {
+"verdict": "v"
+},
+"guirilla_test:7301:90": {
+"verdict": "v"
+},
+"guirilla_test:3900:93": {
+"verdict": "v"
+},
+"guirilla_test:8520:94": {
+"verdict": "v"
+},
+"guirilla_test:5435:99": {
+"verdict": "v"
+},
+"guirilla_test:1253:105": {
+"verdict": "v"
+},
+"guirilla_test:939:108": {
+"verdict": "v"
+},
+"guirilla_test:791:121": {
+"verdict": "v"
+},
+"guirilla_test:7996:125": {
+"verdict": "a"
+},
+"guirilla_test:8324:126": {
+"verdict": "v"
+},
+"guirilla_test:67:129": {
+"verdict": "v"
+},
+"guirilla_test:3999:133": {
+"verdict": "v"
+},
+"guirilla_test:2619:137": {
+"verdict": "v"
+},
+"guirilla_test:7991:140": {
+"verdict": "v"
+},
+"guirilla_test:796:142": {
+"verdict": "v"
+},
+"guirilla_test:8581:144": {
+"verdict": "v"
+},
+"guirilla_test:6221:166": {
+"verdict": "v"
+},
+"guirilla_test:193:174": {
+"verdict": "v"
+},
+"guirilla_test:355:176": {
+"verdict": "v"
+},
+"guirilla_test:6217:180": {
+"verdict": "v"
+},
+"guirilla_test:7900:184": {
+"verdict": "v"
+},
+"guirilla_test:6210:190": {
+"verdict": "v"
+},
+"guirilla_test:4123:193": {
+"verdict": "w"
+},
+"guirilla_test:3845:201": {
+"verdict": "v"
+},
+"guirilla_test:675:207": {
+"verdict": "v"
+},
+"guirilla_test:8650:208": {
+"verdict": "v"
+},
+"guirilla_test:3842:209": {
+"verdict": "v"
+},
+"guirilla_test:4290:212": {
+"verdict": "v"
+},
+"guirilla_test:6365:213": {
+"verdict": "v"
+},
+"guirilla_test:8454:215": {
+"verdict": "v"
+},
+"guirilla_test:2151:224": {
+"verdict": "v"
+},
+"guirilla_test:8037:233": {
+"verdict": "v"
+},
+"guirilla_test:6192:244": {
+"verdict": "v"
+},
+"guirilla_test:3672:247": {
+"verdict": "w"
+},
+"guirilla_test:6556:250": {
+"verdict": "v"
+},
+"guirilla_test:3827:256": {
+"verdict": "v"
+},
+"guirilla_test:1328:257": {
+"verdict": "v"
+},
+"guirilla_test:3023:265": {
+"verdict": "a"
+},
+"guirilla_test:6307:267": {
+"verdict": "v"
+},
+"guirilla_test:889:273": {
+"verdict": "v"
+},
+"guirilla_test:1326:280": {
+"verdict": "v"
+},
+"guirilla_test:3227:284": {
+"verdict": "v"
+},
+"guirilla_test:5927:290": {
+"verdict": "v"
+},
+"guirilla_test:1184:309": {
+"verdict": "v"
+},
+"guirilla_test:2533:312": {
+"verdict": "v"
+},
+"guirilla_test:6503:313": {
+"verdict": "v"
+},
+"guirilla_test:6399:319": {
+"verdict": "v"
+},
+"guirilla_test:689:326": {
+"verdict": "v"
+},
+"guirilla_test:6194:327": {
+"verdict": "v"
+},
+"guirilla_test:1183:329": {
+"verdict": "v"
+},
+"guirilla_test:680:334": {
+"verdict": "v"
+},
+"guirilla_test:8007:336": {
+"verdict": "v"
+},
+"guirilla_test:2166:341": {
+"verdict": "v"
+},
+"guirilla_test:7083:352": {
+"verdict": "v"
+},
+"guirilla_test:3483:354": {
+"verdict": "v"
+},
+"guirilla_test:7023:356": {
+"verdict": "v"
+},
+"guirilla_test:2135:357": {
+"verdict": "v"
+},
+"guirilla_test:3642:369": {
+"verdict": "v"
+},
+"guirilla_test:3470:370": {
+"verdict": "v"
+},
+"guirilla_test:3226:373": {
+"verdict": "v"
+},
+"guirilla_test:7827:377": {
+"verdict": "v"
+},
+"guirilla_test:412:378": {
+"verdict": "v"
+},
+"guirilla_test:9188:389": {
+"verdict": "v"
+},
+"guirilla_test:8439:392": {
+"verdict": "v"
+},
+"guirilla_test:8616:402": {
+"verdict": "v"
+},
+"guirilla_test:1139:406": {
+"verdict": "v"
+},
+"guirilla_test:6111:413": {
+"verdict": "v"
+},
+"guirilla_test:8275:417": {
+"verdict": "v"
+},
+"guirilla_test:9195:418": {
+"verdict": "v"
+},
+"guirilla_test:6116:420": {
+"verdict": "v"
+},
+"guirilla_test:1108:425": {
+"verdict": "v"
+},
+"guirilla_test:8244:437": {
+"verdict": "v"
+},
+"guirilla_test:6725:455": {
+"verdict": "v"
+},
+"guirilla_test:463:458": {
+"verdict": "v"
+},
+"guirilla_test:5359:459": {
+"verdict": "v"
+},
+"guirilla_test:3250:463": {
+"verdict": "v"
+},
+"guirilla_test:6174:466": {
+"verdict": "v"
+},
+"guirilla_test:3406:467": {
+"verdict": "v"
+},
+"guirilla_test:8228:470": {
+"verdict": "v"
+},
+"guirilla_test:5950:476": {
+"verdict": "v"
+},
+"guirilla_test:8441:478": {
+"verdict": "v"
+},
+"guirilla_test:4427:480": {
+"verdict": "v"
+},
+"guirilla_test:4671:507": {
+"verdict": "v"
+},
+"guirilla_test:3666:509": {
+"verdict": "v"
+},
+"guirilla_test:4215:510": {
+"verdict": "v"
+},
+"guirilla_test:5101:511": {
+"verdict": "v"
+},
+"guirilla_test:4212:524": {
+"verdict": "v"
+}
+}

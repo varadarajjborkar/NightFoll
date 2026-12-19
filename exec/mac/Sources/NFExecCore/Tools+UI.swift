@@ -176,8 +176,13 @@ extension ToolRegistry {
             guard let target = try PointerTarget.resolve(args, label: "click")?.point else {
                 throw ToolFailure(.failed, "ui_click needs a ref or both x and y")
             }
-            try Mouse.click(at: target, button: button, count: count, flags: flags, holdMs: holdMs)
-            return ToolOutput("Clicked at \(Int(target.x)),\(Int(target.y)).", ["x": .int(Int(target.x)), "y": .int(Int(target.y)), "route": .string("cgevent")])
+            // Near-miss snap onto an actionable control within 4 points (NIGHTFOLL_SNAP_PX=0 turns it off).
+            let snap = AXSnap.snap(target)
+            let at = snap.point
+            try Mouse.click(at: at, button: button, count: count, flags: flags, holdMs: holdMs)
+            var data: [String: Value] = ["x": .int(Int(at.x)), "y": .int(Int(at.y)), "route": .string("cgevent")]
+            data.merge(snap.data(from: target)) { _, new in new }
+            return ToolOutput("Clicked at \(Int(at.x)),\(Int(at.y)).", data)
         }
 
         register("ui_move") { args in

@@ -1,0 +1,140 @@
+{
+ "rows": 500,
+ "audit_counts": {
+  "unaudited_hit": 240,
+  "valid": 186,
+  "wrong_label": 52,
+  "ambiguous": 22
+ },
+ "misses_audited": {
+  "n": 160,
+  "valid": 91,
+  "wrong_label": 50,
+  "ambiguous": 19
+ },
+ "control_audited": {
+  "n": 100,
+  "valid": 95,
+  "ambiguous": 3,
+  "wrong_label": 2
+ },
+ "by_model_miss_audit": {
+  "base": {
+   "valid": 80,
+   "wrong_label": 48,
+   "ambiguous": 18
+  },
+  "v2": {
+   "valid": 41,
+   "wrong_label": 49,
+   "ambiguous": 17
+  }
+ },
+ "scores": {
+  "original": {
+   "n": 500,
+   "base": {
+    "hits": 354,
+    "acc": 0.708,
+    "ci95": [
+     0.667,
+     0.746
+    ]
+   },
+   "v2": {
+    "hits": 393,
+    "acc": 0.786,
+    "ci95": [
+     0.748,
+     0.82
+    ]
+   },
+   "v2_vs_base": {
+    "fixed": 53,
+    "broken": 14,
+    "diff_points": 7.8,
+    "mcnemar_p": 0.0
+   }
+  },
+  "clean (drop wrong labels)": {
+   "n": 448,
+   "base": {
+    "hits": 350,
+    "acc": 0.7812,
+    "ci95": [
+     0.741,
+     0.817
+    ]
+   },
+   "v2": {
+    "hits": 390,
+    "acc": 0.8705,
+    "ci95": [
+     0.836,
+     0.899
+    ]
+   },
+   "v2_vs_base": {
+    "fixed": 52,
+    "broken": 12,
+    "diff_points": 8.93,
+    "mcnemar_p": 0.0
+   }
+  },
+  "strict (drop wrong and ambiguous)": {
+   "n": 426,
+   "base": {
+    "hits": 346,
+    "acc": 0.8122,
+    "ci95": [
+     0.772,
+     0.846
+    ]
+   },
+   "v2": {
+    "hits": 385,
+    "acc": 0.9038,
+    "ci95": [
+     0.872,
+     0.928
+    ]
+   },
+   "v2_vs_base": {
+    "fixed": 50,
+    "broken": 11,
+    "diff_points": 9.15,
+    "mcnemar_p": 0.0
+   }
+  },
+  "audited valid only": {
+   "n": 186,
+   "base": {
+    "hits": 106,
+    "acc": 0.5699,
+    "ci95": [
+     0.498,
+     0.639
+    ]
+   },
+   "v2": {
+    "hits": 145,
+    "acc": 0.7796,
+    "ci95": [
+     0.715,
+     0.833
+    ]
+   },
+   "v2_vs_base": {
+    "fixed": 50,
+    "broken": 11,
+    "diff_points": 20.97,
+    "mcnemar_p": 0.0
+   }
+  }
+ },
+ "residual_noise_estimate": {
+  "unaudited_hits": 240,
+  "control_wrong_rate": 0.02,
+  "expected_wrong_in_unaudited": 4.8
+ }
+}

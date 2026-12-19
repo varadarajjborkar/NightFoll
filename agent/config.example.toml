@@ -25,14 +25,29 @@ retries = 2
 retry_backoff_ms = 250
 health_timeout_ms = 3000
 
+# Test-time zoom for the grounder (off by default): ground again on a crop around the first click.
+# mode = "off" | "always" | "gated"; override with NIGHTFOLL_GROUNDER_ZOOM. Costs one extra grounder call
+# (see docs/research/grounding-zoom.md for the measured gain and latency).
+# [grounder.zoom]
+# mode = "gated"
+# fraction = 0.5       # crop side as a share of the image side
+# min_crop_px = 256
+# gate = 0.03          # gated: accept the zoom point only if it moved the click by this share of the diagonal
+
+# Near-miss click snapping in the executor (on by default): a coordinate click within snap_px pixels of an
+# enabled control no larger than 160 x 64 moves to the control's centre. 0 turns it off; override with
+# NIGHTFOLL_SNAP_PX. Every decision is logged as a "click snap" event (from, to, control role).
+# [executor]
+# snap_px = 4
+
 # Single-model mode (model host config "single", only :8081 is up): point the
 # planner at the grounder instead.
 # [planner]
 # base_url = "http://192.168.1.20:8081"
 # model = "holo"
 
-# Action-time safety floor: deterministic checks right before a ui_* call. It never adds a
-# confirmation prompt unless a proposals switch below is turned on (all off).
+# Action-time safety floor: deterministic checks right before a ui_* call. The only prompts it
+# can raise are the proposals switches below (empty Trash and purchases on, the others off).
 [safety.floor]
 enabled = true
 secure_field = true          # refuse typing into password fields unless the request asks to enter a password
@@ -56,8 +71,8 @@ enabled = true
 # apps, panes ("App: pane"), window_titles and extra_apps default to the list in
 # docs/design/safety-floor.md; set extra_apps = ["Figma"] to add yours.
 
-[safety.floor.proposals]     # extra confirmations, all off (user decision: only Wi-Fi off and airplane on ask)
-confirm_empty_trash = false
+[safety.floor.proposals]     # extra confirmations (user decision 2026-12-19: trash and purchases ask)
+confirm_empty_trash = true
 confirm_send_message = false
-confirm_purchase = false
+confirm_purchase = true
 confirm_payment_fields = false

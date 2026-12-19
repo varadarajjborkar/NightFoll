@@ -7,6 +7,7 @@ members = [
     "crates/nf-telemetry",
     "crates/nf-mcp",
     "crates/nf-planner",
+    "crates/nf-grounder",
     "crates/nf-fastpath",
     "crates/nf-lexicon",
     "crates/nf-safety",
@@ -49,6 +50,7 @@ nf-context = { path = "crates/nf-context" }
 nf-telemetry = { path = "crates/nf-telemetry" }
 nf-mcp = { path = "crates/nf-mcp" }
 nf-planner = { path = "crates/nf-planner" }
+nf-grounder = { path = "crates/nf-grounder" }
 nf-fastpath = { path = "crates/nf-fastpath" }
 nf-lexicon = { path = "crates/nf-lexicon" }
 nf-safety = { path = "crates/nf-safety" }

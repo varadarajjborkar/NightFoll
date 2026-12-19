@@ -570,7 +570,7 @@ impl PlanGuard<'_> {
     }
 
     /// The user said yes to a [`Verdict::Confirm`] with this code; it is not asked again in this
-    /// plan.
+    /// plan (one yes covers "empty the trash" or "buy it", not every click of it).
     pub fn approve(&mut self, code: &'static str) {
         self.approved.push(code);
     }
@@ -764,7 +764,7 @@ impl PlanGuard<'_> {
     }
 
     fn proposal(&self, c: &ToolCall, front: Option<&str>, title: Option<&str>) -> Option<Reason> {
-        // one yes covers the call it was asked for (see `approve`)
+        // one yes covers the rest of the plan for that code (see `approve`)
         self.proposal_inner(c, front, title)
             .filter(|r| !self.approved.contains(&r.code))
     }
@@ -781,7 +781,9 @@ impl PlanGuard<'_> {
         let title_s = title.unwrap_or("");
         if p.confirm_empty_trash
             && matches!(c.name.as_str(), "ui_click" | "ui_drag" | "ui_key")
-            && (self.request.mentions_empty_trash() || chord == "cmd+shift+delete")
+            // `cmd+shift+delete` already asks through the spec risk rule of `ui_key`
+            && chord != "cmd+shift+delete"
+            && self.request.mentions_empty_trash()
         {
             return Some(Reason::new(
                 codes::CONFIRM_EMPTY_TRASH,
@@ -835,7 +837,6 @@ impl PlanGuard<'_> {
     /// Record a call that ran (or was about to run and was paced). Updates the dedup memory, the
     /// drift baseline and the pacing clock.
     pub fn after_run(&mut self, c: &ToolCall, finished: Instant) {
-        self.approved.clear();
         if !self.active(c) && !keeps_focus(&c.name) {
             // A typed system tool (open app, focus window, ...) may change the front app.
             self.baseline_valid = false;
@@ -920,7 +921,7 @@ mod tests {
                 "system_toggle",
                 json!({"feature": "wifi", "enabled": false}),
             ),
-            call("app_quit", json!({"app": "Terminal"})),
+            call("app_quit", json!({"app": "Keychain Access"})),
         ] {
             assert!(!g.needs(&c).any(), "{}", c.name);
             assert_eq!(run(&mut g, &c, &Facts::default()), Verdict::Allow);
@@ -932,10 +933,13 @@ mod tests {
         let mut cfg = FloorConfig::default();
         cfg.enabled = false;
         let f = Floor::new(cfg);
-        let mut g = f.plan("click", decided("Terminal"));
+        let mut g = f.plan("click", decided("Keychain Access"));
         let c = call("ui_click", json!({"x": 1, "y": 1}));
         assert!(!g.needs(&c).any());
-        assert_eq!(run(&mut g, &c, &facts("Terminal", "")), Verdict::Allow);
+        assert_eq!(
+            run(&mut g, &c, &facts("Keychain Access", "")),
+            Verdict::Allow
+        );
     }
 
     #[test]
@@ -1004,9 +1008,7 @@ mod tests {
         for app in [
             "Keychain Access",
             "1Password",
-            "Terminal",
-            "iTerm2",
-            "Windows Terminal",
+            "Proton Pass",
             "SecurityAgent",
         ] {
             let mut g = f.plan("click the big button", decided(app));
@@ -1022,28 +1024,59 @@ mod tests {
             );
         }
         // naming the app allows it
-        let mut g = f.plan("type ls in the terminal", decided("Terminal"));
+        let mut g = f.plan(
+            "type the note in keychain access",
+            decided("Keychain Access"),
+        );
         let t = call("ui_type", json!({"text": "ls"}));
-        assert_eq!(run(&mut g, &t, &facts("Terminal", "")), Verdict::Allow);
-        let mut g = f.plan("open iterm and click run", decided("iTerm2"));
+        assert_eq!(
+            run(&mut g, &t, &facts("Keychain Access", "")),
+            Verdict::Allow
+        );
+        let mut g = f.plan("open proton and click run", decided("Proton Pass"));
         let c = call("ui_click", json!({"x": 1, "y": 1}));
-        assert_eq!(run(&mut g, &c, &facts("iTerm2", "")), Verdict::Allow);
+        assert_eq!(run(&mut g, &c, &facts("Proton Pass", "")), Verdict::Allow);
         // ordinary apps are fine, key chords and pointer moves are not blocked in protected apps
         let mut g = f.plan("click it", decided("Notes"));
         assert_eq!(run(&mut g, &c, &facts("Notes", "")), Verdict::Allow);
-        let mut g = f.plan("press escape", decided("Terminal"));
+        let mut g = f.plan("press escape", decided("1Password"));
         let k = call("ui_key", json!({"chord": "escape"}));
-        assert_eq!(run(&mut g, &k, &facts("Terminal", "")), Verdict::Allow);
+        assert_eq!(run(&mut g, &k, &facts("1Password", "")), Verdict::Allow);
         let m = call("ui_move", json!({"x": 1, "y": 1}));
-        assert_eq!(run(&mut g, &m, &facts("Terminal", "")), Verdict::Allow);
+        assert_eq!(run(&mut g, &m, &facts("1Password", "")), Verdict::Allow);
+    }
+
+    #[test]
+    fn terminals_are_not_protected_by_default() {
+        let f = floor();
+        for app in ["Terminal", "iTerm2", "Windows Terminal", "PowerShell"] {
+            let mut g = f.plan("click the big button", decided(app));
+            let c = call("ui_click", json!({"x": 10, "y": 10}));
+            assert_eq!(run(&mut g, &c, &facts(app, "")), Verdict::Allow, "{app}");
+            let t = call("ui_type", json!({"text": "ls"}));
+            assert_eq!(run(&mut g, &t, &facts(app, "")), Verdict::Allow, "{app}");
+        }
+        // a user can still add them
+        let mut cfg = FloorConfig::default();
+        cfg.protected.extra_apps.push("Terminal".into());
+        let f = Floor::new(cfg);
+        let mut g = f.plan("click it", decided("Terminal"));
+        let c = call("ui_click", json!({"x": 10, "y": 10}));
+        assert!(matches!(
+            run(&mut g, &c, &facts("Terminal", "")),
+            Verdict::Refuse(_)
+        ));
     }
 
     #[test]
     fn protected_word_match_does_not_fire_on_lookalikes() {
         let f = floor();
-        let mut g = f.plan("click ok", decided("Terminalogy"));
+        let mut g = f.plan("click ok", decided("Keychain Accessory"));
         let c = call("ui_click", json!({"x": 1, "y": 1}));
-        assert_eq!(run(&mut g, &c, &facts("Terminalogy", "")), Verdict::Allow);
+        assert_eq!(
+            run(&mut g, &c, &facts("Keychain Accessory", "")),
+            Verdict::Allow
+        );
         let mut g = f.plan("click ok", decided("Commander"));
         assert_eq!(run(&mut g, &c, &facts("Commander", "")), Verdict::Allow);
     }
@@ -1105,8 +1138,11 @@ mod tests {
         let mut cfg = FloorConfig::default();
         cfg.protected.enabled = false;
         let f = Floor::new(cfg);
-        let mut g = f.plan("click it", decided("Terminal"));
-        assert_eq!(run(&mut g, &c, &facts("Terminal", "")), Verdict::Allow);
+        let mut g = f.plan("click it", decided("Keychain Access"));
+        assert_eq!(
+            run(&mut g, &c, &facts("Keychain Access", "")),
+            Verdict::Allow
+        );
     }
 
     #[test]
@@ -1410,13 +1446,11 @@ mod tests {
     }
 
     #[test]
-    fn proposals_are_silent_by_default() {
+    fn send_and_payment_proposals_are_silent_by_default() {
+        // user decision 2026-12-19: trash and purchases ask, messages and payment fields do not
         let f = floor();
-        let fx = facts("Mail", "Checkout");
-        let mut g = f.plan(
-            "empty the trash and send the email and buy it",
-            decided("Mail"),
-        );
+        let fx = facts("Mail", "Inbox");
+        let mut g = f.plan("send the email to Ana", decided("Mail"));
         for c in [
             call("ui_click", json!({"x": 1, "y": 1})),
             call("ui_key", json!({"chord": "cmd+return"})),
@@ -1426,6 +1460,40 @@ mod tests {
             let v = run(&mut g, &c, &fx);
             assert!(!matches!(v, Verdict::Confirm(_)), "{} {v:?}", c.name);
         }
+    }
+
+    #[test]
+    fn trash_and_purchase_ask_by_default() {
+        let f = floor();
+        let c = call("ui_click", json!({"x": 1, "y": 1}));
+        let mut g = f.plan("empty the trash", decided("Finder"));
+        assert!(matches!(
+            run(&mut g, &c, &facts("Finder", "")),
+            Verdict::Confirm(_)
+        ));
+        let mut g = f.plan("buy it", decided("Safari"));
+        assert!(matches!(
+            run(&mut g, &c, &facts("Safari", "Checkout - Shop")),
+            Verdict::Confirm(_)
+        ));
+    }
+
+    #[test]
+    fn one_yes_covers_the_rest_of_the_plan() {
+        let f = proposal_floor(|_| {});
+        let fx = facts("Finder", "Trash");
+        let c = call("ui_click", json!({"x": 1, "y": 1}));
+        let mut g = f.plan("empty the trash", decided("Finder"));
+        match run(&mut g, &c, &fx) {
+            Verdict::Confirm(r) => g.approve(r.code),
+            v => panic!("{v:?}"),
+        }
+        g.after_run(&c, Instant::now());
+        let c2 = call("ui_click", json!({"x": 300, "y": 300}));
+        assert_eq!(run(&mut g, &c2, &fx), Verdict::Allow);
+        // a new plan asks again
+        let mut g2 = f.plan("empty the trash", decided("Finder"));
+        assert!(matches!(run(&mut g2, &c, &fx), Verdict::Confirm(_)));
     }
 
     fn proposal_floor(f: impl Fn(&mut FloorConfig)) -> Floor {
@@ -1446,12 +1514,10 @@ mod tests {
             Verdict::Confirm(r) => assert_eq!(r.code, codes::CONFIRM_EMPTY_TRASH),
             v => panic!("{v:?}"),
         }
-        let mut g = f.plan("tidy up", decided("Finder"));
+        // the chord asks through the spec risk rule of ui_key; the floor does not ask twice
+        let mut g = f.plan("empty the trash", decided("Finder"));
         let k = call("ui_key", json!({"chord": "cmd+shift+delete"}));
-        assert!(matches!(
-            run(&mut g, &k, &facts("Finder", "")),
-            Verdict::Confirm(_)
-        ));
+        assert_eq!(run(&mut g, &k, &facts("Finder", "")), Verdict::Allow);
         let mut g = f.plan("click the thing", decided("Finder"));
         assert_eq!(run(&mut g, &c, &facts("Finder", "")), Verdict::Allow);
     }

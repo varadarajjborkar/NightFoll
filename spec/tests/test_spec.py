@@ -1,4 +1,4 @@
-"""Contract tests for spec/tools.json (0.3.0).
+"""Contract tests for spec/tools.json (0.3.1).
 
 Run from the repo root:  python3 -m unittest discover -s spec/tests -v
 Needs the `jsonschema` package; the tests are skipped without it.
@@ -33,10 +33,47 @@ def check(tool, args):
     return [e.message for e in v.iter_errors(args)]
 
 
+V030 = json.loads((ROOT / "spec" / "versions" / "tools.0.3.0.json").read_text())
+
+
+@unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
+class Patch031(unittest.TestCase):
+    """0.3.1 only relaxes the risk rule of ui_key (user decision 2026-12-19)."""
+
+    def test_only_the_ui_key_rule_changed(self):
+        self.assertEqual(V030["version"], "0.3.0")
+        self.assertEqual([t["name"] for t in V030["tools"]], [t["name"] for t in NEW["tools"]])
+        for old, new in zip(V030["tools"], NEW["tools"]):
+            if old["name"] == "ui_key":
+                self.assertEqual(old["input_schema"], new["input_schema"])
+                self.assertNotEqual(old.get("risk_rules"), new.get("risk_rules"))
+                o = {k: v for k, v in old.items() if k != "risk_rules"}
+                n = {k: v for k, v in new.items() if k != "risk_rules"}
+                self.assertEqual(o, n)
+            else:
+                self.assertEqual(old, new, old["name"])
+        self.assertEqual({k: v for k, v in V030.items() if k not in ("tools", "version")},
+                         {k: v for k, v in NEW.items() if k not in ("tools", "version")})
+
+    def test_chords_after_the_decision(self):
+        chords = set(NEW_BY["ui_key"]["risk_rules"][0]["when"]["chord"]["in"])
+        old = set(V030["tools"][[t["name"] for t in V030["tools"]].index("ui_key")]["risk_rules"][0]["when"]["chord"]["in"])
+        self.assertEqual(old - chords, {"cmd+q", "command+q", "ctrl+q", "alt+f4", "cmd+delete", "cmd+backspace"})
+        self.assertEqual(chords - old, set())
+        self.assertIn("cmd+shift+delete", chords)  # empty Trash still asks
+        for c in ("cmd+q", "alt+f4", "cmd+delete"):
+            self.assertNotIn(c, chords)
+
+    def test_every_030_call_is_still_valid(self):
+        v = {t["name"]: Draft202012Validator(t["input_schema"]) for t in NEW["tools"]}
+        for t in V030["tools"]:
+            self.assertEqual(t["input_schema"], NEW_BY[t["name"]]["input_schema"])
+
+
 @unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
 class SpecContract(unittest.TestCase):
     def test_versions(self):
-        self.assertEqual(NEW["version"], "0.3.0")
+        self.assertEqual(NEW["version"], "0.3.1")
         self.assertEqual(OLD["version"], "0.2.0")
         self.assertEqual(len(OLD["tools"]), 50)
         self.assertEqual(len(NEW["tools"]), 52)

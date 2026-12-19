@@ -32,6 +32,8 @@ pub struct ProcessConnector {
     pub path: PathBuf,
     /// Arguments.
     pub args: Vec<String>,
+    /// Environment variables set for the child on top of the inherited ones.
+    pub env: Vec<(String, String)>,
 }
 
 impl ProcessConnector {
@@ -40,7 +42,14 @@ impl ProcessConnector {
         Self {
             path: path.into(),
             args,
+            env: Vec::new(),
         }
+    }
+
+    /// Also set these variables in the child's environment.
+    pub fn with_env(mut self, env: Vec<(String, String)>) -> Self {
+        self.env = env;
+        self
     }
 }
 
@@ -52,6 +61,7 @@ impl Connector for ProcessConnector {
     async fn connect(&self) -> std::io::Result<Connection> {
         let mut cmd = Command::new(&self.path);
         cmd.args(&self.args)
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

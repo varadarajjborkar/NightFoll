@@ -1,6 +1,6 @@
 {
  "suite_version": "1.4.0",
- "spec_version": "0.3.0",
+ "spec_version": "0.3.1",
  "rows": 1297,
  "test_split_sha256": "38c9817e8a71837f666a0c063803ef57ade4f3307e1a87ae84dd4b4b194174c1",
  "split_rows": {

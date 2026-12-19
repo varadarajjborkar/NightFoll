@@ -168,7 +168,7 @@ def test_every_suite_call_exists_and_validates_against_the_spec():
 
 def test_spec_version_matches_manifest():
     manifest = json.loads((SUITE_PATH.parent / "MANIFEST.json").read_text())
-    assert manifest["spec_version"] == SPEC["version"] == "0.3.0"
+    assert manifest["spec_version"] == SPEC["version"] == "0.3.1"
     assert manifest["tools_uncovered"] == []
 
 

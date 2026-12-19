@@ -3,9 +3,10 @@
 //! machine.
 
 use nf_config::Config;
+use nf_config::ZoomMode;
 use nf_core_types::Transcript;
 use nf_safety::{Answer, FixedConfirmer};
-use nf_testkit::{test_platform, MockConfig, MockExecutor, MockOpenAi, MockReply};
+use nf_testkit::{test_platform, MockConfig, MockExecutor, MockOpenAi, MockReply, MockScreen};
 use nightfoll_agent::{Agent, AgentOptions, ExecutorChoice, Route};
 use serde_json::json;
 use std::sync::Arc;
@@ -689,4 +690,105 @@ async fn context_read_stays_far_below_two_milliseconds() {
     let (p50, p95) = (us[us.len() / 2], us[us.len() * 95 / 100]);
     eprintln!("context snapshot read: p50 {p50:.1} us, p95 {p95:.1} us");
     assert!(p95 < 2000.0, "p95 {p95} us");
+}
+
+/// Mock executor whose `screen_capture` returns a blank `w` x `h` PNG placed at (100, 50) with half a
+/// screen point per pixel.
+fn screen_mock(w: u32, h: u32) -> MockExecutor {
+    use base64::Engine;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(w, h)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    MockExecutor::with_config(MockConfig {
+        screen: Some(MockScreen {
+            image_b64: base64::engine::general_purpose::STANDARD.encode(png.into_inner()),
+            mime: "image/png".into(),
+            width: w,
+            height: h,
+            origin_x: 100.0,
+            origin_y: 50.0,
+            screen_per_pixel: 0.5,
+        }),
+        ..MockConfig::default()
+    })
+}
+
+async fn vision_agent(mock: MockExecutor, grounder: &MockOpenAi, mode: ZoomMode) -> Agent {
+    let mut cfg = Config::default();
+    cfg.telemetry.enabled = false;
+    cfg.executor.call_timeout_ms = 3000;
+    cfg.grounder.host.base_url = grounder.base_url();
+    cfg.grounder.host.timeout_ms = 3000;
+    cfg.grounder.zoom.mode = mode;
+    Agent::new(
+        cfg,
+        AgentOptions {
+            platform: test_platform(),
+            executor: ExecutorChoice::Mock(mock),
+            confirmer: Arc::new(FixedConfirmer(Answer::No)),
+            installed_override: Some(Vec::new()),
+            previous_installed: None,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn vision_click_without_zoom_is_one_grounder_call() {
+    let grounder = MockOpenAi::start().await;
+    grounder.push(MockReply::Text(r#"{"x":500,"y":250}"#.into()));
+    let mock = screen_mock(1000, 800);
+    let a = vision_agent(mock.clone(), &grounder, ZoomMode::Off).await;
+    let (r, g) = a.click_target("the Save button").await;
+    assert!(r.succeeded(), "{}", r.render());
+    let g = g.unwrap();
+    assert_eq!((g.passes, g.zoom_used), (1, false));
+    assert_eq!(grounder.requests().len(), 1);
+    // Pixel (500, 200) at origin (100, 50), 0.5 screen points per pixel.
+    assert_eq!(mock.state().gestures, ["click 350,150 mods= hold=0"]);
+    // The safety floor reads the running apps and windows before the click.
+    let names: Vec<_> = mock
+        .calls()
+        .iter()
+        .map(|c| c.name.clone())
+        .filter(|n| n != "app_list_running" && n != "window_list")
+        .collect();
+    assert_eq!(names, ["screen_capture", "ui_click"]);
+}
+
+#[tokio::test]
+async fn vision_click_with_zoom_uses_the_second_pass() {
+    let grounder = MockOpenAi::start().await;
+    grounder.push(MockReply::Text(r#"{"x":500,"y":500}"#.into()));
+    grounder.push(MockReply::Text(r#"{"x":600,"y":300}"#.into()));
+    let mock = screen_mock(1000, 800);
+    let a = vision_agent(mock.clone(), &grounder, ZoomMode::Always).await;
+    let (r, g) = a.click_target("Pause").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert_eq!(g.unwrap().passes, 2);
+    assert_eq!(grounder.requests().len(), 2);
+    // Zoom window 250..750 x 200..600 gives pixel (550, 320), so screen (375, 210).
+    assert_eq!(mock.state().gestures, ["click 375,210 mods= hold=0"]);
+}
+
+#[tokio::test]
+async fn vision_click_reports_failures_without_clicking() {
+    // No screen configured: the capture is refused and nothing is clicked.
+    let grounder = MockOpenAi::start().await;
+    let mock = MockExecutor::new();
+    let a = vision_agent(mock.clone(), &grounder, ZoomMode::Off).await;
+    let (r, g) = a.click_target("anything").await;
+    assert!(g.is_none() && !r.succeeded());
+    assert!(r.message.contains("capture"), "{}", r.message);
+    assert!(mock.state().gestures.is_empty());
+    // A grounder reply with no point: error, no click.
+    let grounder = MockOpenAi::start().await;
+    grounder.push(MockReply::Text("cannot find it".into()));
+    let mock = screen_mock(640, 480);
+    let a = vision_agent(mock.clone(), &grounder, ZoomMode::Off).await;
+    let (r, g) = a.click_target("anything").await;
+    assert!(g.is_none() && !r.succeeded());
+    assert!(mock.state().gestures.is_empty());
 }

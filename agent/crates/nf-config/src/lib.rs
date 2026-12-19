@@ -158,6 +158,46 @@ pub struct GrounderConfig {
     /// Host and model of the grounder VLM.
     #[serde(flatten)]
     pub host: ModelHost,
+    /// Test-time zoom (second pass on a crop around the first click).
+    pub zoom: ZoomConfig,
+}
+
+/// How the grounder uses its second, zoomed pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ZoomMode {
+    /// One pass on the whole screenshot.
+    Off,
+    /// A zoom pass always runs and its point wins.
+    Always,
+    /// A zoom pass always runs; its point wins only when it moved the click by more than `gate`
+    /// of the image diagonal (the passes disagree), otherwise the first point stands.
+    Gated,
+}
+
+/// Test-time zoom settings for the grounder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ZoomConfig {
+    /// Off by default; see docs/research/grounding-zoom.md for the measured gain and latency cost.
+    pub mode: ZoomMode,
+    /// Crop side as a fraction of the image side (0.5 is half the width and half the height).
+    pub fraction: f32,
+    /// The crop is never smaller than this many pixels per side (clamped to the image).
+    pub min_crop_px: u32,
+    /// Gated mode: minimum move of the click, as a fraction of the image diagonal, to accept the zoom point.
+    pub gate: f32,
+}
+
+impl Default for ZoomConfig {
+    fn default() -> Self {
+        Self {
+            mode: ZoomMode::Off,
+            fraction: 0.5,
+            min_crop_px: 256,
+            gate: 0.03,
+        }
+    }
 }
 
 impl Default for GrounderConfig {
@@ -169,6 +209,7 @@ impl Default for GrounderConfig {
                 timeout_ms: 30_000,
                 ..ModelHost::default()
             },
+            zoom: ZoomConfig::default(),
         }
     }
 }
@@ -193,6 +234,10 @@ pub struct ExecutorConfig {
     /// Fail startup when tools/list lacks tools the spec lists for this
     /// platform. Off by default while executors are still being built.
     pub strict_tool_list: bool,
+    /// Near-miss click snapping in the executor: a coordinate click within this many pixels of an enabled
+    /// control (up to 160 x 64) moves to the control's centre. 0 turns it off. Passed to the executor as
+    /// `NIGHTFOLL_SNAP_PX`; each snap is logged (from, to, control role).
+    pub snap_px: f64,
 }
 
 impl Default for ExecutorConfig {
@@ -205,6 +250,7 @@ impl Default for ExecutorConfig {
             max_restarts: 3,
             restart_window_s: 60,
             strict_tool_list: false,
+            snap_px: 4.0,
         }
     }
 }
@@ -384,20 +430,7 @@ impl Default for ProtectedConfig {
                 "Passwords",
                 "Credential Manager",
                 "Windows Security",
-                // terminals, where a click or typed line can run commands (sudo)
-                "Terminal",
-                "iTerm",
-                "iTerm2",
-                "Ghostty",
-                "Warp",
-                "Alacritty",
-                "kitty",
-                "WezTerm",
-                "Windows Terminal",
-                "Command Prompt",
-                "PowerShell",
-                "pwsh",
-                "cmd",
+                // terminals are not listed (user decision 2026-12-19); sudo and admin prompts are
                 // system authentication helpers (admin password, UAC)
                 "SecurityAgent",
                 "coreautha",
@@ -425,9 +458,9 @@ impl Default for ProtectedConfig {
     }
 }
 
-/// Confirmation prompts the user may add. Every switch is off by default (user decision: only
-/// Wi-Fi off and airplane mode on ask).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Confirmation prompts the user may add. User decision 2026-12-19: emptying the Trash and
+/// purchases ask, sending messages and payment fields stay off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProposalsConfig {
     /// Before emptying the Trash or Recycle Bin.
@@ -438,6 +471,17 @@ pub struct ProposalsConfig {
     pub confirm_purchase: bool,
     /// Before typing into a payment field of a web form.
     pub confirm_payment_fields: bool,
+}
+
+impl Default for ProposalsConfig {
+    fn default() -> Self {
+        Self {
+            confirm_empty_trash: true,
+            confirm_send_message: false,
+            confirm_purchase: true,
+            confirm_payment_fields: false,
+        }
+    }
 }
 
 /// Fast path settings.
@@ -687,6 +731,12 @@ impl Config {
         if let Some(v) = get("NIGHTFOLL_GROUNDER_MODEL") {
             self.grounder.host.model = v;
         }
+        match get("NIGHTFOLL_GROUNDER_ZOOM").as_deref() {
+            Some("off") => self.grounder.zoom.mode = ZoomMode::Off,
+            Some("always") => self.grounder.zoom.mode = ZoomMode::Always,
+            Some("gated") => self.grounder.zoom.mode = ZoomMode::Gated,
+            _ => {}
+        }
         if let Some(n) = get("NIGHTFOLL_PLANNER_TIMEOUT_MS").and_then(|v| v.parse().ok()) {
             self.planner.host.timeout_ms = n;
         }
@@ -696,6 +746,16 @@ impl Config {
         if let Some(n) = get("NIGHTFOLL_MODEL_RETRIES").and_then(|v| v.parse().ok()) {
             self.planner.host.retries = n;
             self.grounder.host.retries = n;
+        }
+        if let Some(v) = get("NIGHTFOLL_SNAP_PX") {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "off" | "false" | "no" => self.executor.snap_px = 0.0,
+                n => {
+                    if let Ok(n) = n.parse() {
+                        self.executor.snap_px = n;
+                    }
+                }
+            }
         }
         if let Some(v) = get("NIGHTFOLL_EXECUTOR") {
             self.executor.path = v;
@@ -736,6 +796,16 @@ impl Config {
         let mut errs = Vec::new();
         check_host("planner", &self.planner.host, &mut errs);
         check_host("grounder", &self.grounder.host, &mut errs);
+        let z = &self.grounder.zoom;
+        if !(0.1..=1.0).contains(&z.fraction) {
+            errs.push("grounder.zoom.fraction must be within 0.1..=1.0".into());
+        }
+        if !(32..=4096).contains(&z.min_crop_px) {
+            errs.push("grounder.zoom.min_crop_px must be within 32..=4096".into());
+        }
+        if !(0.0..=1.0).contains(&z.gate) {
+            errs.push("grounder.zoom.gate must be within 0.0..=1.0".into());
+        }
         if !(0.0..=2.0).contains(&self.planner.temperature) {
             errs.push("planner.temperature must be within 0.0..=2.0".into());
         }
@@ -769,6 +839,9 @@ impl Config {
         }
         if self.executor.call_timeout_ms > 120_000 {
             errs.push("executor.call_timeout_ms must be at most 120000".into());
+        }
+        if !(0.0..=64.0).contains(&self.executor.snap_px) {
+            errs.push("executor.snap_px must be within 0..=64 (0 is off)".into());
         }
         if self.executor.max_restarts > 10 {
             errs.push("executor.max_restarts must be at most 10".into());
@@ -900,21 +973,25 @@ mod tests {
     }
 
     #[test]
-    fn floor_defaults_add_no_confirmation_and_keep_real_input_off() {
+    fn floor_defaults_confirm_trash_and_purchase_only_and_keep_real_input_off() {
         let f = Config::default().safety.floor;
         assert!(f.enabled && f.secure_field && f.target_drift && f.dedup);
         assert_eq!(f.click_pacing_ms, 120);
-        // the user's decision: no new prompt by default
-        assert_eq!(f.proposals, ProposalsConfig::default());
-        assert!(!f.proposals.confirm_empty_trash);
+        // user decision 2026-12-19: empty Trash and purchases ask; messages and payment fields do not
+        assert!(f.proposals.confirm_empty_trash);
+        assert!(f.proposals.confirm_purchase);
         assert!(!f.proposals.confirm_send_message);
-        assert!(!f.proposals.confirm_purchase);
         assert!(!f.proposals.confirm_payment_fields);
         // OS input counters stay off until the user trial
         assert!(!f.input_yield.enabled);
         assert!(!f.emergency_abort.enabled);
         assert!(f.protected.apps.iter().any(|a| a == "Keychain Access"));
-        assert!(f.protected.apps.iter().any(|a| a == "Terminal"));
+        assert!(!f
+            .protected
+            .apps
+            .iter()
+            .any(|a| a.to_lowercase().contains("term")));
+        assert!(f.protected.apps.iter().any(|a| a == "SecurityAgent"));
         assert!(f
             .protected
             .panes
@@ -940,7 +1017,10 @@ mod tests {
         assert!(c.safety.floor.input_yield.enabled);
         assert_eq!(c.safety.floor.input_yield.quiet_ms, 700);
         assert!(c.safety.floor.proposals.confirm_send_message);
-        assert!(!c.safety.floor.proposals.confirm_purchase);
+        assert!(
+            c.safety.floor.proposals.confirm_purchase,
+            "unset switches keep their defaults"
+        );
         c.validate().unwrap();
         let mut bad = c.clone();
         bad.safety.floor.click_pacing_ms = 60_000;
@@ -987,6 +1067,42 @@ mod tests {
         assert_eq!(c.planner.host.retries, 4);
         assert_eq!(c.grounder.host.timeout_ms, 1234);
         assert_eq!(c.safety.confirm_policy, ConfirmPolicy::Allow);
+    }
+
+    #[test]
+    fn zoom_defaults_off_and_is_configurable() {
+        let c = Config::default();
+        assert_eq!(c.grounder.zoom.mode, ZoomMode::Off);
+        let c =
+            Config::from_toml("[grounder.zoom]\nmode = \"gated\"\nfraction = 0.25\n", "t").unwrap();
+        assert_eq!(c.grounder.zoom.mode, ZoomMode::Gated);
+        assert_eq!(c.grounder.zoom.fraction, 0.25);
+        c.validate().unwrap();
+        let mut c = Config::default();
+        c.apply_env(|k| (k == "NIGHTFOLL_GROUNDER_ZOOM").then(|| "always".into()));
+        assert_eq!(c.grounder.zoom.mode, ZoomMode::Always);
+        c.grounder.zoom.fraction = 3.0;
+        assert!(c
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("grounder.zoom.fraction"));
+    }
+
+    #[test]
+    fn snap_is_on_by_default_with_an_off_switch_and_env_override() {
+        let c = Config::default();
+        assert_eq!(c.executor.snap_px, 4.0);
+        let c = Config::from_toml("[executor]\nsnap_px = 0\n", "t").unwrap();
+        assert_eq!(c.executor.snap_px, 0.0);
+        c.validate().unwrap();
+        let mut c = Config::default();
+        c.apply_env(|k| (k == "NIGHTFOLL_SNAP_PX").then(|| "off".into()));
+        assert_eq!(c.executor.snap_px, 0.0);
+        c.apply_env(|k| (k == "NIGHTFOLL_SNAP_PX").then(|| "6".into()));
+        assert_eq!(c.executor.snap_px, 6.0);
+        c.executor.snap_px = 99.0;
+        assert!(c.validate().unwrap_err().to_string().contains("snap_px"));
     }
 
     #[test]

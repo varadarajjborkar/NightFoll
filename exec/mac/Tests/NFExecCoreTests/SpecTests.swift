@@ -60,8 +60,8 @@ final class SpecTests: XCTestCase {
 
     func testSpecVersionAndNewContract() throws {
         let repo = try TestEnv.specJSON()
-        XCTAssertEqual(repo["version"]?.stringValue, "0.3.0")
-        XCTAssertEqual(Spec.version, "0.3.0")
+        XCTAssertEqual(repo["version"]?.stringValue, "0.3.1")
+        XCTAssertEqual(Spec.version, "0.3.1")
         XCTAssertEqual(repo["tools"]?.arrayValue?.count, 52)
         XCTAssertNotNil(repo["result_shape"]?.objectValue?["dry_run"])
     }

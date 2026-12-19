@@ -77,7 +77,8 @@ pub struct Review {
 /// [`Risk::Confirm`] for dangerous ones, otherwise `spec_risk`.
 ///
 /// * `app_quit` with `force: true` can lose unsaved work.
-/// * `ui_key` chords that quit, close all, or delete.
+/// * `ui_key` chords that force quit, log out, delete permanently or empty the Trash. Plain quit
+///   (`cmd+q`, `alt+f4`) and move-to-Trash (`cmd+delete`) are instant (user decision 2026-12-19).
 pub fn escalate(call: &ToolCall, spec_risk: Risk) -> Risk {
     if spec_risk == Risk::Confirm {
         return Risk::Confirm;
@@ -95,14 +96,8 @@ pub fn escalate(call: &ToolCall, spec_risk: Risk) -> Risk {
                 .to_lowercase()
                 .replace(' ', "");
             const DANGEROUS: &[&str] = &[
-                "cmd+q",
-                "command+q",
-                "ctrl+q",
-                "alt+f4",
                 "cmd+option+esc",
                 "ctrl+alt+delete",
-                "cmd+delete",
-                "cmd+backspace",
                 "shift+delete",
                 "ctrl+shift+delete",
                 "cmd+shift+delete",
@@ -375,14 +370,26 @@ mod tests {
             escalate(&c("app_quit", json!({"app": "X"})), Risk::Safe),
             Risk::Safe
         );
-        assert_eq!(
-            escalate(&c("ui_key", json!({"chord": "Cmd+Q"})), Risk::Safe),
-            Risk::Confirm
-        );
-        assert_eq!(
-            escalate(&c("ui_key", json!({"chord": "alt + f4"})), Risk::Safe),
-            Risk::Confirm
-        );
+        // quit and move-to-Trash chords are instant, empty Trash and force quit still ask
+        for instant in ["Cmd+Q", "alt + f4", "cmd+delete", "cmd+backspace", "ctrl+q"] {
+            assert_eq!(
+                escalate(&c("ui_key", json!({"chord": instant})), Risk::Safe),
+                Risk::Safe,
+                "{instant}"
+            );
+        }
+        for asks in [
+            "cmd+shift+delete",
+            "cmd+option+esc",
+            "shift+delete",
+            "cmd+shift+q",
+        ] {
+            assert_eq!(
+                escalate(&c("ui_key", json!({"chord": asks})), Risk::Safe),
+                Risk::Confirm,
+                "{asks}"
+            );
+        }
         assert_eq!(
             escalate(&c("ui_key", json!({"chord": "ctrl+tab"})), Risk::Safe),
             Risk::Safe
@@ -422,6 +429,9 @@ mod tests {
                 c("ui_key", json!({"chord": "cmd+shift+delete"})),
                 Risk::Confirm,
             ),
+            (c("ui_key", json!({"chord": "cmd+q"})), Risk::Safe),
+            (c("ui_key", json!({"chord": "alt+f4"})), Risk::Safe),
+            (c("ui_key", json!({"chord": "cmd+delete"})), Risk::Safe),
             (
                 c("ui_key", json!({"chord": "space", "hold_ms": 3000})),
                 Risk::Safe,

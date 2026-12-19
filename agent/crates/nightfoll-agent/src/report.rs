@@ -37,6 +37,50 @@ pub struct ExecutedCall {
     pub dry_run: bool,
     /// Wall time of the call in milliseconds.
     pub ms: f64,
+    /// What click snapping did, when the executor reported it.
+    pub snap: Option<SnapInfo>,
+}
+
+/// One click-snapping decision reported by the executor (`snap*` fields of a `ui_click` result).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SnapInfo {
+    /// Decision: `nearest`, `inside`, `ambiguous`, `tooFar`, `noCandidate`.
+    pub reason: String,
+    /// The point the planner or grounder asked for, when the click moved.
+    pub from: Option<(i64, i64)>,
+    /// The point clicked.
+    pub to: Option<(i64, i64)>,
+    /// Role of the control the click was moved onto, when it moved.
+    pub role: Option<String>,
+}
+
+impl SnapInfo {
+    /// Read the snap fields of a tool outcome; `None` when the executor reported none (snapping off,
+    /// or a tool that does not snap).
+    pub fn from_outcome(o: &nf_core_types::ToolOutcome) -> Option<Self> {
+        let reason = o.data.get("snap")?.as_str()?.to_string();
+        let int = |k: &str| {
+            o.data
+                .get(k)
+                .and_then(Value::as_f64)
+                .map(|v| v.round() as i64)
+        };
+        let moved = o.data.get("snap_role").is_some();
+        Some(Self {
+            reason,
+            from: if moved {
+                int("snap_from_x").zip(int("snap_from_y"))
+            } else {
+                None
+            },
+            to: int("x").zip(int("y")),
+            role: o
+                .data
+                .get("snap_role")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        })
+    }
 }
 
 /// What the safety floor did to one call.
@@ -264,5 +308,45 @@ impl RequestReport {
             "total", self.total_ms
         ));
         out
+    }
+}
+
+#[cfg(test)]
+mod snap_tests {
+    use super::*;
+    use nf_core_types::ToolOutcome;
+    use serde_json::json;
+
+    fn outcome(fields: Value) -> ToolOutcome {
+        let mut o = ToolOutcome::success("Clicked");
+        for (k, v) in fields.as_object().unwrap() {
+            o.data.insert(k.clone(), v.clone());
+        }
+        o
+    }
+
+    #[test]
+    fn a_moved_click_reports_from_to_and_role() {
+        let o = outcome(
+            json!({"x": 150, "y": 120, "snap": "nearest", "snap_from_x": 97,
+            "snap_from_y": 120, "snap_role": "AXButton", "snap_moved": 53.0}),
+        );
+        let s = SnapInfo::from_outcome(&o).unwrap();
+        assert_eq!(s.reason, "nearest");
+        assert_eq!((s.from, s.to), (Some((97, 120)), Some((150, 120))));
+        assert_eq!(s.role.as_deref(), Some("AXButton"));
+    }
+
+    #[test]
+    fn a_kept_click_reports_only_the_reason() {
+        let o = outcome(json!({"x": 10, "y": 20, "snap": "tooFar"}));
+        let s = SnapInfo::from_outcome(&o).unwrap();
+        assert_eq!((s.reason.as_str(), s.from, s.role), ("tooFar", None, None));
+        assert_eq!(s.to, Some((10, 20)));
+    }
+
+    #[test]
+    fn no_snap_field_means_no_info() {
+        assert!(SnapInfo::from_outcome(&outcome(json!({"x": 1, "y": 2}))).is_none());
     }
 }
