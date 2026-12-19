@@ -39,6 +39,37 @@ pub struct ExecutedCall {
     pub ms: f64,
 }
 
+/// What the safety floor did to one call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FloorAction {
+    /// The call was not run.
+    Refused,
+    /// The rest of the plan was dropped to plan again from fresh context.
+    Replanned,
+    /// The call was delayed (click pacing).
+    Paced,
+    /// The call was held back while the user was using the mouse or keyboard.
+    Waited,
+    /// The call repeated the previous one and was dropped.
+    Skipped,
+    /// The user was asked and said yes (proposal switched on).
+    Approved,
+}
+
+/// One decision of the action-time safety floor, with its reason code.
+#[derive(Debug, Clone, Serialize)]
+pub struct FloorEvent {
+    /// Reason code, for example `floor.protected_surface`.
+    pub code: String,
+    /// What happened.
+    pub action: FloorAction,
+    /// Tool the decision was about.
+    pub tool: String,
+    /// Short sentence. Never contains typed text.
+    pub detail: String,
+}
+
 /// What the planner did for this request.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PlannerInfo {
@@ -80,6 +111,8 @@ pub struct RequestReport {
     pub calls: Vec<ExecutedCall>,
     /// Calls the safety gate refused, with reasons.
     pub refusals: Vec<String>,
+    /// Decisions of the action-time safety floor, in order.
+    pub floor: Vec<FloorEvent>,
     /// Planner text reply, if any.
     pub reply: Option<String>,
     /// Short message for the user.
@@ -107,6 +140,7 @@ impl RequestReport {
             web_search: None,
             calls: Vec::new(),
             refusals: Vec::new(),
+            floor: Vec::new(),
             reply: None,
             message: String::new(),
             stages: Vec::new(),
@@ -154,6 +188,12 @@ impl RequestReport {
         }
         for r in &self.refusals {
             out.push_str(&format!("  refused: {r}\n"));
+        }
+        for e in &self.floor {
+            out.push_str(&format!(
+                "  floor {:?} {} [{}] {}\n",
+                e.action, e.tool, e.code, e.detail
+            ));
         }
         if let Some(p) = &self.planner {
             out.push_str(&format!(

@@ -50,6 +50,9 @@ pub struct CallOptions {
     /// Re-send once after a crash restart. Only set for idempotent tools: a
     /// non-idempotent call that died mid-flight may or may not have run.
     pub retry_after_crash: bool,
+    /// Out-of-band request metadata sent as `params._meta` (not a tool argument, so it is
+    /// invisible to the planner and to the tool schemas). `None` sends nothing.
+    pub meta: Option<Value>,
 }
 
 /// What the server reported in `initialize`.
@@ -212,7 +215,10 @@ impl McpClient {
         loop {
             attempts_left -= 1;
             let live = self.ensure().await?;
-            let params = json!({"name": name, "arguments": arguments});
+            let mut params = json!({"name": name, "arguments": arguments});
+            if let Some(m) = &opts.meta {
+                params["_meta"] = m.clone();
+            }
             match live
                 .rpc("tools/call", params, timeout, opts.cancel.as_ref())
                 .await

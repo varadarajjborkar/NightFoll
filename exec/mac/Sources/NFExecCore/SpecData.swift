@@ -427,7 +427,33 @@ enum SpecData {
      "enabled"
     ],
     "additionalProperties": false
-   }
+   },
+   "risk_rules": [
+    {
+     "risk": "confirm",
+     "reason": "turning Wi-Fi off can cut NightFoll off from its model host",
+     "when": {
+      "feature": {
+       "equals": "wifi"
+      },
+      "enabled": {
+       "equals": false
+      }
+     }
+    },
+    {
+     "risk": "confirm",
+     "reason": "airplane mode cuts every network link, including the model host",
+     "when": {
+      "feature": {
+       "equals": "airplane_mode"
+      },
+      "enabled": {
+       "equals": true
+      }
+     }
+    }
+   ]
   },
   {
    "name": "system_get_toggle",

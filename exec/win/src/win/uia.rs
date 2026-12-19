@@ -526,6 +526,27 @@ pub fn ui_click(a: &Args) -> ToolResult {
     }
 }
 
+/// Safety floor, secure-field guard: refuse typing into a password field (UIA `IsPassword`)
+/// unless the agent said the request asked to enter a password. An unreadable focus never blocks.
+pub fn guard_typing(a: &Args, element: Option<&IUIAutomationElement>) -> Result<(), ToolError> {
+    if crate::secure::allowed(a) {
+        return Ok(());
+    }
+    let is_password = |el: &IUIAutomationElement| unsafe { el.CurrentIsPassword().map(|b| b.as_bool()) };
+    let secure = match element {
+        Some(el) => is_password(el).unwrap_or(false),
+        None => match automation().and_then(|u| unsafe { u.GetFocusedElement() }.map_err(ToolError::from)) {
+            Ok(el) => is_password(&el).unwrap_or(false),
+            Err(_) => false,
+        },
+    };
+    if secure {
+        Err(crate::secure::refusal())
+    } else {
+        Ok(())
+    }
+}
+
 pub fn ui_type(a: &Args) -> ToolResult {
     let text = a.get("text").and_then(|v| v.as_str()).unwrap_or("");
     if text.is_empty() {
@@ -534,6 +555,7 @@ pub fn ui_type(a: &Args) -> ToolResult {
     let mut target = None;
     if let Some(r) = arg_str(a, "ref") {
         let n = live_node(r)?;
+        guard_typing(a, Some(&n.el))?;
         let focused = unsafe { n.el.SetFocus().is_ok() };
         if !focused && n.width() > 0 {
             let (x, y) = n.center();
@@ -541,6 +563,9 @@ pub fn ui_type(a: &Args) -> ToolResult {
         }
         std::thread::sleep(std::time::Duration::from_millis(40));
         target = Some(format!("{} \"{}\"", role_name(n.control_type), clip(&n.name, 40)));
+    }
+    if target.is_none() {
+        guard_typing(a, None)?;
     }
     let n = input::type_text(text)?;
     Ok(Out::new(match &target {

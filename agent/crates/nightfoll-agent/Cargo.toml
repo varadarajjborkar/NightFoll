@@ -19,6 +19,8 @@ path = "src/main.rs"
 default = ["mock"]
 # Include the mock executor and the hidden `mock-exec` subcommand.
 mock = ["dep:nf-testkit"]
+# Microphone input through nf-voice (local Parakeet STT via sherpa-onnx) and the `listen` subcommand.
+voice = ["dep:nf-voice"]
 
 [dependencies]
 anyhow.workspace = true
@@ -27,11 +29,13 @@ clap.workspace = true
 nf-config.workspace = true
 nf-core-types.workspace = true
 nf-fastpath.workspace = true
+nf-input.workspace = true
 nf-mcp.workspace = true
 nf-planner.workspace = true
 nf-safety.workspace = true
 nf-telemetry.workspace = true
 nf-testkit = { workspace = true, optional = true }
+nf-voice = { path = "../nf-voice", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

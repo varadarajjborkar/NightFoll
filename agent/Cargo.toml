@@ -9,7 +9,9 @@ members = [
     "crates/nf-fastpath",
     "crates/nf-lexicon",
     "crates/nf-safety",
+    "crates/nf-input",
     "crates/nf-testkit",
+    "crates/nf-voice",
     "crates/nightfoll-agent",
 ]
 
@@ -48,6 +50,7 @@ nf-planner = { path = "crates/nf-planner" }
 nf-fastpath = { path = "crates/nf-fastpath" }
 nf-lexicon = { path = "crates/nf-lexicon" }
 nf-safety = { path = "crates/nf-safety" }
+nf-input = { path = "crates/nf-input" }
 nf-testkit = { path = "crates/nf-testkit" }
 
 [workspace.lints.rust]

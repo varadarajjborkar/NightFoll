@@ -220,9 +220,11 @@ extension ToolRegistry {
                 guard let el = ElementStore.shared.get(ref) else {
                     throw ToolFailure(.notFound, "unknown element ref '\(ref)'; call ui_tree again, refs expire on each ui_tree")
                 }
+                try SecureField.guardTyping(element: el, allowed: args.allowSecure)
                 AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 usleep(40_000)
             }
+            try SecureField.guardTyping(element: nil, allowed: args.allowSecure)
             try Keyboard.type(text)
             return ToolOutput("Typed \(text.count) characters.", ["characters": .int(text.count)])
         }
@@ -232,6 +234,7 @@ extension ToolRegistry {
             let parsed = try Keyboard.parse(chord: chord)
             let holdMs = try InputLimits.ms(args, "hold_ms")
             if args.dry { return args.wouldDo("press \(chord)\(holdMs > 0 ? " and hold it \(holdMs) ms" : "")", ["key": .string(parsed.key), "key_code": .int(Int(parsed.keyCode)), "accessibility": .bool(AXIsProcessTrusted())]) }
+            if SecureField.typesCharacter(parsed) { try SecureField.guardTyping(element: nil, allowed: args.allowSecure) }
             try Keyboard.press(chord: chord, holdMs: holdMs)
             return ToolOutput(holdMs > 0 ? "Held \(chord) for \(holdMs) ms." : "Pressed \(chord).", ["chord": .string(chord), "hold_ms": .int(holdMs)])
         }

@@ -133,6 +133,12 @@ pub fn ui_key(a: &Args) -> ToolResult {
         run_gesture(&gesture::key_hold_steps(&seq[0], hold))?;
         return Ok(Out::new(format!("Held {chord} for {hold} ms.")).with("chord", chord).with("hold_ms", hold));
     }
+    let typing = keys::parse_sequence(chord)
+        .map(|seq| seq.iter().any(crate::secure::types_character))
+        .unwrap_or(false);
+    if typing {
+        super::uia::guard_typing(a, None)?;
+    }
     press(chord)?;
     Ok(Out::new(format!("Pressed {chord}.")).with("chord", chord))
 }

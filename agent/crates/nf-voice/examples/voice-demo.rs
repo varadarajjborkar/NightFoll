@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use nf_voice::audio::load_wav_16k;
-use nf_voice::{Lexicon, Mode, ModelPaths, TranscriptSource, VoiceConfig, VoiceEngine, SAMPLE_RATE};
+use nf_voice::{
+    Lexicon, Mode, ModelPaths, TranscriptSource, VoiceConfig, VoiceEngine, SAMPLE_RATE,
+};
 
 struct Args {
     models: PathBuf,
@@ -27,7 +29,8 @@ struct Args {
 
 fn parse() -> Args {
     let mut a = Args {
-        models: PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("nightfoll-data/voice/models"),
+        models: PathBuf::from(std::env::var("HOME").unwrap_or_default())
+            .join("nightfoll-data/voice/models"),
         wav: vec![],
         mode: Mode::PushToTalk,
         realtime: false,
@@ -44,9 +47,22 @@ fn parse() -> Args {
             "--model" => a.model = it.next().expect("--model DIRNAME"),
             "--sidecar" => a.sidecar = Some(it.next().expect("--sidecar URL")),
             "--wav" => a.wav.push(it.next().expect("--wav FILE").into()),
-            "--mode" => a.mode = if it.next().as_deref() == Some("auto") { Mode::Auto } else { Mode::PushToTalk },
+            "--mode" => {
+                a.mode = if it.next().as_deref() == Some("auto") {
+                    Mode::Auto
+                } else {
+                    Mode::PushToTalk
+                }
+            }
             "--realtime" => a.realtime = true,
-            "--lexicon" => a.lexicon = it.next().unwrap_or_default().split(',').map(|s| s.trim().to_string()).collect(),
+            "--lexicon" => {
+                a.lexicon = it
+                    .next()
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .collect()
+            }
             "--threads" => a.threads = it.next().and_then(|s| s.parse().ok()).unwrap_or(3),
             "--mic" => a.mic = true,
             other => panic!("unknown argument {other}"),
@@ -86,7 +102,8 @@ async fn main() {
         let mut audio = load_wav_16k(path).expect("read wav");
         let speech_ms = audio.len() * 1000 / SAMPLE_RATE as usize;
         if a.mode == Mode::Auto {
-            audio.extend(std::iter::repeat(0.0).take(SAMPLE_RATE as usize * 2)); // trailing silence for the endpoint
+            audio.extend(std::iter::repeat(0.0).take(SAMPLE_RATE as usize * 2));
+            // trailing silence for the endpoint
         }
         println!("== {} ({} ms audio)", path.display(), speech_ms);
         let (session, mut stream) = engine.open().expect("open session");
@@ -103,7 +120,10 @@ async fn main() {
                     );
                     finals += 1;
                 } else {
-                    println!("  [+{at:>5} ms] partial turn {} {:>5}..{:<5} ms  decode {:>4} ms  \"{}\"", t.turn, t.start_ms, t.end_ms, t.latency_ms, t.text);
+                    println!(
+                        "  [+{at:>5} ms] partial turn {} {:>5}..{:<5} ms  decode {:>4} ms  \"{}\"",
+                        t.turn, t.start_ms, t.end_ms, t.latency_ms, t.text
+                    );
                 }
             }
             finals
@@ -122,7 +142,11 @@ async fn main() {
         }
         session.close();
         let finals = printer.await.unwrap();
-        println!("  total wall {} ms, finals {}", started.elapsed().as_millis(), finals);
+        println!(
+            "  total wall {} ms, finals {}",
+            started.elapsed().as_millis(),
+            finals
+        );
     }
 }
 
@@ -159,7 +183,13 @@ async fn run_mic(engine: VoiceEngine, mode: Mode) {
     }
     let t0 = Instant::now();
     while let Some(t) = stream.next().await {
-        println!("[+{} ms] {} \"{}\" (decode {} ms)", t0.elapsed().as_millis(), if t.is_final { "FINAL  " } else { "partial" }, t.text, t.latency_ms);
+        println!(
+            "[+{} ms] {} \"{}\" (decode {} ms)",
+            t0.elapsed().as_millis(),
+            if t.is_final { "FINAL  " } else { "partial" },
+            t.text,
+            t.latency_ms
+        );
     }
 }
 

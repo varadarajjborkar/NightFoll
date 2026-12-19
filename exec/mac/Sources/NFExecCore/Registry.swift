@@ -23,7 +23,7 @@ public final class ToolRegistry: @unchecked Sendable {
     public func listTools() -> [Tool] { Spec.tools.map { $0.mcpTool } }
 
     /// Runs a tool and returns the JSON result object (always has `ok` and `summary`).
-    public func run(name: String, arguments: [String: Value]?) async -> (result: Value, images: [ToolImage]) {
+    public func run(name: String, arguments: [String: Value]?, allowSecure: Bool = false) async -> (result: Value, images: [ToolImage]) {
         let started = nowMs()
         let dryRun = config.dryRun
         func finish(_ v: [String: Value], _ images: [ToolImage] = []) -> (Value, [ToolImage]) {
@@ -42,7 +42,7 @@ public final class ToolRegistry: @unchecked Sendable {
             return finish(Self.failure(ToolFailure(.unsupported, "\(name) is not implemented on macOS")))
         }
         do {
-            let out = try await handler(Args(arguments, dry: config.dryRun))
+            let out = try await handler(Args(arguments, dry: config.dryRun, allowSecure: allowSecure))
             var obj = out.fields
             obj["ok"] = .bool(true)
             obj["summary"] = .string(out.summary)
@@ -62,7 +62,8 @@ public final class ToolRegistry: @unchecked Sendable {
 
     /// MCP-shaped result for tools/call.
     public func call(_ params: CallTool.Parameters) async -> CallTool.Result {
-        let (value, images) = await run(name: params.name, arguments: params.arguments)
+        let allowSecure = params._meta?[SecureField.metaKey]?.boolValue ?? false
+        let (value, images) = await run(name: params.name, arguments: params.arguments, allowSecure: allowSecure)
         var content: [Tool.Content] = [.text(text: jsonString(value), annotations: nil, _meta: nil)]
         for img in images {
             content.append(.image(data: img.data.base64EncodedString(), mimeType: img.mimeType, annotations: nil, _meta: nil))

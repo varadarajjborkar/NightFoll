@@ -34,7 +34,10 @@ pub struct TurnDetector {
 
 impl TurnDetector {
     pub fn new(cfg: &VoiceConfig) -> Self {
-        Self { short_ms: cfg.turn_silence_ms, long_ms: cfg.turn_hanging_silence_ms }
+        Self {
+            short_ms: cfg.turn_silence_ms,
+            long_ms: cfg.turn_hanging_silence_ms,
+        }
     }
 
     /// Silence (ms) required before the turn is considered over.

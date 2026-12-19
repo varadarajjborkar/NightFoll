@@ -30,3 +30,34 @@ health_timeout_ms = 3000
 # [planner]
 # base_url = "http://192.168.1.20:8081"
 # model = "holo"
+
+# Action-time safety floor: deterministic checks right before a ui_* call. It never adds a
+# confirmation prompt unless a proposals switch below is turned on (all off).
+[safety.floor]
+enabled = true
+secure_field = true          # refuse typing into password fields unless the request asks to enter a password
+target_drift = true          # front app or window changed since the decision: re-read and re-plan once
+drift_window_title = true
+click_pacing_ms = 120        # minimum gap between synthetic clicks (0 = off)
+dedup = true                 # drop an identical click or hotkey repeated in the same plan
+
+[safety.floor.input_yield]   # needs the platform counters; off until the user trial has passed
+enabled = false
+quiet_ms = 700
+retry_ms = 150
+max_wait_ms = 1500
+
+[safety.floor.emergency_abort]   # double Escape stops the current request; off until the user trial
+enabled = false
+window_ms = 600
+
+[safety.floor.protected]
+enabled = true
+# apps, panes ("App: pane"), window_titles and extra_apps default to the list in
+# docs/design/safety-floor.md; set extra_apps = ["Figma"] to add yours.
+
+[safety.floor.proposals]     # extra confirmations, all off (user decision: only Wi-Fi off and airplane on ask)
+confirm_empty_trash = false
+confirm_send_message = false
+confirm_purchase = false
+confirm_payment_fields = false

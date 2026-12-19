@@ -35,7 +35,12 @@ impl To16kMono {
                     .map_err(|e| VoiceError::Audio(e.to_string()))?,
             )
         };
-        Ok(Self { channels, inner, pending: Vec::new(), chunk })
+        Ok(Self {
+            channels,
+            inner,
+            pending: Vec::new(),
+            chunk,
+        })
     }
 
     /// Feed interleaved input samples, get whatever 16 kHz mono samples are ready.
@@ -139,12 +144,19 @@ mod mic {
                     None,
                 ),
                 other => {
-                    return Err(VoiceError::Audio(format!("unsupported sample format {other}")))
+                    return Err(VoiceError::Audio(format!(
+                        "unsupported sample format {other}"
+                    )))
                 }
             }
             .map_err(|e| VoiceError::Audio(e.to_string()))?;
-            stream.play().map_err(|e| VoiceError::Audio(e.to_string()))?;
-            Ok(Self { _stream: stream, device_name: dev.id().map(|i| i.to_string()).unwrap_or_default() })
+            stream
+                .play()
+                .map_err(|e| VoiceError::Audio(e.to_string()))?;
+            Ok(Self {
+                _stream: stream,
+                device_name: dev.id().map(|i| i.to_string()).unwrap_or_default(),
+            })
         }
     }
 }

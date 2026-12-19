@@ -10,12 +10,24 @@
 //!   [`nf_core_types::CancelHub::trigger`]; the pipeline and the MCP client
 //!   then abort the running plan.
 
+//! * [`floor`] is the action-time floor: deterministic checks right before a `ui_*` call.
+//! * [`input`] tells the user's hands from our own synthetic input.
+
 mod describe;
+mod floor;
 mod gate;
+mod input;
 mod monitor;
 
 pub use describe::describe_call;
+pub use floor::{
+    codes, norm, Decided, Facts, Floor, Needs, PlanGuard, Reason, RequestText, Verdict,
+};
 pub use gate::{
     escalate, Answer, ConfirmPrompt, Confirmer, FixedConfirmer, Refusal, Review, SafetyGate,
+};
+pub use input::{
+    real_idle, spawn_abort_watch, AbortWatch, ActivityTracker, EscDetector, InputSource,
+    ScriptedInput, SyntheticSpan,
 };
 pub use monitor::{InputMonitor, MonitorHandle, NullMonitor};

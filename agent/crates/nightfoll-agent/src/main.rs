@@ -75,6 +75,23 @@ enum Command {
         #[arg(long)]
         require_grounder: bool,
     },
+    /// Listen on the microphone and run each spoken request (local Parakeet STT,
+    /// automatic end of turn; Ctrl-C quits). Built with `--features voice`.
+    #[cfg(feature = "voice")]
+    Listen {
+        /// Speech models directory holding the Parakeet folder and silero_vad.onnx.
+        #[arg(long, default_value = "~/nightfoll-data/voice/models")]
+        models: String,
+        /// Parakeet model folder inside `models`.
+        #[arg(long, default_value = "parakeet-v3-int8")]
+        stt_model: String,
+        /// Extra names to snap misheard words to, comma separated (installed apps are added).
+        #[arg(long, value_delimiter = ',')]
+        lexicon: Vec<String>,
+        /// Read speech from these WAV files instead of the microphone (testing).
+        #[arg(long)]
+        wav: Vec<PathBuf>,
+    },
     /// List the tools the planner is offered.
     Tools,
     /// Measure the core's own overhead (fast path, schema validation).
@@ -195,7 +212,15 @@ async fn main() -> Result<()> {
         let r = nightfoll_agent::check_hosts(&cfg, *require_grounder).await;
         std::process::exit(finish_check(&r, cli.json)?);
     }
+    let floor_cfg = cfg.safety.floor.clone();
     let agent = build_agent(&cli, cfg).await?;
+    // Physical-input yield and the double-Escape abort read passive OS counters (no event tap, no
+    // permission) and are off by default. Never installed with the mock executor.
+    let _abort_watch = if cli.mock {
+        None
+    } else {
+        install_input_guard(&agent, &floor_cfg)
+    };
     let result = dispatch(&cli, &agent).await;
     agent.shutdown().await;
     let code = result?;
@@ -203,6 +228,36 @@ async fn main() -> Result<()> {
         std::process::exit(code);
     }
     Ok(())
+}
+
+fn install_input_guard(
+    agent: &Agent,
+    floor: &nf_config::FloorConfig,
+) -> Option<nf_safety::AbortWatch> {
+    if !floor.enabled || !(floor.input_yield.enabled || floor.emergency_abort.enabled) {
+        return None;
+    }
+    let Some(source) = nf_input::system_source() else {
+        eprintln!(
+            "safety floor: no physical-input source on this platform, yield and abort are off"
+        );
+        return None;
+    };
+    let tracker = agent.input_tracker();
+    tracker.set_source(source);
+    if !floor.emergency_abort.enabled {
+        return None;
+    }
+    let w = nf_safety::spawn_abort_watch(
+        tracker,
+        agent.cancel_hub(),
+        std::time::Duration::from_millis(floor.emergency_abort.window_ms),
+        std::time::Duration::from_millis(25),
+    );
+    if w.is_none() {
+        eprintln!("safety floor: the input source cannot report key state, double Escape is off");
+    }
+    w
 }
 
 fn finish_check(r: &nightfoll_agent::CheckReport, json: bool) -> Result<i32> {
@@ -260,9 +315,162 @@ async fn dispatch(cli: &Cli, agent: &Agent) -> Result<i32> {
                 println!("{n}");
             }
         }
+        #[cfg(feature = "voice")]
+        Command::Listen {
+            models,
+            stt_model,
+            lexicon,
+            wav,
+        } => {
+            voice::listen(agent, models, stt_model, lexicon, wav, cli.json).await?;
+        }
         Command::Bench { .. } => {}
         #[cfg(feature = "mock")]
         Command::MockExec => {}
     }
     Ok(code)
+}
+
+#[cfg(feature = "voice")]
+mod voice {
+    //! Microphone -> VAD -> end of turn -> Parakeet -> agent, one request per final transcript.
+
+    use super::print_report;
+    use anyhow::{anyhow, Context, Result};
+    use nf_core_types::Transcript;
+    use nf_voice::audio::MicCapture;
+    use nf_voice::{Lexicon, Mode, ModelPaths, TranscriptSource, VoiceConfig, VoiceEngine};
+    use nightfoll_agent::Agent;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn expand_home(p: &str) -> PathBuf {
+        match (p.strip_prefix("~/"), std::env::var_os("HOME")) {
+            (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+            _ => PathBuf::from(p),
+        }
+    }
+
+    /// Display names of the apps in /Applications, /System/Applications and ~/Applications.
+    fn installed_app_names() -> Vec<String> {
+        let mut dirs = vec![
+            PathBuf::from("/Applications"),
+            PathBuf::from("/System/Applications"),
+        ];
+        if let Some(h) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(h).join("Applications"));
+        }
+        let mut out = Vec::new();
+        for d in dirs {
+            let Ok(rd) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if let Some(stem) = name.strip_suffix(".app") {
+                    out.push(stem.to_string());
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    pub async fn listen(
+        agent: &Agent,
+        models: &str,
+        stt_model: &str,
+        extra: &[String],
+        wavs: &[PathBuf],
+        json: bool,
+    ) -> Result<()> {
+        let paths = ModelPaths::with_model(expand_home(models), stt_model);
+        paths
+            .check()
+            .map_err(|e| anyhow!("speech models not found: {e}"))?;
+        let mut cfg = VoiceConfig::new(paths);
+        cfg.mode = Mode::Auto;
+        cfg.partial_interval_ms = 0;
+        let mut names = installed_app_names();
+        names.extend(extra.iter().filter(|s| !s.trim().is_empty()).cloned());
+        let engine = VoiceEngine::new(cfg)
+            .map_err(|e| anyhow!("cannot load speech models: {e}"))?
+            .with_lexicon(Lexicon::new(&names));
+        let (session, mut stream) = engine
+            .open()
+            .map_err(|e| anyhow!("cannot open voice session: {e}"))?;
+        let session = Arc::new(session);
+        let mut mic = None;
+        if wavs.is_empty() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let m = MicCapture::start(tx)
+                .map_err(|e| anyhow!("{e}"))
+                .context("cannot open the microphone (allow it for this terminal in System Settings, Privacy and Security, Microphone)")?;
+            eprintln!(
+                "listening on {} (local Parakeet, {} lexicon names). Speak a request; Ctrl-C quits.",
+                m.device_name,
+                names.len()
+            );
+            mic = Some(m);
+            let feeder = session.clone();
+            std::thread::spawn(move || {
+                for chunk in rx {
+                    if feeder.feed(&chunk).is_err() {
+                        break;
+                    }
+                }
+            });
+        } else {
+            let mut audio = Vec::new();
+            for w in wavs {
+                audio.extend(
+                    nf_voice::audio::load_wav_16k(w)
+                        .map_err(|e| anyhow!("cannot read {}: {e}", w.display()))?,
+                );
+                // Trailing silence so the turn detector closes each utterance.
+                audio.extend(std::iter::repeat_n(
+                    0.0f32,
+                    nf_voice::SAMPLE_RATE as usize * 3 / 2,
+                ));
+            }
+            eprintln!(
+                "reading {} WAV file(s) ({} lexicon names)",
+                wavs.len(),
+                names.len()
+            );
+            // The feeder owns the only handle: dropping it at the end flushes the last
+            // turn and ends the transcript stream.
+            let feeder = session;
+            std::thread::spawn(move || {
+                for chunk in audio.chunks(1600) {
+                    if feeder.feed(chunk).is_err() {
+                        return;
+                    }
+                }
+                drop(feeder);
+            });
+        }
+        loop {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => break,
+                t = stream.next() => {
+                    let Some(t) = t else { break };
+                    let text = t.text.trim();
+                    if !t.is_final || text.is_empty() {
+                        continue;
+                    }
+                    eprintln!("heard: \"{text}\" (speech end to text {} ms)", t.endpoint_wait_ms + t.latency_ms);
+                    let req = Transcript {
+                        text: text.to_string(),
+                        confidence: t.confidence,
+                        stt_latency_ms: Some(t.endpoint_wait_ms + t.latency_ms),
+                    };
+                    print_report(&agent.handle(req).await, json);
+                }
+            }
+        }
+        drop(mic);
+        Ok(())
+    }
 }

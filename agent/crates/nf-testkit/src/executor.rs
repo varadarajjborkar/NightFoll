@@ -40,6 +40,12 @@ pub struct MockState {
     pub pointer: Option<(i64, i64)>,
     /// One line per pointer gesture, for example `drag left e1 -> 40,50 mods=cmd`.
     pub gestures: Vec<String>,
+    /// Title of the front window, reported by `window_list` when set.
+    pub front_window_title: Option<String>,
+    /// The focused element is a password field (`AXSecureTextField` or `IsPassword`).
+    pub focused_secure: bool,
+    /// Every text typed by `ui_type`, in order.
+    pub typed: Vec<String>,
 }
 
 impl Default for MockState {
@@ -65,6 +71,9 @@ impl Default for MockState {
             playing: false,
             pointer: None,
             gestures: Vec::new(),
+            front_window_title: None,
+            focused_secure: false,
+            typed: Vec::new(),
         }
     }
 }
@@ -111,8 +120,14 @@ pub struct MockExecutor {
     cfg: Arc<MockConfig>,
     state: Arc<Mutex<MockState>>,
     calls: Arc<Mutex<Vec<ToolCall>>>,
+    metas: Arc<Mutex<Vec<Value>>>,
+    hook: Arc<Mutex<Option<CallHook>>>,
     call_counter: Arc<AtomicUsize>,
 }
+
+/// Runs at the start of every tool call with the tool name, how many calls of that name came
+/// before it, and the mutable fake state. Tests use it to change the world "between" calls.
+pub type CallHook = Arc<dyn Fn(&str, usize, &mut MockState) + Send + Sync>;
 
 impl Default for MockExecutor {
     fn default() -> Self {
@@ -133,6 +148,8 @@ impl MockExecutor {
             cfg: Arc::new(cfg),
             state: Arc::new(Mutex::new(MockState::default())),
             calls: Arc::new(Mutex::new(Vec::new())),
+            metas: Arc::new(Mutex::new(Vec::new())),
+            hook: Arc::new(Mutex::new(None)),
             call_counter: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -140,6 +157,22 @@ impl MockExecutor {
     /// Snapshot of the fake OS state.
     pub fn state(&self) -> MockState {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Change the fake state directly (a test setting the stage).
+    pub fn with_state(&self, f: impl FnOnce(&mut MockState)) {
+        f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    /// Install a hook that runs at the start of every tool call.
+    pub fn set_hook(&self, hook: CallHook) {
+        *self.hook.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    }
+
+    /// The `params._meta` of every call that reached a tool (`Null` when none was sent), in the
+    /// same order as [`MockExecutor::calls`].
+    pub fn metas(&self) -> Vec<Value> {
+        self.metas.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Every `tools/call` received that reached a tool, in order.
@@ -271,13 +304,33 @@ impl MockExecutor {
                 name: name.clone(),
                 arguments: args.clone(),
             });
+        let meta = params.get("_meta").cloned().unwrap_or(Value::Null);
+        self.metas
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(meta.clone());
+        let before = self
+            .calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|c| c.name == name)
+            .count()
+            - 1;
+        if let Some(h) = self.hook.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            h(
+                &name,
+                before,
+                &mut self.state.lock().unwrap_or_else(|e| e.into_inner()),
+            );
+        }
         if let Some(d) = self.cfg.delays.get(&name) {
             tokio::time::sleep(*d).await;
         }
         let mut outcome = if self.cfg.dry_run && !self.is_read_only(&name) {
             ToolOutcome::success(format!("Dry run: would run {name}"))
         } else {
-            self.run_tool(&name, &args)
+            self.run_tool(&name, &args, &meta)
         };
         if self.cfg.dry_run {
             outcome.data.insert("dry_run".into(), json!(true));
@@ -297,7 +350,7 @@ impl MockExecutor {
         name.contains("_get_") || name.ends_with("_list") || name == "app_list_running"
     }
 
-    fn run_tool(&self, name: &str, a: &Value) -> ToolOutcome {
+    fn run_tool(&self, name: &str, a: &Value, meta: &Value) -> ToolOutcome {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let int = |k: &str| a.get(k).and_then(Value::as_i64);
         let string = |k: &str| a.get(k).and_then(Value::as_str).map(str::to_string);
@@ -568,6 +621,48 @@ impl MockExecutor {
             "media_play_pause" => {
                 s.playing = !s.playing;
                 ToolOutcome::success(if s.playing { "Playing" } else { "Paused" })
+            }
+            "window_list" => {
+                let title = s.front_window_title.clone();
+                let app = string("app").unwrap_or_default();
+                let front = s.running.first().cloned().unwrap_or_default();
+                let windows: Vec<Value> = match title {
+                    Some(t) if app.eq_ignore_ascii_case(&front) => {
+                        vec![json!({"title": t, "focused": true})]
+                    }
+                    _ => Vec::new(),
+                };
+                data(
+                    ToolOutcome::success(format!("{} windows", windows.len())),
+                    "windows",
+                    json!(windows),
+                )
+            }
+            "ui_type" => {
+                // The executor guard: a password field refuses typing unless the agent said, out
+                // of band, that this request asked for it.
+                let allowed = meta
+                    .get("nightfoll/allow_secure")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if s.focused_secure && !allowed {
+                    return data(
+                        ToolOutcome::failure(
+                            ErrorCode::PermissionDenied,
+                            "floor.secure_field: the focused field is a password field",
+                        ),
+                        "reason_code",
+                        json!("floor.secure_field"),
+                    );
+                }
+                match string("text") {
+                    Some(t) => {
+                        let n = t.chars().count();
+                        s.typed.push(t);
+                        ToolOutcome::success(format!("Typed {n} characters"))
+                    }
+                    None => bad("text required"),
+                }
             }
             "ui_click" | "ui_move" | "ui_drag" | "ui_scroll" | "ui_key" => {
                 pointer_tool(&mut s, name, a)

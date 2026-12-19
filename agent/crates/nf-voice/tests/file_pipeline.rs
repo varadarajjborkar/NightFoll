@@ -31,7 +31,9 @@ async fn collect(mut s: nf_voice::TranscriptStream) -> Vec<nf_voice::Transcript>
 
 #[tokio::test]
 async fn push_to_talk_gives_one_final() {
-    let Some(e) = engine(Mode::PushToTalk) else { return };
+    let Some(e) = engine(Mode::PushToTalk) else {
+        return;
+    };
     let wav = data().join("commands/cmd000.wav"); // "open Chrome"
     if !wav.exists() {
         return;
@@ -47,7 +49,11 @@ async fn push_to_talk_gives_one_final() {
     let all = collect(stream).await;
     let finals: Vec<_> = all.iter().filter(|t| t.is_final).collect();
     assert_eq!(finals.len(), 1);
-    assert!(finals[0].text.to_lowercase().contains("open"), "got {:?}", finals[0].text);
+    assert!(
+        finals[0].text.to_lowercase().contains("open"),
+        "got {:?}",
+        finals[0].text
+    );
 }
 
 #[tokio::test]
@@ -73,7 +79,9 @@ async fn auto_mode_endpoints_on_silence() {
 
 #[tokio::test]
 async fn silence_only_yields_empty_final_on_release() {
-    let Some(e) = engine(Mode::PushToTalk) else { return };
+    let Some(e) = engine(Mode::PushToTalk) else {
+        return;
+    };
     let (s, stream) = e.open().unwrap();
     s.start_turn().unwrap();
     s.feed(&vec![0.0f32; 16000]).unwrap();

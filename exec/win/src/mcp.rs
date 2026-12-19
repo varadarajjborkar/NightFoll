@@ -129,7 +129,8 @@ impl Server {
         let started = std::time::Instant::now();
         let outcome = match schema::validate(&args, &def.input_schema) {
             Err(m) => Err(ToolError::failed(format!("invalid arguments for {name}: {m}"))),
-            Ok(norm) => {
+            Ok(mut norm) => {
+                crate::secure::apply_meta(params, &mut norm);
                 let dry = crate::tools::dry_run();
                 let res = if dry && !crate::tools::is_read_only(name) {
                     Ok(Out::new(format!("Dry run: would run {name}."))

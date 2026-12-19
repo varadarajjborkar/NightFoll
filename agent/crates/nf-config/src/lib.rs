@@ -240,6 +240,8 @@ pub struct SafetyConfig {
     pub blocked_tools: Vec<String>,
     /// Seconds to wait for a confirmation answer.
     pub confirm_timeout_s: u64,
+    /// Action-time safety floor (deterministic checks right before a pointer or typing action).
+    pub floor: FloorConfig,
 }
 
 impl Default for SafetyConfig {
@@ -249,8 +251,192 @@ impl Default for SafetyConfig {
             max_calls_per_request: 6,
             blocked_tools: Vec::new(),
             confirm_timeout_s: 15,
+            floor: FloorConfig::default(),
         }
     }
+}
+
+/// Action-time safety floor. It only looks at the `ui_*` tools (pointer and typing) and never
+/// adds a confirmation prompt unless a `proposals` switch is turned on by the user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FloorConfig {
+    /// Master switch.
+    pub enabled: bool,
+    /// Refuse typing into a password field unless the request asks to enter a password.
+    pub secure_field: bool,
+    /// Re-read the context and re-plan once when the front app or window changed between the
+    /// decision and the action.
+    pub target_drift: bool,
+    /// Also compare window titles for the drift check (not for browsers, whose titles change).
+    pub drift_window_title: bool,
+    /// Minimum milliseconds between two synthetic clicks or drags (0 turns pacing off).
+    pub click_pacing_ms: u64,
+    /// Drop an identical click or non-repeatable hotkey issued twice in a row in one plan.
+    pub dedup: bool,
+    /// Pause while the user is using the mouse or keyboard.
+    pub input_yield: InputYieldConfig,
+    /// Emergency abort chord (double Escape).
+    pub emergency_abort: EmergencyAbortConfig,
+    /// Apps and panes where clicks and typing are refused unless the request names them.
+    pub protected: ProtectedConfig,
+    /// Extra confirmations the user may switch on. All off by default.
+    pub proposals: ProposalsConfig,
+}
+
+impl Default for FloorConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            secure_field: true,
+            target_drift: true,
+            drift_window_title: true,
+            click_pacing_ms: 120,
+            dedup: true,
+            input_yield: InputYieldConfig::default(),
+            emergency_abort: EmergencyAbortConfig::default(),
+            protected: ProtectedConfig::default(),
+            proposals: ProposalsConfig::default(),
+        }
+    }
+}
+
+/// Physical-input yield: wait while the user touches the mouse or keyboard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InputYieldConfig {
+    /// Needs a real input source on the platform; off until the user trial has passed.
+    pub enabled: bool,
+    /// The user counts as active when the last real input is younger than this.
+    pub quiet_ms: u64,
+    /// Time between two re-checks while waiting.
+    pub retry_ms: u64,
+    /// Give up (refuse the action) after waiting this long in total.
+    pub max_wait_ms: u64,
+}
+
+impl Default for InputYieldConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            quiet_ms: 700,
+            retry_ms: 150,
+            max_wait_ms: 1500,
+        }
+    }
+}
+
+/// Emergency abort: pressing Escape twice quickly stops the current request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmergencyAbortConfig {
+    /// Needs a real key-state source on the platform; off until the user trial has passed.
+    pub enabled: bool,
+    /// Largest gap between the two presses.
+    pub window_ms: u64,
+}
+
+impl Default for EmergencyAbortConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            window_ms: 600,
+        }
+    }
+}
+
+/// Protected surfaces. Names match case-insensitively on whole words.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProtectedConfig {
+    /// Switch for the whole list.
+    pub enabled: bool,
+    /// Front apps (password managers, terminals, authentication helpers).
+    pub apps: Vec<String>,
+    /// `"App: pane"` entries, refused when the front app matches `App` and the window title
+    /// contains `pane`.
+    pub panes: Vec<String>,
+    /// Window titles of authentication prompts in any app.
+    pub window_titles: Vec<String>,
+    /// More entries added by the user, same syntax as `apps`.
+    pub extra_apps: Vec<String>,
+}
+
+impl Default for ProtectedConfig {
+    fn default() -> Self {
+        let v = |xs: &[&str]| xs.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        Self {
+            enabled: true,
+            apps: v(&[
+                // password managers and credential stores
+                "1Password",
+                "Bitwarden",
+                "KeePass",
+                "KeePassXC",
+                "Dashlane",
+                "LastPass",
+                "Enpass",
+                "NordPass",
+                "Proton Pass",
+                "Keeper",
+                "Keychain Access",
+                "Passwords",
+                "Credential Manager",
+                "Windows Security",
+                // terminals, where a click or typed line can run commands (sudo)
+                "Terminal",
+                "iTerm",
+                "iTerm2",
+                "Ghostty",
+                "Warp",
+                "Alacritty",
+                "kitty",
+                "WezTerm",
+                "Windows Terminal",
+                "Command Prompt",
+                "PowerShell",
+                "pwsh",
+                "cmd",
+                // system authentication helpers (admin password, UAC)
+                "SecurityAgent",
+                "coreautha",
+                "Consent UI",
+                "CredentialUIBroker",
+                "NightFoll",
+            ]),
+            panes: v(&[
+                "System Settings: Privacy & Security",
+                "System Settings: Touch ID & Password",
+                "System Settings: Users & Groups",
+                "System Preferences: Security & Privacy",
+                "Settings: Privacy & security",
+                "Settings: Accounts",
+            ]),
+            window_titles: v(&[
+                "Authentication Required",
+                "User Account Control",
+                "Administrator Name and Password",
+                "Enter your password",
+                "Enter administrator",
+            ]),
+            extra_apps: Vec::new(),
+        }
+    }
+}
+
+/// Confirmation prompts the user may add. Every switch is off by default (user decision: only
+/// Wi-Fi off and airplane mode on ask).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProposalsConfig {
+    /// Before emptying the Trash or Recycle Bin.
+    pub confirm_empty_trash: bool,
+    /// Before sending a message or an email.
+    pub confirm_send_message: bool,
+    /// Before a purchase or payment.
+    pub confirm_purchase: bool,
+    /// Before typing into a payment field of a web form.
+    pub confirm_payment_fields: bool,
 }
 
 /// Fast path settings.
@@ -506,6 +692,22 @@ impl Config {
         if self.safety.confirm_timeout_s == 0 || self.safety.confirm_timeout_s > 300 {
             errs.push("safety.confirm_timeout_s must be within 1..=300".into());
         }
+        let f = &self.safety.floor;
+        if f.click_pacing_ms > 5000 {
+            errs.push("safety.floor.click_pacing_ms must be at most 5000".into());
+        }
+        if f.input_yield.quiet_ms == 0 || f.input_yield.quiet_ms > 10_000 {
+            errs.push("safety.floor.input_yield.quiet_ms must be within 1..=10000".into());
+        }
+        if f.input_yield.retry_ms == 0 || f.input_yield.max_wait_ms > 30_000 {
+            errs.push(
+                "safety.floor.input_yield retry_ms must be above 0 and max_wait_ms at most 30000"
+                    .into(),
+            );
+        }
+        if f.emergency_abort.window_ms == 0 || f.emergency_abort.window_ms > 5000 {
+            errs.push("safety.floor.emergency_abort.window_ms must be within 1..=5000".into());
+        }
         if self.fastpath.default_step == 0 || self.fastpath.default_step > 50 {
             errs.push("fastpath.default_step must be within 1..=50".into());
         }
@@ -608,6 +810,54 @@ mod tests {
         assert_eq!(c.planner.max_tokens, PlannerConfig::default().max_tokens);
         assert_eq!(c.safety.confirm_policy, ConfirmPolicy::Deny);
         c.validate().unwrap();
+    }
+
+    #[test]
+    fn floor_defaults_add_no_confirmation_and_keep_real_input_off() {
+        let f = Config::default().safety.floor;
+        assert!(f.enabled && f.secure_field && f.target_drift && f.dedup);
+        assert_eq!(f.click_pacing_ms, 120);
+        // the user's decision: no new prompt by default
+        assert_eq!(f.proposals, ProposalsConfig::default());
+        assert!(!f.proposals.confirm_empty_trash);
+        assert!(!f.proposals.confirm_send_message);
+        assert!(!f.proposals.confirm_purchase);
+        assert!(!f.proposals.confirm_payment_fields);
+        // OS input counters stay off until the user trial
+        assert!(!f.input_yield.enabled);
+        assert!(!f.emergency_abort.enabled);
+        assert!(f.protected.apps.iter().any(|a| a == "Keychain Access"));
+        assert!(f.protected.apps.iter().any(|a| a == "Terminal"));
+        assert!(f
+            .protected
+            .panes
+            .iter()
+            .any(|p| p.contains("Privacy & Security")));
+    }
+
+    #[test]
+    fn floor_toml_overrides_and_validates() {
+        let c = Config::from_toml(
+            r#"
+            [safety.floor]
+            click_pacing_ms = 300
+            [safety.floor.input_yield]
+            enabled = true
+            [safety.floor.proposals]
+            confirm_send_message = true
+            "#,
+            "t",
+        )
+        .unwrap();
+        assert_eq!(c.safety.floor.click_pacing_ms, 300);
+        assert!(c.safety.floor.input_yield.enabled);
+        assert_eq!(c.safety.floor.input_yield.quiet_ms, 700);
+        assert!(c.safety.floor.proposals.confirm_send_message);
+        assert!(!c.safety.floor.proposals.confirm_purchase);
+        c.validate().unwrap();
+        let mut bad = c.clone();
+        bad.safety.floor.click_pacing_ms = 60_000;
+        assert!(bad.validate().is_err());
     }
 
     #[test]

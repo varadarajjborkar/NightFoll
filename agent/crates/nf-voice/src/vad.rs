@@ -27,8 +27,12 @@ impl Vad {
         };
         c.sample_rate = SAMPLE_RATE as i32;
         c.num_threads = 1;
-        let det = VoiceActivityDetector::create(&c, 30.0).ok_or(VoiceError::ModelLoad("silero vad"))?;
-        Ok(Self { det, carry: Vec::new() })
+        let det =
+            VoiceActivityDetector::create(&c, 30.0).ok_or(VoiceError::ModelLoad("silero vad"))?;
+        Ok(Self {
+            det,
+            carry: Vec::new(),
+        })
     }
 
     /// Feed samples. Returns, for each completed 32 ms window, whether speech is active.

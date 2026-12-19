@@ -1,0 +1,19 @@
+[package]
+name = "nf-input"
+description = "Passive physical-input sources (idle time, Escape key state) for the safety floor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nf-safety.workspace = true
+
+# This crate holds the only operating system calls of the floor, so it cannot forbid unsafe code
+# like the workspace does. Every call is read-only: no event is posted, nothing is shown.
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

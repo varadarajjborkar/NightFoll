@@ -75,3 +75,7 @@ Reviewed and left `safe` (listed for the coordinator to overrule):
 - `ui_drag`: a drag onto the Trash, Recycle Bin or a delete target deletes files. The agent cannot know the target. Candidate: the executor resolves `to_ref` and refuses (`failed`, naming the target) when its label is Trash or Recycle Bin unless the plan was confirmed; that needs a protocol for passing the confirmation to the executor, so it is not applied.
 - `ui_key` with `hold_ms` on `backspace` or `delete`: the key does not auto-repeat, so a hold cannot delete more than one character.
 - New `ui_move`, `ui_click` modifiers and holds, `ui_scroll` at a point: safe, they only point or press and release.
+
+## Out-of-band request metadata (not part of the tool contract)
+
+The agent may send `params._meta` with a `tools/call`. It is not a tool argument, so it is absent from every schema and from the planner prompt, and executors that ignore it behave as before. In use: `nightfoll/allow_secure: true` on `ui_type` and `ui_key` when the user's request explicitly asks to enter a password (see `docs/design/safety-floor.md`).

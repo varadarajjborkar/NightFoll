@@ -3,6 +3,7 @@
 pub mod mcp;
 pub mod result;
 pub mod schema;
+pub mod secure;
 pub mod spec;
 pub mod tools;
 pub mod util;

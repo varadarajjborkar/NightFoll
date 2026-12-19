@@ -42,7 +42,13 @@ impl ModelPaths {
     }
 
     pub fn check(&self) -> Result<()> {
-        for p in [&self.encoder, &self.decoder, &self.joiner, &self.tokens, &self.silero_vad] {
+        for p in [
+            &self.encoder,
+            &self.decoder,
+            &self.joiner,
+            &self.tokens,
+            &self.silero_vad,
+        ] {
             if !p.exists() {
                 return Err(VoiceError::MissingModel(p.clone()));
             }

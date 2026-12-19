@@ -5,9 +5,6 @@ edition = "2021"
 description = "NightFoll speech input: mic capture, VAD, end of turn, streaming STT"
 license = "MIT"
 
-# Standalone for now; the integrator adds this crate to the agent workspace.
-[workspace]
-
 [features]
 default = ["mic"]
 # Microphone capture through cpal. Disable for file-driven use and tests.

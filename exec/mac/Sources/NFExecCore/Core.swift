@@ -88,9 +88,13 @@ public struct Args: Sendable {
     public let raw: [String: Value]
     /// True in dry-run mode: tools resolve and validate for real, then report instead of acting.
     public let dry: Bool
-    public init(_ raw: [String: Value]?, dry: Bool = false) {
+    /// The agent said, out of band (MCP `_meta`, never a tool argument), that this request asked to
+    /// enter a password, so typing into a secure field is allowed. See SecureField.swift.
+    public let allowSecure: Bool
+    public init(_ raw: [String: Value]?, dry: Bool = false, allowSecure: Bool = false) {
         self.raw = raw ?? [:]
         self.dry = dry
+        self.allowSecure = allowSecure
     }
 
     /// Result for a state-changing tool in dry-run mode.

@@ -38,13 +38,21 @@ pub struct VoiceEngine {
 impl VoiceEngine {
     pub fn new(cfg: VoiceConfig) -> Result<Self> {
         let rec: Arc<dyn SttBackend> = Arc::new(Recognizer::new(&cfg)?);
-        Ok(Self { cfg, rec, lexicon: None })
+        Ok(Self {
+            cfg,
+            rec,
+            lexicon: None,
+        })
     }
 
     /// Use another backend (for example [`crate::stt::HttpBackend`]); VAD and turn logic
     /// still come from `cfg`, but the sherpa model files are not loaded.
     pub fn with_backend(cfg: VoiceConfig, backend: Arc<dyn SttBackend>) -> Self {
-        Self { cfg, rec: backend, lexicon: None }
+        Self {
+            cfg,
+            rec: backend,
+            lexicon: None,
+        }
     }
 
     /// Bias transcripts toward a vocabulary (installed app names, settings panes).
@@ -58,12 +66,24 @@ impl VoiceEngine {
         let vad = Vad::new(&self.cfg)?;
         let (tx, rx) = mpsc::channel();
         let (otx, orx) = unbounded_channel();
-        let worker = Worker::new(self.cfg.clone(), self.rec.clone(), self.lexicon.clone(), vad, otx);
+        let worker = Worker::new(
+            self.cfg.clone(),
+            self.rec.clone(),
+            self.lexicon.clone(),
+            vad,
+            otx,
+        );
         let handle = std::thread::Builder::new()
             .name("nf-voice-worker".into())
             .spawn(move || worker.run(rx))
             .map_err(|e| VoiceError::Audio(e.to_string()))?;
-        Ok((Session { tx, handle: Some(handle) }, TranscriptStream { rx: orx }))
+        Ok((
+            Session {
+                tx,
+                handle: Some(handle),
+            },
+            TranscriptStream { rx: orx },
+        ))
     }
 }
 
@@ -76,7 +96,9 @@ pub struct Session {
 impl Session {
     /// Push 16 kHz mono samples (any chunk size).
     pub fn feed(&self, samples: &[f32]) -> Result<()> {
-        self.tx.send(Cmd::Audio(samples.to_vec())).map_err(|_| VoiceError::Closed)
+        self.tx
+            .send(Cmd::Audio(samples.to_vec()))
+            .map_err(|_| VoiceError::Closed)
     }
 
     /// Push-to-talk: key down. The last `preroll_ms` of audio already fed is included.
@@ -135,12 +157,32 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(cfg: VoiceConfig, rec: Arc<dyn SttBackend>, lex: Option<Arc<Lexicon>>, vad: Vad, out: UnboundedSender<Transcript>) -> Self {
+    fn new(
+        cfg: VoiceConfig,
+        rec: Arc<dyn SttBackend>,
+        lex: Option<Arc<Lexicon>>,
+        vad: Vad,
+        out: UnboundedSender<Transcript>,
+    ) -> Self {
         let turns = TurnDetector::new(&cfg);
         Self {
-            cfg, rec, lex, vad, turns, out, pos: 0, ring: VecDeque::new(), buf: Vec::new(),
-            active: false, turn: 0, turn_start_pos: 0, last_speech_pos: 0, heard_speech: false,
-            last_partial_len: 0, last_partial: None, speech_since_partial: false,
+            cfg,
+            rec,
+            lex,
+            vad,
+            turns,
+            out,
+            pos: 0,
+            ring: VecDeque::new(),
+            buf: Vec::new(),
+            active: false,
+            turn: 0,
+            turn_start_pos: 0,
+            last_speech_pos: 0,
+            heard_speech: false,
+            last_partial_len: 0,
+            last_partial: None,
+            speech_since_partial: false,
         }
     }
 
@@ -257,7 +299,11 @@ impl Worker {
         }
         if self.cfg.mode == Mode::Auto && self.heard_speech {
             let silence_ms = (self.pos - self.last_speech_pos) / MS as u64;
-            let text = self.last_partial.as_ref().map(|d| d.text.as_str()).unwrap_or("");
+            let text = self
+                .last_partial
+                .as_ref()
+                .map(|d| d.text.as_str())
+                .unwrap_or("");
             let need = self.turns.required_silence_ms(text);
             let too_long = self.buf.len() as f32 > self.cfg.max_turn_secs * SAMPLE_RATE as f32;
             if silence_ms >= need || too_long {
@@ -282,8 +328,15 @@ impl Worker {
         self.last_partial_len = self.buf.len();
         self.speech_since_partial = false;
         let text = self.post(&d.text);
-        let changed = self.last_partial.as_ref().map(|p| p.text != text).unwrap_or(true);
-        self.last_partial = Some(Decoded { text: text.clone(), confidence: d.confidence });
+        let changed = self
+            .last_partial
+            .as_ref()
+            .map(|p| p.text != text)
+            .unwrap_or(true);
+        self.last_partial = Some(Decoded {
+            text: text.clone(),
+            confidence: d.confidence,
+        });
         if changed && !text.is_empty() {
             self.emit(false, text, d.confidence, took, 0);
         }
@@ -292,13 +345,17 @@ impl Worker {
     fn finalize(&mut self, eos: Instant, waited_ms: u64) {
         let (text, conf) = if !self.heard_speech {
             (String::new(), None)
-        } else if !self.speech_since_partial && self.last_partial.is_some() && self.last_partial_len > 0 {
+        } else if !self.speech_since_partial
+            && self.last_partial.is_some()
+            && self.last_partial_len > 0
+        {
             // No new speech since the last decode: its result already covers the utterance.
             let p = self.last_partial.take().unwrap();
             (p.text, p.confidence)
         } else {
             // Trim trailing silence (keep 200 ms after the last speech frame).
-            let keep_to = ((self.last_speech_pos - self.turn_start_pos) as usize + 200 * MS).min(self.buf.len());
+            let keep_to = ((self.last_speech_pos - self.turn_start_pos) as usize + 200 * MS)
+                .min(self.buf.len());
             let d = self.rec.transcribe(&self.buf[..keep_to]);
             (self.post(&d.text), d.confidence)
         };
@@ -314,12 +371,30 @@ impl Worker {
         }
     }
 
-    fn emit(&self, is_final: bool, text: String, confidence: Option<f32>, latency_ms: u64, endpoint_wait_ms: u64) {
+    fn emit(
+        &self,
+        is_final: bool,
+        text: String,
+        confidence: Option<f32>,
+        latency_ms: u64,
+        endpoint_wait_ms: u64,
+    ) {
         let start_ms = self.turn_start_pos / MS as u64;
-        let end_ms = if is_final { self.last_speech_pos / MS as u64 } else { self.pos / MS as u64 };
+        let end_ms = if is_final {
+            self.last_speech_pos / MS as u64
+        } else {
+            self.pos / MS as u64
+        };
         let _ = self.out.send(Transcript {
-            turn: self.turn, text, is_final, start_ms, end_ms, latency_ms, endpoint_wait_ms,
-            confidence, emitted_at: Instant::now(),
+            turn: self.turn,
+            text,
+            is_final,
+            start_ms,
+            end_ms,
+            latency_ms,
+            endpoint_wait_ms,
+            confidence,
+            emitted_at: Instant::now(),
         });
     }
 }

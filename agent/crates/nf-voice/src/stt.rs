@@ -46,7 +46,10 @@ impl Recognizer {
 
     fn run(&self, samples: &[f32]) -> Decoded {
         if samples.len() < (SAMPLE_RATE as usize) / 10 {
-            return Decoded { text: String::new(), confidence: None };
+            return Decoded {
+                text: String::new(),
+                confidence: None,
+            };
         }
         let stream = self.inner.create_stream();
         stream.accept_waveform(SAMPLE_RATE as i32, samples);
@@ -59,9 +62,15 @@ impl Recognizer {
                     let mean = r.ys_log_probs.iter().sum::<f32>() / r.ys_log_probs.len() as f32;
                     Some(mean.exp())
                 };
-                Decoded { text: r.text.trim().to_string(), confidence }
+                Decoded {
+                    text: r.text.trim().to_string(),
+                    confidence,
+                }
             }
-            None => Decoded { text: String::new(), confidence: None },
+            None => Decoded {
+                text: String::new(),
+                confidence: None,
+            },
         }
     }
 }
@@ -85,12 +94,16 @@ pub struct HttpBackend {
 
 impl HttpBackend {
     pub fn new(base_url: &str) -> Result<Self> {
-        let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(20)).build();
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(20))
+            .build();
         let url = format!("{}/transcribe", base_url.trim_end_matches('/'));
         agent
             .get(&format!("{}/health", base_url.trim_end_matches('/')))
             .call()
-            .map_err(|e| VoiceError::Audio(format!("stt sidecar not reachable at {base_url}: {e}")))?;
+            .map_err(|e| {
+                VoiceError::Audio(format!("stt sidecar not reachable at {base_url}: {e}"))
+            })?;
         Ok(Self { url, agent })
     }
 }
@@ -98,7 +111,10 @@ impl HttpBackend {
 impl SttBackend for HttpBackend {
     fn transcribe(&self, samples: &[f32]) -> Decoded {
         if samples.len() < (SAMPLE_RATE as usize) / 10 {
-            return Decoded { text: String::new(), confidence: None };
+            return Decoded {
+                text: String::new(),
+                confidence: None,
+            };
         }
         let mut body = Vec::with_capacity(samples.len() * 4);
         for s in samples {
@@ -113,7 +129,10 @@ impl SttBackend for HttpBackend {
             .and_then(|r| r.into_json::<serde_json::Value>().ok())
             .and_then(|v| v["text"].as_str().map(|t| t.trim().to_string()))
             .unwrap_or_default();
-        Decoded { text, confidence: None }
+        Decoded {
+            text,
+            confidence: None,
+        }
     }
     fn name(&self) -> &str {
         "http sidecar"

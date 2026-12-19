@@ -1,5 +1,5 @@
 use crate::context::{self, ContextCache, Rich};
-use crate::report::{ExecutedCall, PlannerInfo, RequestReport, Route};
+use crate::report::{ExecutedCall, FloorAction, FloorEvent, PlannerInfo, RequestReport, Route};
 use anyhow::{anyhow, Context, Result};
 use nf_config::Config;
 use nf_core_types::ContextSnapshot;
@@ -17,7 +17,10 @@ use nf_mcp::{
 use nf_planner::{
     ChatClient, PlanContext, PlanRequest, Planner, PriorStep, RecentAction, ToolSet, ToolSetOptions,
 };
-use nf_safety::{Confirmer, SafetyGate};
+use nf_safety::{
+    ActivityTracker, Answer, ConfirmPrompt, Confirmer, Decided, Facts, Floor, Needs, PlanGuard,
+    Reason, SafetyGate, Verdict,
+};
 use nf_telemetry::Trace;
 use serde_json::json;
 use std::collections::HashSet;
@@ -51,6 +54,30 @@ pub struct AgentOptions {
     pub confirmer: Arc<dyn Confirmer>,
 }
 
+/// `haystack` with every occurrence of `secret` replaced (whole words only for short secrets).
+fn scrub(haystack: &str, secret: &str) -> String {
+    if secret.is_empty() {
+        return haystack.to_string();
+    }
+    if secret.chars().count() >= 4 {
+        return haystack.replace(secret, "[redacted]");
+    }
+    haystack
+        .split(' ')
+        .map(|w| if w == secret { "[redacted]" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What the floor decided for one call.
+enum Gate {
+    Run,
+    Skip,
+    Cancelled,
+    Replan(Reason),
+    Refuse(Reason),
+}
+
 /// The request pipeline.
 pub struct Agent {
     cfg: Config,
@@ -60,6 +87,9 @@ pub struct Agent {
     fast: FastPath,
     planner: Planner,
     gate: SafetyGate,
+    floor: Floor,
+    tracker: Arc<ActivityTracker>,
+    decided: Mutex<Decided>,
     confirmer: Arc<dyn Confirmer>,
     hub: CancelHub,
     context: Mutex<PlanContext>,
@@ -168,6 +198,9 @@ impl Agent {
             });
         Ok(Self {
             gate: SafetyGate::new(cfg.safety.clone()).with_catalog(&catalog),
+            floor: Floor::new(cfg.safety.floor.clone()),
+            tracker: Arc::new(ActivityTracker::new()),
+            decided: Mutex::new(Decided::default()),
             context: Mutex::new(PlanContext::new(opts.platform)),
             ctx_cache: ContextCache::default(),
             installed,
@@ -187,6 +220,11 @@ impl Agent {
     /// Hand this to the physical-input monitor.
     pub fn cancel_hub(&self) -> CancelHub {
         self.hub.clone()
+    }
+
+    /// Where the physical-input source goes (and where the double-Escape watch reads from).
+    pub fn input_tracker(&self) -> Arc<ActivityTracker> {
+        self.tracker.clone()
     }
 
     /// The planner (health checks, tool list).
@@ -248,6 +286,7 @@ impl Agent {
             timeout: Some(Duration::from_millis(ms)),
             cancel: Some(cancel.clone()),
             retry_after_crash: true,
+            meta: None,
         }
     }
 
@@ -398,6 +437,7 @@ impl Agent {
             decision = self.fast.decide(&tr.text, &fctx);
             g.finish();
         }
+        self.set_decided(&fctx);
         let (calls, route) = match decision {
             Decision::Match(m) => {
                 rep.rules = m.rules.iter().map(|r| r.to_string()).collect();
@@ -424,7 +464,7 @@ impl Agent {
         };
         rep.route = route;
         let steps = self
-            .authorize_and_run(calls, trace, cancel, rep, started)
+            .authorize_and_run(calls, &tr.text, true, trace, cancel, rep, started)
             .await;
         if rep.route == Route::Cancelled || rep.route == Route::Refused {
             return;
@@ -445,7 +485,7 @@ impl Agent {
             match self.plan(tr, trace, cancel, rep, &steps).await {
                 Ok(Some(calls)) => {
                     let retry = self
-                        .authorize_and_run(calls, trace, cancel, rep, started)
+                        .authorize_and_run(calls, &tr.text, false, trace, cancel, rep, started)
                         .await;
                     self.remember(&retry);
                     self.finish_message(rep);
@@ -492,6 +532,7 @@ impl Agent {
             g.finish();
             snap
         };
+        self.set_decided(&snap);
         let ctx = {
             let mut c = self.context.lock().unwrap_or_else(|e| e.into_inner());
             c.frontmost_app = snap.frontmost_app.clone();
@@ -536,9 +577,12 @@ impl Agent {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn authorize_and_run(
         &self,
         calls: Vec<ToolCall>,
+        request: &str,
+        may_replan: bool,
         trace: &Trace,
         cancel: &CancelToken,
         rep: &mut RequestReport,
@@ -577,16 +621,64 @@ impl Agent {
         }
         let g = trace.stage("executor");
         let mut steps = Vec::new();
+        let decided = self
+            .decided
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut guard = self.floor.plan(request, decided);
         for call in run {
             if cancel.is_cancelled() {
                 rep.route = Route::Cancelled;
                 break;
+            }
+            match self
+                .floor_gate(&mut guard, &call, may_replan, cancel, rep)
+                .await
+            {
+                Gate::Run => {}
+                Gate::Skip => continue,
+                Gate::Cancelled => {
+                    rep.route = Route::Cancelled;
+                    break;
+                }
+                Gate::Replan(why) => {
+                    // Read the front app and window again so the planner sees what is there now.
+                    self.refresh_context().await;
+                    steps.push(PriorStep {
+                        call: call.clone(),
+                        outcome: nf_core_types::ToolOutcome::failure(
+                            ErrorCode::Failed,
+                            format!(
+                                "not run, {} ({}); the screen context was read again",
+                                why.message, why.code
+                            ),
+                        ),
+                    });
+                    break;
+                }
+                Gate::Refuse(why) => {
+                    rep.refusals.push(format!(
+                        "{}: {} ({})",
+                        Self::describe_logged(&guard, &call),
+                        why.message,
+                        why.code
+                    ));
+                    if rep.calls.is_empty() {
+                        rep.route = Route::Refused;
+                        rep.message = format!("I did not do that: {} ({}).", why.message, why.code);
+                    }
+                    break;
+                }
             }
             if rep.first_action_ms.is_none() {
                 rep.first_action_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
             }
             let t = Instant::now();
             let idem = self.catalog.get(&call.name).is_some_and(|s| s.idempotent);
+            let meta = matches!(call.name.as_str(), "ui_type" | "ui_key")
+                .then(|| json!({"nightfoll/allow_secure": guard.allow_secure()}));
+            self.tracker.begin_synthetic();
             let res = self
                 .mcp
                 .call_tool(
@@ -596,15 +688,40 @@ impl Agent {
                         timeout: None,
                         cancel: Some(cancel.clone()),
                         retry_after_crash: idem,
+                        meta,
                     },
                 )
                 .await;
+            self.tracker.end_synthetic();
+            guard.after_run(&call, Instant::now());
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             match res {
                 Ok(outcome) => {
+                    let mut secure_refused = false;
+                    if !outcome.ok {
+                        if let Some(why) = PlanGuard::executor_reason(&outcome.summary) {
+                            guard.note_secure_hit();
+                            secure_refused = true;
+                            self.floor_event(rep, &why, FloorAction::Refused, &call.name);
+                            rep.refusals.push(format!(
+                                "{}: {} ({})",
+                                Self::describe_logged(&guard, &call),
+                                why.message,
+                                why.code
+                            ));
+                        }
+                    }
+                    let logged = guard.loggable_args(&call);
+                    if logged != call.arguments {
+                        // a secret: it must not survive in the transcript either
+                        if let Some(t) = call.arguments.get("text").and_then(|v| v.as_str()) {
+                            rep.transcript = scrub(&rep.transcript, t);
+                            rep.message = scrub(&rep.message, t);
+                        }
+                    }
                     rep.calls.push(ExecutedCall {
                         tool: call.name.clone(),
-                        args: call.arguments.clone(),
+                        args: logged.clone(),
                         ok: Some(outcome.ok),
                         summary: outcome.summary.clone(),
                         error_code: outcome.error.as_ref().map(|e| format!("{:?}", e.code)),
@@ -612,7 +729,19 @@ impl Agent {
                         ms,
                     });
                     let failed = !outcome.ok;
-                    steps.push(PriorStep { call, outcome });
+                    // What may be remembered or shown to the planner never carries a secret.
+                    let kept = ToolCall {
+                        arguments: logged,
+                        ..call
+                    };
+                    steps.push(PriorStep {
+                        call: kept,
+                        outcome,
+                    });
+                    if secure_refused && steps.len() == 1 {
+                        rep.route = Route::Refused;
+                        rep.message = "I did not type that: the focused field is a password field (floor.secure_field).".into();
+                    }
                     if failed {
                         break;
                     }
@@ -621,7 +750,7 @@ impl Agent {
                     let cancelled = matches!(e, McpError::Cancelled);
                     rep.calls.push(ExecutedCall {
                         tool: call.name.clone(),
-                        args: call.arguments.clone(),
+                        args: guard.loggable_args(&call),
                         ok: None,
                         summary: e.to_string(),
                         error_code: None,
@@ -644,6 +773,170 @@ impl Agent {
         }
         g.finish();
         steps
+    }
+
+    /// Remember what the context said when the plan was made (the drift baseline).
+    fn set_decided(&self, snap: &ContextSnapshot) {
+        *self.decided.lock().unwrap_or_else(|e| e.into_inner()) = Decided {
+            front_app: snap.frontmost_app.clone(),
+            window_title: snap.window_title.clone(),
+        };
+    }
+
+    /// `describe_call` of the call as it may be logged (typed secrets removed).
+    fn describe_logged(guard: &PlanGuard<'_>, call: &ToolCall) -> String {
+        nf_safety::describe_call(&ToolCall {
+            arguments: guard.loggable_args(call),
+            ..call.clone()
+        })
+    }
+
+    fn floor_event(&self, rep: &mut RequestReport, why: &Reason, action: FloorAction, tool: &str) {
+        tracing::info!(code = why.code, ?action, tool, "safety floor");
+        rep.floor.push(FloorEvent {
+            code: why.code.to_string(),
+            action,
+            tool: tool.to_string(),
+            detail: why.message.clone(),
+        });
+    }
+
+    /// Facts the floor asked for, read right now. A missing fact is `None`, never an error.
+    async fn floor_facts(&self, needs: Needs, cancel: &CancelToken) -> Facts {
+        let mut f = Facts::default();
+        if needs.front_app {
+            if let Ok(o) = self
+                .mcp
+                .call_tool("app_list_running", json!({}), Self::call_opts(cancel, 800))
+                .await
+            {
+                if o.ok {
+                    f.front_app = context::front_from(&o);
+                }
+            }
+            if needs.window_title {
+                if let Some(app) = f.front_app.clone() {
+                    if let Ok(o) = self
+                        .mcp
+                        .call_tool(
+                            "window_list",
+                            json!({"app": app}),
+                            Self::call_opts(cancel, 600),
+                        )
+                        .await
+                    {
+                        if o.ok {
+                            f.window_title = context::front_window_title(&o);
+                        }
+                    }
+                }
+            }
+        }
+        if needs.user_idle {
+            f.user_idle = self.tracker.user_idle();
+        }
+        f
+    }
+
+    /// Run the floor over one call: pace, wait for the user, ask (proposals only), or stop.
+    async fn floor_gate(
+        &self,
+        guard: &mut PlanGuard<'_>,
+        call: &ToolCall,
+        may_replan: bool,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Gate {
+        let needs = guard.needs(call);
+        let cfg = &self.cfg.safety.floor.input_yield;
+        let mut waited = Duration::ZERO;
+        let (mut said_wait, mut paced) = (false, false);
+        loop {
+            if cancel.is_cancelled() {
+                return Gate::Cancelled;
+            }
+            let facts = self.floor_facts(needs, cancel).await;
+            match guard.check(call, &facts, Instant::now(), waited) {
+                Verdict::Allow => return Gate::Run,
+                Verdict::Pace(d, why) => {
+                    if paced {
+                        return Gate::Run;
+                    }
+                    paced = true;
+                    self.floor_event(rep, &why, FloorAction::Paced, &call.name);
+                    if !Self::nap(d, cancel).await {
+                        return Gate::Cancelled;
+                    }
+                }
+                Verdict::WaitForUser(why) => {
+                    if !said_wait {
+                        said_wait = true;
+                        self.floor_event(rep, &why, FloorAction::Waited, &call.name);
+                    }
+                    let step = Duration::from_millis(cfg.retry_ms);
+                    if !Self::nap(step, cancel).await {
+                        return Gate::Cancelled;
+                    }
+                    waited += step;
+                }
+                Verdict::Skip(why) => {
+                    self.floor_event(rep, &why, FloorAction::Skipped, &call.name);
+                    return Gate::Skip;
+                }
+                Verdict::Replan(why) => {
+                    if may_replan {
+                        self.floor_event(rep, &why, FloorAction::Replanned, &call.name);
+                        return Gate::Replan(why);
+                    }
+                    self.floor_event(rep, &why, FloorAction::Refused, &call.name);
+                    return Gate::Refuse(why);
+                }
+                Verdict::Refuse(why) => {
+                    self.floor_event(rep, &why, FloorAction::Refused, &call.name);
+                    return Gate::Refuse(why);
+                }
+                Verdict::Confirm(why) => {
+                    use nf_config::ConfirmPolicy;
+                    let yes = match self.cfg.safety.confirm_policy {
+                        ConfirmPolicy::Allow => true,
+                        ConfirmPolicy::Deny => false,
+                        ConfirmPolicy::Ask => {
+                            let prompt = ConfirmPrompt {
+                                text: format!("{}. Should I go ahead?", why.message),
+                                items: vec![why.message.clone()],
+                            };
+                            let a = self
+                                .confirmer
+                                .confirm(
+                                    &prompt,
+                                    Duration::from_secs(self.cfg.safety.confirm_timeout_s),
+                                    cancel,
+                                )
+                                .await;
+                            a == Answer::Yes
+                        }
+                    };
+                    if yes {
+                        self.floor_event(rep, &why, FloorAction::Approved, &call.name);
+                        guard.approve(why.code);
+                    } else {
+                        self.floor_event(rep, &why, FloorAction::Refused, &call.name);
+                        return Gate::Refuse(Reason {
+                            code: why.code,
+                            message: format!("{}, declined", why.message),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sleep unless the request is cancelled first. False when cancelled.
+    async fn nap(d: Duration, cancel: &CancelToken) -> bool {
+        tokio::select! {
+            () = tokio::time::sleep(d) => true,
+            () = cancel.cancelled() => false,
+        }
     }
 
     fn remember(&self, steps: &[PriorStep]) {
@@ -677,6 +970,17 @@ impl Agent {
         } else {
             parts.join(" ")
         };
+        if let Some(e) = rep
+            .floor
+            .iter()
+            .rev()
+            .find(|e| e.action == FloorAction::Refused)
+        {
+            rep.message = format!(
+                "{} I stopped before {}: {} ({}).",
+                rep.message, e.tool, e.detail, e.code
+            );
+        }
         if let Some(q) = &rep.web_search {
             rep.message = format!("Searching the web for {q}. {}", rep.message);
         }

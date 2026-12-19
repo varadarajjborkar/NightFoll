@@ -24,5 +24,5 @@ mod stdin;
 pub use agent::{Agent, AgentOptions, ExecutorChoice};
 pub use bench::{run_bench, BenchReport};
 pub use check::{check_agent, check_hosts, probe_host, CheckReport, HostRole, HostStatus};
-pub use report::{ExecutedCall, PlannerInfo, RequestReport, Route};
+pub use report::{ExecutedCall, FloorAction, FloorEvent, PlannerInfo, RequestReport, Route};
 pub use stdin::{StdinConfirmer, StdinSource};
