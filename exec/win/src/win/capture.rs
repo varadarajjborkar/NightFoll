@@ -372,6 +372,7 @@ pub fn screen_capture(a: &Args) -> ToolResult {
         .with("scale", (scale * 1000.0).round() / 1000.0)
         .with("origin_x", shot.origin.0)
         .with("origin_y", shot.origin.1)
+        .with("screen_per_pixel", (scale * 1000.0).round() / 1000.0)
         .with("method", shot.method)
         .with("bytes", png.len());
     if !shot.title.is_empty() {

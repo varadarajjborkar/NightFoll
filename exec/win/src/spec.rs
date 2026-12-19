@@ -62,9 +62,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spec_has_50_tools_for_windows() {
-        assert_eq!(tool_defs().len(), 50);
-        assert_eq!(spec()["version"], "0.2.0");
+    fn spec_has_52_tools_for_windows() {
+        assert_eq!(tool_defs().len(), 52);
+        assert_eq!(spec()["version"], "0.3.0");
     }
 
     #[test]

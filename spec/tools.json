@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "error_codes": [
     "not_found",
     "ambiguous",
@@ -16,6 +16,25 @@
       "code": "one of error_codes",
       "message": "string"
     }
+  },
+  "conventions": {
+    "coordinates": "Pointer tools (ui_click, ui_move, ui_drag, ui_scroll) take x and y in screen space, the same space as the @x,y,w,h frames that ui_tree prints. macOS: logical points, origin at the top-left of the main display, y downward; secondary displays continue to the right or left (negative values possible). Windows: physical pixels (the executor is per-monitor DPI aware), origin at the top-left of the virtual desktop, y downward. Never send Retina backing pixels. A screenshot pixel (px, py) from screen_capture maps to x = origin_x + px * screen_per_pixel, y = origin_y + py * screen_per_pixel, using the origin_x, origin_y and screen_per_pixel fields of that result; a grounder that returns 0 to 1000 normalised coordinates first scales them by the image width and height. A point outside every display is rejected with failed.",
+    "modifiers": {
+      "values": [
+        "cmd",
+        "shift",
+        "option",
+        "alt",
+        "ctrl",
+        "win",
+        "super"
+      ],
+      "macos": "cmd, win and super are Command; ctrl is Control; option and alt are Option; shift is Shift",
+      "windows": "cmd and ctrl are Control; win and super are the Windows key; option and alt are Alt; shift is Shift",
+      "note": "the mapping is the same one ui_key chords use, so cmd-click opens a link in a new tab on both systems"
+    },
+    "holds": "hold_ms, duration_ms and every other time argument are capped at 10000 ms by the schema and again by the executor. Anything pressed during a call (mouse buttons, modifiers, keys) is released before the call returns, also on error, timeout or cancellation, and an executor that is stopped releases whatever it still holds. Held input never outlives the call, so there are no separate key-down or key-up tools.",
+    "risk_rules": "A tool may carry risk_rules, a list of {risk, reason, when}. A call is treated as confirm when its tool risk is confirm or any rule matches. when maps an argument name to conditions that must all hold: equals (value), in (list of strings), ends_with_any (list of suffixes), present (true). Strings compare case-insensitively with spaces ignored."
   },
   "tools": [
     {
@@ -66,7 +85,18 @@
           "app"
         ],
         "additionalProperties": false
-      }
+      },
+      "risk_rules": [
+        {
+          "risk": "confirm",
+          "reason": "force quit discards unsaved work",
+          "when": {
+            "force": {
+              "equals": true
+            }
+          }
+        }
+      ]
     },
     {
       "name": "app_focus",
@@ -394,7 +424,33 @@
           "enabled"
         ],
         "additionalProperties": false
-      }
+      },
+      "risk_rules": [
+        {
+          "risk": "confirm",
+          "reason": "turning Wi-Fi off can cut NightFoll off from its model host",
+          "when": {
+            "feature": {
+              "equals": "wifi"
+            },
+            "enabled": {
+              "equals": false
+            }
+          }
+        },
+        {
+          "risk": "confirm",
+          "reason": "airplane mode cuts every network link, including the model host",
+          "when": {
+            "feature": {
+              "equals": "airplane_mode"
+            },
+            "enabled": {
+              "equals": true
+            }
+          }
+        }
+      ]
     },
     {
       "name": "system_get_toggle",
@@ -938,7 +994,37 @@
           "path"
         ],
         "additionalProperties": false
-      }
+      },
+      "risk_rules": [
+        {
+          "risk": "confirm",
+          "reason": "opening a program or installer runs code",
+          "when": {
+            "path": {
+              "ends_with_any": [
+                ".exe",
+                ".msi",
+                ".bat",
+                ".cmd",
+                ".ps1",
+                ".vbs",
+                ".scr",
+                ".com",
+                ".jar",
+                ".lnk",
+                ".app",
+                ".command",
+                ".sh",
+                ".pkg",
+                ".dmg",
+                ".workflow",
+                ".scpt",
+                ".terminal"
+              ]
+            }
+          }
+        }
+      ]
     },
     {
       "name": "file_reveal",
@@ -1016,7 +1102,7 @@
     },
     {
       "name": "ui_click",
-      "description": "Click an element by ref from ui_tree, or a screen point.",
+      "description": "Click an element by ref from ui_tree, or a screen point. Optional modifiers are held during the click (cmd-click, shift-click) and hold_ms presses and holds before releasing.",
       "risk": "safe",
       "platforms": [
         "macos",
@@ -1030,10 +1116,12 @@
             "type": "string"
           },
           "x": {
-            "type": "number"
+            "type": "number",
+            "description": "screen x. Same space as the @x,y,w,h frames printed by ui_tree: logical points on macOS, physical pixels on Windows, origin at the top-left of the main display, y grows downward, other displays can be negative. From a screenshot pixel px use x = origin_x + px * screen_per_pixel from the screen_capture result"
           },
           "y": {
-            "type": "number"
+            "type": "number",
+            "description": "screen y, same convention as x (origin_y + py * screen_per_pixel for a screenshot pixel py)"
           },
           "button": {
             "type": "string",
@@ -1048,6 +1136,29 @@
             "type": "integer",
             "default": 1,
             "maximum": 3
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cmd",
+                "shift",
+                "option",
+                "alt",
+                "ctrl",
+                "win",
+                "super"
+              ]
+            },
+            "maxItems": 4,
+            "description": "keys held during the action, released after it; cmd is Command on macOS and Ctrl on Windows, alt and option are the same key, win and super are the Windows key (Command on macOS)"
+          },
+          "hold_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "press and hold this long, then release (long press); needs count 1; at most 10000"
           }
         },
         "required": [],
@@ -1081,7 +1192,7 @@
     },
     {
       "name": "ui_key",
-      "description": "Press a key chord, e.g. cmd+w, ctrl+shift+t, enter, esc.",
+      "description": "Press a key chord, e.g. cmd+w, ctrl+shift+t, enter, esc. With hold_ms the chord is held down that long, then released (push-to-talk, games); the key is not auto-repeated.",
       "risk": "safe",
       "platforms": [
         "macos",
@@ -1093,17 +1204,48 @@
         "properties": {
           "chord": {
             "type": "string"
+          },
+          "hold_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "hold the chord down this long before releasing; at most 10000"
           }
         },
         "required": [
           "chord"
         ],
         "additionalProperties": false
-      }
+      },
+      "risk_rules": [
+        {
+          "risk": "confirm",
+          "reason": "quits an app, force quits or deletes",
+          "when": {
+            "chord": {
+              "in": [
+                "cmd+q",
+                "command+q",
+                "ctrl+q",
+                "alt+f4",
+                "cmd+option+esc",
+                "ctrl+alt+delete",
+                "cmd+delete",
+                "cmd+backspace",
+                "shift+delete",
+                "ctrl+shift+delete",
+                "cmd+shift+delete",
+                "cmd+opt+q",
+                "cmd+shift+q"
+              ]
+            }
+          }
+        }
+      ]
     },
     {
       "name": "ui_scroll",
-      "description": "Scroll the element under the pointer or by ref. Positive dy scrolls down and positive dx scrolls right. A magnitude under 50 is lines (wheel notches); 50 or more is pixels.",
+      "description": "Scroll the element under the pointer, by ref, or at a screen point (the pointer moves there first). Positive dy scrolls down and positive dx scrolls right. A magnitude under 50 is lines (wheel notches); 50 or more is pixels.",
       "risk": "safe",
       "platforms": [
         "macos",
@@ -1123,6 +1265,164 @@
           },
           "ref": {
             "type": "string"
+          },
+          "x": {
+            "type": "number",
+            "description": "scroll at this screen x (give both x and y); screen point, same coordinates as ui_click"
+          },
+          "y": {
+            "type": "number",
+            "description": "scroll at this screen y"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ui_move",
+      "description": "Move the pointer to an element ref or a screen point, optionally dwelling there (hover menus, tooltips).",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "element ref from ui_tree; the pointer goes to its center"
+          },
+          "x": {
+            "type": "number",
+            "description": "screen point, same coordinates as ui_click"
+          },
+          "y": {
+            "type": "number"
+          },
+          "hold_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "stay at the target this long before returning; at most 10000"
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cmd",
+                "shift",
+                "option",
+                "alt",
+                "ctrl",
+                "win",
+                "super"
+              ]
+            },
+            "maxItems": 4,
+            "description": "keys held during the action, released after it; cmd is Command on macOS and Ctrl on Windows, alt and option are the same key, win and super are the Windows key (Command on macOS)"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ui_drag",
+      "description": "Press at a start point, move to an end point, and release (sliders, files to folders, text selection, window edges, canvas strokes). The button is always released.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "from_ref": {
+            "type": "string",
+            "description": "start at the center of this element ref from ui_tree"
+          },
+          "from_x": {
+            "type": "number",
+            "description": "start x; screen point, same coordinates as ui_click"
+          },
+          "from_y": {
+            "type": "number"
+          },
+          "to_ref": {
+            "type": "string",
+            "description": "end at the center of this element ref"
+          },
+          "to_x": {
+            "type": "number",
+            "description": "end x; screen point, same coordinates as ui_click"
+          },
+          "to_y": {
+            "type": "number"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200,
+            "description": "optional waypoints visited in order between start and end, for curves and strokes"
+          },
+          "button": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ],
+            "default": "left"
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cmd",
+                "shift",
+                "option",
+                "alt",
+                "ctrl",
+                "win",
+                "super"
+              ]
+            },
+            "maxItems": 4,
+            "description": "keys held during the action, released after it; cmd is Command on macOS and Ctrl on Windows, alt and option are the same key, win and super are the Windows key (Command on macOS)"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 400,
+            "description": "time spent moving from start to end; at most 10000"
+          },
+          "hold_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "hold the button this long at the start before moving (drag-and-hold UIs); at most 10000"
           }
         },
         "required": [],

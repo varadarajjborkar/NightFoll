@@ -770,11 +770,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-lexicon"
+version = "0.1.0"
+
+[[package]]
 name = "nf-voice"
 version = "0.1.0"
 dependencies = [
  "cpal",
  "hound",
+ "nf-lexicon",
  "rubato",
  "serde_json",
  "sherpa-onnx",

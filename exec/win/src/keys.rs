@@ -25,7 +25,7 @@ fn ke(vk: u16) -> Key {
     Key { vk, extended: true }
 }
 
-fn modifier(name: &str) -> Option<Key> {
+pub fn modifier(name: &str) -> Option<Key> {
     Some(match name {
         "ctrl" | "control" | "ctl" => k(VK_CONTROL),
         // Mac habit: cmd+w means ctrl+w on Windows.

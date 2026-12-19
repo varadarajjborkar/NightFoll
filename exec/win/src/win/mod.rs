@@ -8,6 +8,7 @@ pub mod display;
 pub mod files;
 pub mod input;
 pub mod media_info;
+pub mod pointer;
 pub mod radios;
 pub mod settings;
 pub mod sys;
@@ -26,6 +27,7 @@ pub fn process_init() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
+    input::install_exit_release();
 }
 
 pub fn thread_init() {
@@ -91,6 +93,8 @@ pub fn dispatch(name: &str, a: &Args) -> ToolResult {
         "ui_type" => uia::ui_type(a),
         "ui_key" => input::ui_key(a),
         "ui_scroll" => uia::ui_scroll(a),
+        "ui_move" => pointer::ui_move(a),
+        "ui_drag" => pointer::ui_drag(a),
         "screen_capture" => capture::screen_capture(a),
         other => Err(ToolError::unsupported(format!("unknown tool {other}"))),
     }

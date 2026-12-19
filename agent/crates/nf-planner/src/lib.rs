@@ -28,7 +28,10 @@ mod sse;
 mod tools;
 
 pub use client::{init_tls, ChatClient, ChatResult, HostHealth, RawToolCall, Usage};
-pub use context::{build_user_message, PlanContext, RecentAction, SYSTEM_PROMPT};
+pub use context::{
+    build_user_message, system_prompt, PlanContext, RecentAction, SYSTEM_PROMPT, SYSTEM_PROMPT_V2,
+    SYSTEM_PROMPT_V3,
+};
 pub use error::PlannerError;
 pub use inline::parse_inline_tool_calls;
 pub use planner::{PlanOutput, PlanRequest, Planner, PriorStep};

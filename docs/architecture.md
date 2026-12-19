@@ -63,9 +63,9 @@ Initial catalogue (each executor implements what its platform supports and repor
 | media | `media_play_pause`, `media_next`, `media_previous` |
 | camera | `camera_open` (opens the platform camera app) |
 | files | `file_open`, `file_reveal`, `file_search` |
-| ui (fallback) | `ui_tree` (compact accessibility / UI Automation tree), `ui_click` (element ref or point), `ui_type`, `ui_key` (chord), `ui_scroll`, `screen_capture` |
+| ui (fallback) | `ui_tree` (compact accessibility / UI Automation tree), `ui_click` (element ref or point, modifiers, long press), `ui_move` (hover), `ui_drag` (drag with optional path), `ui_type`, `ui_key` (chord, optional hold), `ui_scroll` (optionally at a point), `screen_capture` |
 
-Coordinates passed to `ui_click` are screen points in the platform's global coordinate space; the agent converts from model image pixels before calling.
+Coordinates passed to the pointer tools (`ui_click`, `ui_move`, `ui_drag`, `ui_scroll`) are in the space of the `ui_tree` frames: logical points on macOS, physical pixels on Windows. The agent converts from model image pixels with `origin_x`, `origin_y` and `screen_per_pixel` from `screen_capture` (see `spec/README.md`). Held input (holds, modifiers, drags) is released by the executor before each call returns.
 
 ## 5. Platform pipelines
 

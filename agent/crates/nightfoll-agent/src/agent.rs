@@ -1,11 +1,15 @@
+use crate::context::{self, ContextCache, Rich};
 use crate::report::{ExecutedCall, PlannerInfo, RequestReport, Route};
 use anyhow::{anyhow, Context, Result};
 use nf_config::Config;
+use nf_core_types::ContextSnapshot;
 use nf_core_types::{
-    CancelHub, CancelToken, ErrorCode, Platform, ToolCall, ToolCatalog, ToolOutcome, Transcript,
+    CancelHub, CancelToken, ErrorCode, Platform, ToolCall, ToolCatalog, Transcript,
     TranscriptSource,
 };
-use nf_fastpath::{Decision, DeferReason, FastContext, FastPath};
+use nf_fastpath::{
+    scan_bookmarks, scan_installed, AppIndex, Bookmarks, Decision, DeferReason, FastPath,
+};
 use nf_mcp::{
     validate_tool_list, CallOptions, ClientOptions, Connector, McpClient, McpError,
     ProcessConnector,
@@ -15,7 +19,7 @@ use nf_planner::{
 };
 use nf_safety::{Confirmer, SafetyGate};
 use nf_telemetry::Trace;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -59,6 +63,9 @@ pub struct Agent {
     confirmer: Arc<dyn Confirmer>,
     hub: CancelHub,
     context: Mutex<PlanContext>,
+    ctx_cache: ContextCache,
+    installed: Vec<String>,
+    running_sig: Mutex<Vec<String>>,
     conformance: String,
 }
 
@@ -147,11 +154,24 @@ impl Agent {
             ChatClient::new(&cfg.planner)?,
             toolset,
             cfg.planner.repair_retries,
-        );
-        let fast = FastPath::new(&cfg.fastpath).with_available_tools(listed_names);
+        )
+        .with_prompt_version(cfg.planner.prompt_version);
+        let installed = scan_installed();
+        let fast = FastPath::new(&cfg.fastpath)
+            .with_available_tools(listed_names)
+            .with_platform(opts.platform)
+            .with_apps(AppIndex::new(&installed))
+            .with_bookmarks(if cfg.fastpath.bookmarks {
+                scan_bookmarks()
+            } else {
+                Bookmarks::default()
+            });
         Ok(Self {
-            gate: SafetyGate::new(cfg.safety.clone()),
+            gate: SafetyGate::new(cfg.safety.clone()).with_catalog(&catalog),
             context: Mutex::new(PlanContext::new(opts.platform)),
+            ctx_cache: ContextCache::default(),
+            installed,
+            running_sig: Mutex::new(Vec::new()),
             cfg,
             platform: opts.platform,
             catalog,
@@ -218,31 +238,112 @@ impl Agent {
         Ok(())
     }
 
-    fn fetch_frontmost_from(o: &ToolOutcome) -> Option<String> {
-        if let Some(f) = o.data.get("frontmost").and_then(Value::as_str) {
-            return (f != "none").then(|| f.to_string());
-        }
-        o.data.get("apps")?.as_array()?.iter().find_map(|a| {
-            (a.get("frontmost").and_then(Value::as_bool) == Some(true))
-                .then(|| a.get("name").and_then(Value::as_str).map(str::to_string))
-                .flatten()
-        })
+    #[cfg(test)]
+    fn fetch_frontmost_from(o: &nf_core_types::ToolOutcome) -> Option<String> {
+        context::front_from(o)
     }
 
-    async fn frontmost(&self, cancel: &CancelToken) -> Option<String> {
-        let call = CallOptions {
-            timeout: Some(Duration::from_millis(1500)),
+    fn call_opts(cancel: &CancelToken, ms: u64) -> CallOptions {
+        CallOptions {
+            timeout: Some(Duration::from_millis(ms)),
             cancel: Some(cancel.clone()),
             retry_after_crash: true,
-        };
-        match self
+        }
+    }
+
+    /// Read the front app now (one `app_list_running` call), cache it and let
+    /// the fast path know which apps are running.
+    async fn refresh_front(&self, cancel: &CancelToken) -> Option<String> {
+        let out = self
             .mcp
-            .call_tool("app_list_running", json!({}), call)
+            .call_tool("app_list_running", json!({}), Self::call_opts(cancel, 1500))
+            .await;
+        let o = match out {
+            Ok(o) if o.ok => o,
+            _ => return None,
+        };
+        let front = context::front_from(&o);
+        self.ctx_cache.set_front(front.clone());
+        let mut running = context::running_names(&o);
+        running.sort();
+        let changed = {
+            let mut sig = self.running_sig.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = *sig != running;
+            if changed {
+                sig.clone_from(&running);
+            }
+            changed
+        };
+        if changed {
+            let mut all = self.installed.clone();
+            all.extend(running);
+            self.fast.set_apps(AppIndex::new(&all));
+        }
+        front
+    }
+
+    /// Read window title and browser tab of the front app (read-only
+    /// getters, short timeouts). Nothing is cached when a call fails.
+    async fn refresh_rich(&self, cancel: &CancelToken, front: &str) {
+        let mut rich = Rich::default();
+        if context::browser(front) {
+            if let Ok(o) = self
+                .mcp
+                .call_tool(
+                    "browser_tab_list",
+                    json!({"browser": front}),
+                    Self::call_opts(cancel, 800),
+                )
+                .await
+            {
+                if o.ok {
+                    if let Some((title, url)) = context::active_tab(&o) {
+                        rich.tab_title = Some(title);
+                        rich.browser_url = Some(url);
+                    }
+                }
+            }
+        }
+        if let Ok(o) = self
+            .mcp
+            .call_tool(
+                "window_list",
+                json!({"app": front}),
+                Self::call_opts(cancel, 600),
+            )
             .await
         {
-            Ok(o) if o.ok => Self::fetch_frontmost_from(&o),
-            _ => None,
+            if o.ok {
+                rich.window_title = context::front_window_title(&o);
+            }
         }
+        self.ctx_cache.set_rich(rich);
+    }
+
+    /// Refresh the cached context. Hosts call this when the user starts to
+    /// speak (push to talk, wake word) so the request finds it ready.
+    pub async fn refresh_context(&self) {
+        if !self.cfg.context.enabled {
+            return;
+        }
+        let cancel = CancelToken::default();
+        if let Some(front) = self.refresh_front(&cancel).await {
+            if self.cfg.context.rich {
+                self.refresh_rich(&cancel, &front).await;
+            }
+        }
+    }
+
+    /// The cached context: what is in front, what was done last. Reads the
+    /// cache only; never calls the executor.
+    pub fn context_snapshot(&self) -> ContextSnapshot {
+        if !self.cfg.context.enabled {
+            return ContextSnapshot::default();
+        }
+        self.ctx_cache.snapshot(
+            Duration::from_millis(self.cfg.context.max_age_ms),
+            Duration::from_millis(self.cfg.context.rich_max_age_ms),
+        )
     }
 
     /// Run one request end to end.
@@ -276,7 +377,12 @@ impl Agent {
         started: Instant,
     ) {
         // 1. Fast path.
-        let mut fctx = FastContext::default();
+        let mut fctx = {
+            let g = trace.stage("context_read");
+            let c = self.context_snapshot();
+            g.finish();
+            c
+        };
         let mut decision = {
             let g = trace.stage("fastpath");
             let d = self.fast.decide(&tr.text, &fctx);
@@ -285,7 +391,8 @@ impl Agent {
         };
         if matches!(decision, Decision::Defer(DeferReason::NeedsContext)) {
             let g = trace.stage("context");
-            fctx.frontmost_app = self.frontmost(cancel).await;
+            self.refresh_front(cancel).await;
+            fctx = self.context_snapshot();
             g.finish();
             let g = trace.stage("fastpath");
             decision = self.fast.decide(&tr.text, &fctx);
@@ -294,6 +401,12 @@ impl Agent {
         let (calls, route) = match decision {
             Decision::Match(m) => {
                 rep.rules = m.rules.iter().map(|r| r.to_string()).collect();
+                rep.resolutions = m
+                    .resolutions
+                    .iter()
+                    .map(|r| format!("{}: {} -> {}", r.tier, r.input, r.output))
+                    .collect();
+                rep.web_search = m.web_search.clone();
                 (m.calls, Route::Fast)
             }
             Decision::Defer(why) => {
@@ -358,15 +471,31 @@ impl Agent {
         rep: &mut RequestReport,
         prior: &[PriorStep],
     ) -> Result<Option<Vec<ToolCall>>, String> {
-        let front = {
+        let snap = {
             let g = trace.stage("context");
-            let f = self.frontmost(cancel).await;
+            let mut snap = self.context_snapshot();
+            if self.cfg.context.enabled {
+                let front = match snap.frontmost_app.clone() {
+                    Some(f) => Some(f),
+                    None => self.refresh_front(cancel).await,
+                };
+                if let Some(f) = front {
+                    if self.cfg.context.rich
+                        && snap.window_title.is_none()
+                        && snap.tab_title.is_none()
+                    {
+                        self.refresh_rich(cancel, &f).await;
+                    }
+                }
+                snap = self.context_snapshot();
+            }
             g.finish();
-            f
+            snap
         };
         let ctx = {
             let mut c = self.context.lock().unwrap_or_else(|e| e.into_inner());
-            c.frontmost_app = front;
+            c.frontmost_app = snap.frontmost_app.clone();
+            c.snapshot_line = snap.compact_line();
             c.clone()
         };
         let g = trace.stage("planner");
@@ -522,6 +651,9 @@ impl Agent {
         let mut c = self.context.lock().unwrap_or_else(|e| e.into_inner());
         for s in steps {
             c.push_recent(RecentAction::from_run(&s.call, &s.outcome), keep);
+            if s.outcome.ok {
+                self.ctx_cache.record(&s.call);
+            }
         }
     }
 
@@ -545,12 +677,16 @@ impl Agent {
         } else {
             parts.join(" ")
         };
+        if let Some(q) = &rep.web_search {
+            rep.message = format!("Searching the web for {q}. {}", rep.message);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nf_core_types::ToolOutcome;
 
     #[test]
     fn frontmost_parses_both_shapes() {

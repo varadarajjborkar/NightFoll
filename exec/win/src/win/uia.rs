@@ -252,7 +252,7 @@ fn lookup(reference: &str) -> Result<IUIAutomationElement, ToolError> {
 }
 
 /// Fetch a live node for a ref, failing clearly when the element is gone.
-fn live_node(reference: &str) -> Result<Node, ToolError> {
+pub(super) fn live_node(reference: &str) -> Result<Node, ToolError> {
     let el = lookup(reference)?;
     let cache = cache_request(false)?;
     let el = unsafe { el.BuildUpdatedCache(&cache) }
@@ -409,7 +409,7 @@ pub fn ui_tree(a: &Args) -> ToolResult {
         .with("pid", pid))
 }
 
-fn point_in_screen(x: f64, y: f64) -> bool {
+pub(super) fn point_in_screen(x: f64, y: f64) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::*;
     unsafe {
         let vx = GetSystemMetrics(SM_XVIRTUALSCREEN) as f64;
@@ -451,6 +451,29 @@ pub fn try_patterns(n: &Node) -> Option<&'static str> {
     None
 }
 
+/// Resolve `ref_key` (center of the element) or `x_key`,`y_key` (a screen point) to screen pixels.
+/// `ref` wins when both are given. None when neither is given; a lone coordinate or a point outside
+/// every display is an error.
+pub(super) fn resolve_point(a: &Args, ref_key: &str, x_key: &str, y_key: &str, label: &str) -> Result<Option<(i32, i32)>, ToolError> {
+    if let Some(r) = arg_str(a, ref_key) {
+        let n = live_node(r)?;
+        if n.width() <= 0 || n.height() <= 0 {
+            return Err(ToolError::failed(format!("{label}: element '{}' has no on-screen area", n.name)));
+        }
+        return Ok(Some(n.center()));
+    }
+    match (arg_f64(a, x_key), arg_f64(a, y_key)) {
+        (Some(x), Some(y)) => {
+            if !point_in_screen(x, y) {
+                return Err(ToolError::failed(format!("{label}: point {},{} is outside every display", x.round(), y.round())));
+            }
+            Ok(Some((x.round() as i32, y.round() as i32)))
+        }
+        (None, None) => Ok(None),
+        _ => Err(ToolError::failed(format!("{label} needs both {x_key} and {y_key}"))),
+    }
+}
+
 pub fn ui_click(a: &Args) -> ToolResult {
     let button = match arg_str(a, "button").unwrap_or("left") {
         "right" => Button::Right,
@@ -458,12 +481,19 @@ pub fn ui_click(a: &Args) -> ToolResult {
         _ => Button::Left,
     };
     let count = arg_i64(a, "count").unwrap_or(1).clamp(1, 3) as u32;
+    let mods = crate::gesture::args_modifiers(a).map_err(ToolError::failed)?;
+    let hold = crate::gesture::args_ms(a, "hold_ms", 0).map_err(ToolError::failed)?;
+    if hold > 0 && count > 1 {
+        return Err(ToolError::failed("hold_ms needs count 1"));
+    }
+    // A plain click may use a UI Automation pattern; modifiers and holds need a real press.
+    let plain = mods.is_empty() && hold == 0;
     if let Some(r) = arg_str(a, "ref") {
         let n = live_node(r)?;
         if !n.enabled {
             return Err(ToolError::failed(format!("element '{}' is disabled", n.name)));
         }
-        if button == Button::Left && count == 1 {
+        if plain && button == Button::Left && count == 1 {
             if let Some(method) = try_patterns(&n) {
                 return Ok(Out::new(format!("Clicked {} \"{}\".", role_name(n.control_type), clip(&n.name, 50)))
                     .with("method", method)
@@ -474,7 +504,7 @@ pub fn ui_click(a: &Args) -> ToolResult {
             return Err(ToolError::failed(format!("element '{}' has no on-screen area to click", n.name)));
         }
         let (x, y) = n.center();
-        input::click_at(x, y, button, count)?;
+        input::click_with(x, y, button, count, &mods, hold)?;
         return Ok(Out::new(format!("Clicked {} \"{}\".", role_name(n.control_type), clip(&n.name, 50)))
             .with("method", "mouse")
             .with("x", x)
@@ -486,7 +516,7 @@ pub fn ui_click(a: &Args) -> ToolResult {
             if !point_in_screen(x, y) {
                 return Err(ToolError::failed(format!("point {x},{y} is outside the screen")));
             }
-            input::click_at(x.round() as i32, y.round() as i32, button, count)?;
+            input::click_with(x.round() as i32, y.round() as i32, button, count, &mods, hold)?;
             Ok(Out::new(format!("Clicked at {},{}.", x.round(), y.round()))
                 .with("method", "mouse")
                 .with("x", x.round())
@@ -526,6 +556,9 @@ pub fn ui_scroll(a: &Args) -> ToolResult {
     if dx == 0 && dy == 0 {
         return Err(ToolError::failed("give dx or dy (under 50 is lines, larger is pixels; positive scrolls down or right)"));
     }
+    if a.contains_key("x") != a.contains_key("y") {
+        return Err(ToolError::failed("ui_scroll needs both x and y to scroll at a point"));
+    }
     if let Some(r) = arg_str(a, "ref") {
         let n = live_node(r)?;
         if n.width() > 0 && n.height() > 0 {
@@ -533,6 +566,9 @@ pub fn ui_scroll(a: &Args) -> ToolResult {
             input::move_cursor(x, y)?;
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+    } else if let Some((x, y)) = resolve_point(a, "ref", "x", "y", "ui_scroll")? {
+        input::move_cursor(x, y)?;
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
     input::scroll(crate::util::scroll_wheel_delta(dx), crate::util::scroll_wheel_delta(dy))?;
     let (x, y) = input::cursor_pos();

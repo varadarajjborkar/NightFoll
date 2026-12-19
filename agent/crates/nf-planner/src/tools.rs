@@ -179,8 +179,8 @@ mod tests {
     #[test]
     fn offers_all_spec_tools() {
         let s = set();
-        assert_eq!(s.len(), 50);
-        assert_eq!(s.openai_tools().len(), 50);
+        assert_eq!(s.len(), 52);
+        assert_eq!(s.openai_tools().len(), 52);
         assert_eq!(s.openai_tools()[0]["function"]["name"], "app_open");
     }
 

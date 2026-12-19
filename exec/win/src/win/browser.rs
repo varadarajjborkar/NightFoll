@@ -234,6 +234,14 @@ pub fn tab_close(a: &Args) -> ToolResult {
             input::press("ctrl+w")?;
             vec![t]
         }
+        Some(hits) if hits.len() > known::MAX_TABS_PER_CLOSE => {
+            return Err(ToolError::ambiguous(format!(
+                "that matches {} tabs; refusing to close more than {} at once",
+                hits.len(),
+                known::MAX_TABS_PER_CLOSE
+            ))
+            .with("tabs", json!(hits.iter().map(|i| s.tabs[*i].title.clone()).collect::<Vec<_>>())));
+        }
         Some(mut hits) => {
             // close from the right so earlier positions stay valid; middle-click
             // closes a tab without switching to it

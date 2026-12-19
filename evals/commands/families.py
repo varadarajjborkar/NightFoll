@@ -29,6 +29,7 @@ def fam(name, domain, n, platform="any", dev_only=False):
     """dev_only marks families added after suite 1.0.0: they always land in dev, so the
     sealed test split and the family-to-split assignment of v1.0.0 stay byte-identical."""
     def deco(fn):
+        # dev_only is True (added in suite 1.1.0) or the suite version that added the family
         REGISTRY.append({"name": name, "domain": domain, "n": n, "platform": platform, "fn": fn, "dev_only": dev_only})
         return fn
     return deco
@@ -1061,3 +1062,244 @@ def _(ctx):
     if ctx.chance(0.5):
         return ctx.pick(["jump to the next tab", "go one tab forward", "next tab over", "move forward one tab"]), [C("browser_tab_switch", relative="next")]
     return ctx.pick(["previous tab please", "go back a tab", "move back one tab", "jump to the previous tab"]), [C("browser_tab_switch", relative="previous")]
+
+
+# ------------------------------------------------------------------ spec 0.3.0 additions (dev only)
+# Pointer tools. Rows either spell the coordinates ("from 120, 300 to 480, 300") or give the
+# element list in context["ui_tree"] and expect refs from it. Planner conventions are in
+# evals/prompts/planner.v2.txt (rows are tagged `pointer`).
+V3 = "1.2.0"
+DWELLS = [("for a second", 1000), ("for half a second", 500), ("for two seconds", 2000), ("for three seconds", 3000),
+          ("for one and a half seconds", 1500), ("for 800 milliseconds", 800), ("for five seconds", 5000), ("for a moment", 1000)]
+FILES = ["report.pdf", "notes.txt", "budget.xlsx", "photo.jpg", "invoice.pdf", "resume.docx", "slides.pptx", "draft.md", "scan.png", "data.csv"]
+FOLDERS_UI = ["Archive", "Projects", "Backup", "Work", "Personal", "Shared", "Old files", "Taxes"]
+HOVER_LABELS = ["Share", "File", "Settings", "Profile", "Help", "Insert", "Export", "More", "Notifications", "Account"]
+
+
+def _pt(ctx, lo_x=80, hi_x=900, lo_y=80, hi_y=800):
+    return ctx.rng.randrange(lo_x, hi_x, 10), ctx.rng.randrange(lo_y, hi_y, 10)
+
+
+def _tree(ctx, app, rows):
+    """rows: [(role, label)]. Refs are e<n> with distinct numbers; returns {label: ref}."""
+    refs = {}
+    lines = ["e1 Window \"%s\" @0,0,1440,900" % app]
+    n = ctx.rng.randrange(2, 9)
+    y = 80
+    for role, label in rows:
+        n += ctx.rng.randrange(1, 4)
+        refs[label] = f"e{n}"
+        lines.append(f" e{n} {role} \"{label}\" @{ctx.rng.randrange(20, 900, 10)},{y},{ctx.rng.randrange(80, 300, 10)},{ctx.rng.randrange(20, 40, 2)}")
+        y += ctx.rng.randrange(30, 80, 2)
+    ctx.context["frontmost_app"] = app
+    ctx.context["ui_tree"] = "\n".join(lines)
+    return refs
+
+
+@fam("ui.move.point", "ui", 8, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer")
+    x, y = _pt(ctx)
+    k = ctx.rng.randrange(3)
+    if k == 0:
+        t = ctx.pick(["move the mouse to {x}, {y}", "put the pointer at {x}, {y}", "move the cursor to {x} {y}", "take the pointer to {x}, {y}"])
+        return t.format(x=x, y=y), [C("ui_move", x=x, y=y)]
+    say, ms = ctx.pick(DWELLS)
+    if k == 1:
+        t = ctx.pick(["hover at {x}, {y} {d}", "hover over {x}, {y} {d}", "hold the pointer at {x}, {y} {d}", "keep the mouse at {x}, {y} {d}"])
+        return t.format(x=x, y=y, d=say), [C("ui_move", x=x, y=y, hold_ms=ms)]
+    return f"move to {x}, {y} and wait {say.removeprefix('for ')}", [C("ui_move", x=x, y=y, hold_ms=ms)]
+
+
+@fam("ui.move.hover_ref", "ui", 8, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer", "context")
+    labels = ctx.rng.sample(HOVER_LABELS, 4)
+    refs = _tree(ctx, ctx.pick(["Pages", "Notion", "Slack", "Finder", "Photoshop", "Figma"]), [("Button", l) for l in labels])
+    target = ctx.pick(labels)
+    if ctx.chance(0.5):
+        say, ms = ctx.pick(DWELLS)
+        t = ctx.pick(["hover over the {l} button {d}", "keep the mouse on {l} {d}", "point at {l} and hold {d}"])
+        return t.format(l=target, d=say), [C("ui_move", ref=refs[target], hold_ms=ms)]
+    t = ctx.pick(["hover over {l}", "move the mouse over the {l} button", "point the cursor at {l}", "put the pointer on {l}",
+                  "hover the {l} button to show its tooltip"])
+    return t.format(l=target), [C("ui_move", ref=refs[target])]
+
+
+@fam("ui.drag.coords", "ui", 10, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer")
+    x1, y1 = _pt(ctx)
+    horizontal = ctx.chance(0.6)
+    x2, y2 = (x1 + ctx.rng.randrange(80, 600, 10), y1) if horizontal else _pt(ctx)
+    if ctx.chance(0.4):
+        t = ctx.pick(["drag the slider handle from {a}, {b} to {c}, {d}", "move the slider from {a}, {b} to {c}, {d} by dragging",
+                      "drag the slider thumb from {a} {b} to {c} {d}"])
+        x2, y2 = x1 + ctx.rng.randrange(60, 400, 10), y1
+    else:
+        t = ctx.pick(["drag from {a}, {b} to {c}, {d}", "click and drag from {a}, {b} to {c}, {d}", "drag the mouse from {a} {b} to {c} {d}",
+                      "press at {a}, {b} and drag to {c}, {d}"])
+    return t.format(a=x1, b=y1, c=x2, d=y2), [C("ui_drag", from_x=x1, from_y=y1, to_x=x2, to_y=y2)]
+
+
+@fam("ui.drag.files", "ui", 10, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer", "context")
+    files = ctx.rng.sample(FILES, 3)
+    folders = ctx.rng.sample(FOLDERS_UI, 2)
+    rows = [("Row", f) for f in files] + [("Row", f + " folder") for f in folders]
+    refs = _tree(ctx, ctx.pick(["Finder", "File Explorer"]), rows)
+    f, d = files[0], folders[0]
+    t = ctx.pick(["drag {f} into the {d} folder", "drag {f} to {d}", "move {f} into {d} by dragging it", "drop {f} on the {d} folder",
+                  "drag the file {f} onto {d}"])
+    return t.format(f=f, d=d), [C("ui_drag", from_ref=refs[f], to_ref=refs[d + " folder"])]
+
+
+@fam("ui.drag.select", "ui", 6, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer")
+    x1, y1 = _pt(ctx, 80, 700)
+    x2 = x1 + ctx.rng.randrange(100, 700, 10)
+    y2 = y1 + ctx.pick([0, 0, 20, 40])
+    t = ctx.pick(["select the text from {a}, {b} to {c}, {d} by dragging", "highlight the text from {a}, {b} to {c}, {d}",
+                  "drag to select from {a}, {b} to {c}, {d}", "select everything between {a}, {b} and {c}, {d} with the mouse"])
+    return t.format(a=x1, b=y1, c=x2, d=y2), [C("ui_drag", from_x=x1, from_y=y1, to_x=x2, to_y=y2)]
+
+
+@fam("ui.drag.resize", "ui", 5, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer")
+    x, y = _pt(ctx, 600, 1000, 200, 700)
+    k = ctx.rng.randrange(3)
+    d = ctx.rng.randrange(60, 400, 10)
+    if k == 0:
+        return f"make the window wider by dragging its right edge from {x}, {y} to {x + d}, {y}", [C("ui_drag", from_x=x, from_y=y, to_x=x + d, to_y=y)]
+    if k == 1:
+        return f"drag the bottom edge of the window from {x}, {y} down to {x}, {y + d}", [C("ui_drag", from_x=x, from_y=y, to_x=x, to_y=y + d)]
+    return f"resize the window by pulling the corner at {x}, {y} to {x - d}, {y - d}", [C("ui_drag", from_x=x, from_y=y, to_x=x - d, to_y=y - d)]
+
+
+@fam("ui.drag.stroke", "ui", 8, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer")
+    x, y = _pt(ctx, 100, 800, 100, 600)
+    n = ctx.rng.randrange(1, 4)
+    path = []
+    cx, cy = x, y
+    for _ in range(n):
+        cx += ctx.rng.randrange(30, 140, 10)
+        cy += ctx.rng.randrange(-80, 120, 10)
+        path.append({"x": cx, "y": max(cy, 40)})
+    ex, ey = cx + ctx.rng.randrange(30, 140, 10), max(cy + ctx.rng.randrange(-60, 100, 10), 40)
+    mid = " then ".join(f"{p['x']}, {p['y']}" for p in path)
+    t = ctx.pick(["draw a stroke on the canvas from {a}, {b} through {m} to {c}, {d}",
+                  "paint a line starting at {a}, {b} passing {m} and ending at {c}, {d}",
+                  "draw a curve from {a}, {b} via {m} to {c}, {d}"])
+    return t.format(a=x, b=y, m=mid, c=ex, d=ey), [C("ui_drag", from_x=x, from_y=y, to_x=ex, to_y=ey, path=path)]
+
+
+@fam("ui.drag.options", "ui", 10, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer")
+    x1, y1 = _pt(ctx)
+    x2, y2 = x1 + ctx.rng.randrange(80, 500, 10), y1 + ctx.pick([0, 40, 80])
+    base = dict(from_x=x1, from_y=y1, to_x=x2, to_y=y2)
+    span = f"from {x1}, {y1} to {x2}, {y2}"
+    k = ctx.rng.randrange(6)
+    if k == 0:
+        say, ms = ctx.pick([("half a second", 500), ("one second", 1000), ("two seconds", 2000)])
+        return f"press and hold {say} at {x1}, {y1} then drag to {x2}, {y2}", [C("ui_drag", hold_ms=ms, **base)]
+    if k == 1:
+        return f"drag with the right mouse button {span}", [C("ui_drag", button="right", **base)]
+    if k == 2:
+        return f"drag with the middle button {span}", [C("ui_drag", button="middle", **base)]
+    if k == 3:
+        return f"hold shift and drag {span}", [C("ui_drag", modifiers=["shift"], **base)]
+    if k == 4:
+        return f"alt drag {span} to copy it", [C("ui_drag", modifiers=["alt"], **base)]
+    say, ms = ctx.pick([("one second", 1000), ("two seconds", 2000), ("three seconds", 3000)])
+    return f"slowly drag {span} over {say}", [C("ui_drag", duration_ms=ms, **base)]
+
+
+@fam("ui.click.modifiers", "ui", 16, "each", dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer", "context", "convention")
+    win = ctx.platform == "windows"
+    labels = ctx.rng.sample(["Pricing", "Docs", "Blog", "Careers", "Download", "Contact", "Sign in", "About", "Products", "Support"], 3)
+    refs = _tree(ctx, ctx.pick(["Chrome", "Firefox"]) if not win else ctx.pick(["Edge", "Chrome"]), [("Link", l) for l in labels])
+    l = labels[0]
+    k = ctx.rng.randrange(5)
+    if k == 0:
+        word, mod = ("ctrl", "ctrl") if win else ("command", "cmd")
+        t = ctx.pick(["{w} click the {l} link", "{w} click on {l}", "open the {l} link in a new tab with {w} click"])
+        return t.format(w=word, l=l), [C("ui_click", ref=refs[l], modifiers=[mod])]
+    if k == 1:
+        t = ctx.pick(["shift click the {l} link", "click {l} while holding shift", "shift click on {l}"])
+        return t.format(l=l), [C("ui_click", ref=refs[l], modifiers=["shift"])]
+    if k == 2:
+        word = "alt" if win else "option"
+        mod = "alt"
+        return f"{word} click {l}", [C("ui_click", ref=refs[l], modifiers=[mod])]
+    if k == 3:
+        if win:
+            return f"ctrl shift click the {l} link", [C("ui_click", ref=refs[l], modifiers=["ctrl", "shift"])]
+        return f"command shift click the {l} link", [C("ui_click", ref=refs[l], modifiers=["cmd", "shift"])]
+    x, y = _pt(ctx)
+    word, mod = ("ctrl", "ctrl") if win else ("command", "cmd")
+    return f"{word} click at {x}, {y}", [C("ui_click", x=x, y=y, modifiers=[mod])]
+
+
+@fam("ui.click.hold", "ui", 6, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer")
+    say, ms = ctx.pick([("for a second", 1000), ("for two seconds", 2000), ("for half a second", 500), ("for three seconds", 3000)])
+    if ctx.chance(0.5):
+        labels = ctx.rng.sample(["Record", "Mic", "Hold to talk", "Power", "Shutter", "Dictate"], 2)
+        refs = _tree(ctx, ctx.pick(["Voice Memos", "Camera", "Zoom"]), [("Button", l) for l in labels])
+        ctx.tag("context")
+        t = ctx.pick(["press and hold the {l} button {d}", "long press {l} {d}", "click and hold {l} {d}"])
+        return t.format(l=labels[0], d=say), [C("ui_click", ref=refs[labels[0]], hold_ms=ms)]
+    x, y = _pt(ctx)
+    t = ctx.pick(["press and hold at {x}, {y} {d}", "long press at {x}, {y} {d}", "click and hold at {x}, {y} {d}"])
+    return t.format(x=x, y=y, d=say), [C("ui_click", x=x, y=y, hold_ms=ms)]
+
+
+@fam("ui.scroll.at_point", "ui", 8, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer", "convention")
+    x, y = _pt(ctx, 200, 1300, 150, 800)
+    k = ctx.rng.randrange(4)
+    if k == 0:
+        n = ctx.rng.randrange(2, 16)
+        return f"scroll down {n} lines at {x}, {y}", [C("ui_scroll", dy=n, x=x, y=y)]
+    if k == 1:
+        n = ctx.rng.randrange(100, 701, 50)
+        return f"scroll up {n} pixels at {x}, {y}", [C("ui_scroll", dy=-n, x=x, y=y)]
+    if k == 2:
+        return f"scroll the pane at {x}, {y} to the right", [C("ui_scroll", dx=5, x=x, y=y)]
+    n = ctx.rng.randrange(2, 12)
+    return f"move to {x}, {y} and scroll up {n}", [C("ui_scroll", dy=-n, x=x, y=y)]
+
+
+@fam("ui.key.hold", "ui", 6, dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer")
+    say, ms = ctx.pick([("for a second", 1000), ("for two seconds", 2000), ("for half a second", 500), ("for three seconds", 3000), ("for five seconds", 5000)])
+    key, word = ctx.pick([("space", "the space bar"), ("shift", "shift"), ("right", "the right arrow"), ("up", "the up arrow"),
+                          ("w", "the w key"), ("enter", "enter"), ("esc", "escape")])
+    t = ctx.pick(["hold {w} {d}", "hold down {w} {d}", "press and hold {w} {d}", "keep {w} pressed {d}"])
+    return t.format(w=word, d=say), [C("ui_key", chord=key, hold_ms=ms)]
+
+
+@fam("multi.shift_click_range", "multi", 6, "each", dev_only=V3)
+def _(ctx):
+    ctx.tag("pointer", "context", "multi_step")
+    files = ctx.rng.sample(FILES, 5)
+    refs = _tree(ctx, ctx.pick(["Finder", "File Explorer"]), [("Row", f) for f in files])
+    a, b = files[1], files[3]
+    if ctx.chance(0.5):
+        t = ctx.pick(["select {a} through {b}", "select all files from {a} to {b}", "click {a} then shift click {b}"])
+        return t.format(a=a, b=b), [C("ui_click", ref=refs[a]), C("ui_click", ref=refs[b], modifiers=["shift"])]
+    mod, word = ("ctrl", "control") if ctx.platform == "windows" else ("cmd", "command")
+    t = ctx.pick(["select {a} and {b} together", "click {a} then {w} click {b}"])
+    return t.format(a=a, b=b, w=word), [C("ui_click", ref=refs[a]), C("ui_click", ref=refs[b], modifiers=[mod])]

@@ -4,7 +4,8 @@
 
 use crate::engine::{DeferReason, FastContext};
 use crate::panes::{pane_for, strong_pane_for};
-use nf_core_types::ToolCall;
+use crate::resolve::{has_reference, Resolution, Resolver};
+use nf_core_types::{Platform, TargetKind, ToolCall};
 use regex::{Captures, Regex};
 use serde_json::{json, Value};
 
@@ -25,12 +26,22 @@ pub(crate) enum Built {
     Defer(DeferReason),
     /// The text looked similar but is not this rule's command.
     Skip,
+    /// Exact calls plus how names were resolved and, for a web search the
+    /// user did not name an address for, the query.
+    Rich(Vec<ToolCall>, Vec<Resolution>, Option<String>),
 }
 
 /// Environment passed to builders.
 pub(crate) struct Env<'a> {
     pub step: i64,
     pub ctx: &'a FastContext,
+    pub res: &'a Resolver,
+    pub platform: Platform,
+    /// The clause as the user said it, before normalisation.
+    pub raw: &'a str,
+    /// True when the clause is the whole request, false for one part of a
+    /// compound request (whose text has already been normalised).
+    pub whole: bool,
 }
 
 type Build = Box<dyn Fn(&Captures<'_>, &Env<'_>) -> Built + Send + Sync>;
@@ -53,7 +64,7 @@ const DOWN: &str = r"(?:decrease|reduce|lower|turn down|bring down|drop|cut|dial
 const FEAT: &str = r"(?P<f>wifi|bluetooth|do not disturb|dnd|airplane mode|flight mode)";
 const SET_VERBS: &str = r"(?:set|put|make|change|adjust|turn|bring|take|move|get|keep)";
 const MOVE_VERBS: &str = r"(?:turn|bring|put|take|dial|set|make|move|get)";
-const NAME: &str = r"[A-Za-z0-9][A-Za-z0-9 .+#_]{0,38}?";
+pub(crate) const NAME: &str = r"[A-Za-z0-9][A-Za-z0-9 .+#_]{0,38}?";
 
 /// Replace each `{N}` with a uniquely named number group (`n`, `n2`, ...)
 /// because the regex engine forbids duplicate group names.
@@ -89,7 +100,7 @@ fn expand(p: &str) -> String {
         .replace("{PCT}", r"(?: ?percent)?")
 }
 
-fn rule(
+pub(crate) fn rule(
     name: &'static str,
     tier: u8,
     view: View,
@@ -108,15 +119,15 @@ fn rule(
     }
 }
 
-fn call(name: &str, args: Value) -> ToolCall {
+pub(crate) fn call(name: &str, args: Value) -> ToolCall {
     ToolCall::new(name, args)
 }
 
-fn one(name: &str, args: Value) -> Built {
+pub(crate) fn one(name: &str, args: Value) -> Built {
     Built::Calls(vec![call(name, args)])
 }
 
-fn num(c: &Captures<'_>) -> Option<i64> {
+pub(crate) fn num(c: &Captures<'_>) -> Option<i64> {
     ["n", "n2", "n3"]
         .iter()
         .find_map(|k| c.name(k))
@@ -124,7 +135,7 @@ fn num(c: &Captures<'_>) -> Option<i64> {
 }
 
 /// +1 for an `up` group, -1 for a `down` group.
-fn dir(c: &Captures<'_>) -> Option<i64> {
+pub(crate) fn dir(c: &Captures<'_>) -> Option<i64> {
     if c.name("up").is_some() {
         Some(1)
     } else if c.name("down").is_some() {
@@ -134,7 +145,7 @@ fn dir(c: &Captures<'_>) -> Option<i64> {
     }
 }
 
-fn on_off(c: &Captures<'_>, key: &str) -> Option<bool> {
+pub(crate) fn on_off(c: &Captures<'_>, key: &str) -> Option<bool> {
     match c.name(key)?.as_str().to_lowercase().as_str() {
         "on" => Some(true),
         "off" => Some(false),
@@ -225,7 +236,7 @@ const RESERVED_APP_WORDS: &[&str] = &[
 ];
 
 /// Whether `name` is a plausible single application name.
-fn valid_app_name(name: &str) -> bool {
+pub(crate) fn valid_app_name(name: &str) -> bool {
     let name = name.trim();
     if name.is_empty() || name.len() > 40 {
         return false;
@@ -251,20 +262,8 @@ fn valid_app_name(name: &str) -> bool {
     true
 }
 
-fn app_name(c: &Captures<'_>) -> Option<String> {
-    let a = c.name("a")?.as_str().trim();
-    valid_app_name(a).then(|| a.to_string())
-}
-
-fn browser_in_front(ctx: &FastContext) -> bool {
-    const BROWSERS: &[&str] = &[
-        "safari", "chrome", "firefox", "edge", "brave", "arc", "comet", "chromium",
-    ];
-    ctx.frontmost_app.as_deref().is_some_and(|a| {
-        let l = a.to_lowercase();
-        l.split(|c: char| !c.is_alphanumeric())
-            .any(|w| BROWSERS.contains(&w))
-    })
+pub(crate) fn browser_in_front(ctx: &FastContext) -> bool {
+    ctx.browser_in_front()
 }
 
 /// Relative tab move (`next` or `previous`, wrapping). Only when a browser is
@@ -289,6 +288,9 @@ pub(crate) fn all_rules() -> Vec<Rule> {
     windows(&mut r);
     misc(&mut r);
     apps(&mut r);
+    crate::webrules::web(&mut r);
+    crate::instant::instant(&mut r);
+    crate::inputrules::input(&mut r);
     r
 }
 
@@ -916,6 +918,60 @@ fn browser(r: &mut Vec<Rule>) {
         },
     ));
     r.push(rule(
+        "tab.close_by_title",
+        0,
+        View::Plain,
+        r"(?:close|shut|kill|get rid of) (?:my |the )?(?P<t>[A-Za-z0-9 .]{1,30}?) tab",
+        |c, _| {
+            const RESERVED: &[&str] = &[
+                "this", "that", "current", "my", "the", "a", "an", "one", "browser", "open",
+                "active", "new", "other", "another", "last", "first", "next", "previous", "all",
+                "every", "second", "third", "tab", "it",
+            ];
+            let t = c["t"].trim();
+            let words: Vec<String> = t.split_whitespace().map(str::to_lowercase).collect();
+            if words.is_empty()
+                || words.len() > 3
+                || words.iter().any(|w| {
+                    RESERVED.contains(&w.as_str()) || w.chars().any(|ch| ch.is_ascii_digit())
+                })
+            {
+                Built::Skip
+            } else {
+                one("browser_tab_close", json!({"match": t}))
+            }
+        },
+    ));
+    r.push(rule(
+        "tab.close_current_verbs",
+        0,
+        View::Numeric,
+        r"(?:close|shut|kill|get rid of) (?:(?:this|the|that|current|my|active|open|browser) )*tab",
+        |_, _| one("browser_tab_close", json!({})),
+    ));
+    r.push(rule(
+        "tab.list",
+        0,
+        View::Numeric,
+        r"(?:list|show|show me|what are)(?: all)?(?: the| my)?(?: open| browser)? tabs|how many tabs(?: do i have)?(?: open)?",
+        |_, _| one("browser_tab_list", json!({})),
+    ));
+    r.push(rule(
+        "tab.one_forward_back",
+        0,
+        View::Numeric,
+        r"(?:go|move|jump|switch) (?:one )?tab (?P<d>forward|back|backward|backwards|ahead)",
+        |c, e| {
+            let rel =
+                if c["d"].eq_ignore_ascii_case("forward") || c["d"].eq_ignore_ascii_case("ahead") {
+                    "next"
+                } else {
+                    "previous"
+                };
+            tab_relative(e.ctx, rel)
+        },
+    ));
+    r.push(rule(
         "tab.next",
         0,
         View::Numeric,
@@ -996,56 +1052,213 @@ fn misc(r: &mut Vec<Rule>) {
         |_, _| one("app_list_running", json!({}))));
 }
 
+/// How a rule treats "this", "current", "it" and "the last one" in its app slot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refs {
+    /// References are not resolved: the rule skips them.
+    None,
+    /// The front app ("this app", "the current one") and the last app target ("it").
+    FrontAndLast,
+}
+
+/// A front-app reference: only articles and words that point at the front app.
+fn is_front_ref(a: &str) -> bool {
+    let a = a.to_lowercase().replace("in front", "front");
+    let words: Vec<String> = a.split_whitespace().map(str::to_lowercase).collect();
+    !words.is_empty()
+        && words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "this" | "current" | "front" | "frontmost" | "active" | "top"
+            )
+        })
+        && words.iter().all(|w| {
+            matches!(
+                w.as_str(),
+                "this"
+                    | "the"
+                    | "current"
+                    | "front"
+                    | "frontmost"
+                    | "active"
+                    | "top"
+                    | "one"
+                    | "app"
+                    | "application"
+                    | "program"
+                    | "window"
+            )
+        })
+}
+
+/// A reference to the last thing acted on.
+fn is_last_ref(a: &str) -> bool {
+    let l = a.trim().to_lowercase();
+    matches!(
+        l.as_str(),
+        "it" | "that"
+            | "that one"
+            | "them"
+            | "the last one"
+            | "last one"
+            | "the last app"
+            | "last app"
+            | "the same one"
+            | "the same app"
+            | "that app"
+    )
+}
+
+/// Seconds a "it" or "that" stays attached to the last app touched.
+const LAST_TARGET_WINDOW_S: u32 = 180;
+
+/// Resolve an app slot: references through the context, names through the
+/// resolver. `Err` carries what the rule should return instead.
+fn app_slot(
+    c: &Captures<'_>,
+    env: &Env<'_>,
+    refs: Refs,
+) -> Result<(String, Vec<Resolution>), Built> {
+    let Some(m) = c.name("a") else {
+        return Err(Built::Skip);
+    };
+    let a = m.as_str().trim();
+    if refs == Refs::FrontAndLast {
+        if is_front_ref(a) {
+            return match env.ctx.frontmost_app.as_deref() {
+                Some(f) if !f.is_empty() => Ok((
+                    f.to_string(),
+                    vec![Resolution {
+                        tier: "ref_front",
+                        input: a.to_string(),
+                        output: f.to_string(),
+                    }],
+                )),
+                _ => Err(Built::Defer(DeferReason::NeedsContext)),
+            };
+        }
+        if is_last_ref(a) {
+            return match &env.ctx.last_target {
+                Some(t) if t.kind == TargetKind::App && t.age_s <= LAST_TARGET_WINDOW_S => Ok((
+                    t.name.clone(),
+                    vec![Resolution {
+                        tier: "ref_last",
+                        input: a.to_string(),
+                        output: t.name.clone(),
+                    }],
+                )),
+                _ => Err(Built::Defer(DeferReason::NeedsContext)),
+            };
+        }
+    }
+    if has_reference(a) {
+        return Err(Built::Skip);
+    }
+    let known_phrase = a.split_whitespace().count() >= 2 && env.res.is_app_exactly(a);
+    if !valid_app_name(a) && !known_phrase {
+        // Speech recognition may split one name around a small word
+        // ("spot a fy"): try the words run together, as one name, when the
+        // split has three or more words.
+        let joined: String = a.split_whitespace().collect();
+        let words = a.split_whitespace().count();
+        if (3..=5).contains(&words) && valid_app_name(&joined) {
+            if let Some((hit, r)) = env.res.app(&joined) {
+                return Ok((hit.name, vec![r]));
+            }
+        }
+        return Err(Built::Skip);
+    }
+    match env.res.app(a) {
+        Some((hit, r)) => Ok((hit.name, vec![r])),
+        None => Err(Built::Skip),
+    }
+}
+
+fn app_call(
+    tool: &'static str,
+    force: bool,
+) -> impl Fn(&Captures<'_>, &Env<'_>) -> Built + Send + Sync {
+    app_call_refs(tool, force, Refs::None)
+}
+
+fn app_call_refs(
+    tool: &'static str,
+    force: bool,
+    refs: Refs,
+) -> impl Fn(&Captures<'_>, &Env<'_>) -> Built + Send + Sync {
+    move |c, env| match app_slot(c, env, refs) {
+        Ok((name, res)) => {
+            let args = if force {
+                json!({"app": name, "force": true})
+            } else {
+                json!({"app": name})
+            };
+            Built::Rich(vec![call(tool, args)], res, None)
+        }
+        Err(b) => b,
+    }
+}
+
 fn apps(r: &mut Vec<Rule>) {
-    r.push(rule("app.open", 1, View::Plain,
+    r.push(rule(
+        "app.open",
+        1,
+        View::Plain,
         r"(?:open|launch|start|run|fire up|bring up|open up)(?: up)? (?:the )?(?P<a>{NAME})(?: app| application| program)?",
-        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_open", json!({"app": a})))));
-    r.push(rule("app.quit", 1, View::Plain,
+        |c, env| {
+            match app_slot(c, env, Refs::None) {
+                Ok((name, res)) => Built::Rich(vec![call("app_open", json!({"app": name}))], res, None),
+                // Not an app: the site rules take over for a site or address.
+                Err(b) => b,
+            }
+        },
+    ));
+    r.push(rule(
+        "app.quit",
+        1,
+        View::Plain,
         r"(?:quit|exit|terminate)(?: out of)? (?:the )?(?P<a>{NAME})(?: app| application| program)?",
-        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_quit", json!({"app": a})))));
+        app_call_refs("app_quit", false, Refs::FrontAndLast),
+    ));
     r.push(rule(
         "app.close_app",
         1,
         View::Plain,
         r"close (?:the )?(?P<a>{NAME}) (?:app|application|program)",
-        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_quit", json!({"app": a}))),
+        app_call_refs("app_quit", false, Refs::FrontAndLast),
     ));
     r.push(rule(
         "app.force_quit",
         1,
         View::Plain,
         r"force quit (?:the )?(?P<a>{NAME})(?: app| application| program)?",
-        |c, _| {
-            app_name(c).map_or(Built::Skip, |a| {
-                one("app_quit", json!({"app": a, "force": true}))
-            })
-        },
+        app_call("app_quit", true),
     ));
     r.push(rule(
         "app.hide",
         1,
         View::Plain,
         r"hide (?:the )?(?P<a>{NAME})(?: app| application)?",
-        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_hide", json!({"app": a}))),
+        app_call_refs("app_hide", false, Refs::FrontAndLast),
     ));
     r.push(rule(
         "app.focus",
         1,
         View::Plain,
         r"(?:switch to|focus|go to) (?:the )?(?P<a>{NAME}) (?:app|application)",
-        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_focus", json!({"app": a}))),
+        app_call_refs("app_focus", false, Refs::FrontAndLast),
     ));
     r.push(rule(
         "app.focus_front",
         1,
         View::Plain,
         r"bring (?:the )?(?P<a>{NAME})(?: app)? to (?:the )?(?:front|foreground)",
-        |c, _| app_name(c).map_or(Built::Skip, |a| one("app_focus", json!({"app": a}))),
+        app_call("app_focus", false),
     ));
     r.push(rule("dock.remove", 1, View::Plain,
         r"(?:remove|unpin|delete|take|get rid of|drop) (?:the )?(?P<a>{NAME})(?: app| icon)? (?:from|off|off of|out of) (?:the |my )?(?:dock|taskbar|task bar)",
-        |c, _| app_name(c).map_or(Built::Skip, |a| one("dock_remove", json!({"app": a})))));
+        app_call("dock_remove", false)));
     r.push(rule("dock.add", 1, View::Plain,
         r"(?:add|pin|put|keep|place) (?:the )?(?P<a>{NAME})(?: app| icon)? (?:to|in|on|into) (?:the |my )?(?:dock|taskbar|task bar)",
-        |c, _| app_name(c).map_or(Built::Skip, |a| one("dock_add", json!({"app": a})))));
+        app_call("dock_add", false)));
 }

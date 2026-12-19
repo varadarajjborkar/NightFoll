@@ -3,18 +3,25 @@
 
 use nf_config::FastPathConfig;
 use nf_core_types::{Platform, ToolCatalog};
-use nf_fastpath::{Decision, DeferReason, FastContext, FastPath};
+use nf_fastpath::{AppIndex, Decision, DeferReason, FastContext, FastPath};
 use nf_planner::{ToolSet, ToolSetOptions};
 use serde_json::{json, Value};
 
 fn fp() -> &'static FastPath {
     static FP: std::sync::OnceLock<FastPath> = std::sync::OnceLock::new();
-    FP.get_or_init(|| FastPath::new(&FastPathConfig::default()))
+    FP.get_or_init(|| {
+        FastPath::new(&FastPathConfig::default()).with_apps(AppIndex::new([
+            "Two Dots",
+            "1Password",
+            "Spotify",
+        ]))
+    })
 }
 
 fn ctx_browser() -> FastContext {
     FastContext {
         frontmost_app: Some("Google Chrome".into()),
+        ..Default::default()
     }
 }
 
@@ -254,6 +261,7 @@ fn custom_default_step_is_used() {
     let cfg = FastPathConfig {
         enabled: true,
         default_step: 5,
+        ..Default::default()
     };
     let f = FastPath::new(&cfg);
     let m = f.decide("volume up", &FastContext::default());
@@ -935,6 +943,7 @@ fn next_and_previous_tab_need_a_browser_in_front() {
     );
     let terminal = FastContext {
         frontmost_app: Some("Terminal".into()),
+        ..Default::default()
     };
     assert_eq!(
         reason("switch to the next tab", &terminal),
@@ -942,10 +951,12 @@ fn next_and_previous_tab_need_a_browser_in_front() {
     );
     let safari = FastContext {
         frontmost_app: Some("Safari".into()),
+        ..Default::default()
     };
     assert!(calls_in("next tab", &safari).is_some());
     let comet = FastContext {
         frontmost_app: Some("Comet".into()),
+        ..Default::default()
     };
     assert!(calls_in("next tab", &comet).is_some());
 }
@@ -1097,8 +1108,12 @@ fn compound_commands_match_only_when_every_part_matches() {
     let m = calls("close this tab then open a new tab").unwrap();
     assert_eq!(m[0].0, "browser_tab_close");
     assert_eq!(m[1].0, "browser_tab_new");
+    // A bare app name after an app verb takes that verb.
+    let two = calls("open Safari and chrome").expect("verb carried over");
+    assert_eq!(two.len(), 2);
+    assert_eq!(two[1], ("app_open".to_string(), json!({"app": "chrome"})));
     assert_eq!(
-        reason("open Safari and chrome", &FastContext::default()),
+        reason("open Safari and the lights", &FastContext::default()),
         DeferReason::CompoundPartial
     );
     assert_eq!(
@@ -1146,10 +1161,7 @@ fn must_defer_pronouns_vague_and_unknown() {
         "stop the music",
         "open my notes",
         "open the file report.pdf",
-        "open example.com",
-        "open youtube.com",
-        "open the downloads folder",
-        "open a new window",
+        "open the projects folder",
         "open a new document",
         "open dark mode",
         "open volume",
@@ -1211,6 +1223,7 @@ fn long_text_defers_and_disabled_defers() {
     let f = FastPath::new(&FastPathConfig {
         enabled: false,
         default_step: 10,
+        ..Default::default()
     });
     assert!(matches!(
         f.decide("mute", &FastContext::default()),

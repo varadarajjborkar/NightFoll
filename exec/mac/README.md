@@ -74,7 +74,8 @@ agent or Terminal during development), not to `nf-exec-mac` itself.
 | `camera_open` | opens Photo Booth (it asks for Camera consent itself) | none |
 | `file_open`, `file_reveal`, `file_search` | NSWorkspace, Spotlight `mdfind` | none (Full Disk Access only for protected folders) |
 | `ui_tree` | AXUIElement, compact text tree with `eN` refs | Accessibility |
-| `ui_click`, `ui_type`, `ui_key`, `ui_scroll` | AXPress when possible, else CGEvent | Accessibility (post events) |
+| `ui_click`, `ui_type`, `ui_key`, `ui_scroll` | AXPress when possible (plain clicks only), else CGEvent | Accessibility (post events) |
+| `ui_move`, `ui_drag` | CGEvent mouse moved, down, dragged, up through `Gestures.swift` | Accessibility (post events) |
 | `screen_capture` | ScreenCaptureKit, JPEG, scaled to `max_side` | Screen Recording |
 
 ## Behaviour notes
@@ -89,6 +90,13 @@ agent or Terminal during development), not to `nf-exec-mac` itself.
   can convert model pixels to points.
 - `ui_scroll`: dx and dy under 50 in absolute value are wheel lines (40 px each), otherwise pixels. Positive
   dy scrolls down, positive dx scrolls right.
+- Input (spec 0.3.0): every synthetic event goes through an `EventSink` (`Gestures.swift`). Modifiers (`cmd`, `win`
+  and `super` are Command, `alt` and `option` are Option) are set as event flags on the mouse and key events.
+  `hold_ms`, `duration_ms` and the path length are capped (10 s, 200 points). Anything pressed is released
+  before the call returns, on error too, and SIGTERM, SIGINT and SIGHUP release what is still held before the
+  process exits. Points outside every display fail with `failed`. Tests use a recording sink and refuse real
+  events under XCTest unless `NF_EXEC_LIVE=1`. `screen_capture` also returns `origin_x`, `origin_y` and
+  `screen_per_pixel` (screen point = origin + image pixel * screen_per_pixel).
 - `browser_tab_close` with `match` closes every matching tab but refuses (`ambiguous`) above 5.
 - `browser_open_url` rejects `javascript:`, `data:`, `vbscript:` and `blob:`; bare words become a web search.
 - Airplane mode does not exist on macOS; it is emulated and reported as `emulated: true`.

@@ -97,6 +97,20 @@ public enum SchemaValidator {
                 }
             case "number":
                 guard v.intValue != nil || v.doubleValue != nil else { return "'\(name)' must be a number" }
+            case "array":
+                guard let items = v.arrayValue else { return "'\(name)' must be an array" }
+                if let mx = p["maxItems"]?.intValue, items.count > mx { return "'\(name)' must have at most \(mx) items" }
+                if let mn = p["minItems"]?.intValue, items.count < mn { return "'\(name)' must have at least \(mn) items" }
+                if let ip = p["items"]?.objectValue {
+                    for (i, item) in items.enumerated() {
+                        if let err = check(item, ip, name: "\(name)[\(i)]") { return err }
+                    }
+                }
+                return nil
+            case "object":
+                guard v.objectValue != nil else { return "'\(name)' must be an object" }
+                if let err = validate(v.objectValue, against: .object(p)) { return "'\(name)': \(err)" }
+                return nil
             default: break
             }
         }

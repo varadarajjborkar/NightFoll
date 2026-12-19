@@ -44,3 +44,5 @@ node_modules/
 
 # local agent worktrees
 .claude/
+# vendored lookup tables compiled into nf-fastpath (small text, licences in DATA.md)
+!agent/crates/nf-fastpath/data/

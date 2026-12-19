@@ -1,7 +1,7 @@
 use crate::{Platform, Risk};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 /// The canonical catalogue shipped with the repository, `spec/tools.json`.
@@ -23,6 +23,90 @@ pub enum CatalogError {
     Parse(String),
 }
 
+/// One condition on an argument inside a [`RiskRule`]. Every field that is set must hold.
+/// Strings compare case-insensitively with whitespace ignored.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Condition {
+    /// The argument equals this value.
+    #[serde(default)]
+    pub equals: Option<Value>,
+    /// The (string) argument is one of these.
+    #[serde(default, rename = "in")]
+    pub one_of: Option<Vec<String>>,
+    /// The (string) argument ends with one of these suffixes.
+    #[serde(default)]
+    pub ends_with_any: Option<Vec<String>>,
+    /// The argument is present (`true`) or absent (`false`).
+    #[serde(default)]
+    pub present: Option<bool>,
+}
+
+fn norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+impl Condition {
+    fn holds(&self, arg: Option<&Value>) -> bool {
+        let present = arg.is_some_and(|v| !v.is_null());
+        if let Some(want) = self.present {
+            if want != present {
+                return false;
+            }
+        }
+        if !present {
+            return self.equals.is_none() && self.one_of.is_none() && self.ends_with_any.is_none();
+        }
+        let v = arg.expect("checked present");
+        if let Some(eq) = &self.equals {
+            let same = match (eq, v) {
+                (Value::String(a), Value::String(b)) => norm(a) == norm(b),
+                (a, b) => a == b,
+            };
+            if !same {
+                return false;
+            }
+        }
+        if let Some(list) = &self.one_of {
+            let Some(s) = v.as_str() else { return false };
+            if !list.iter().any(|x| norm(x) == norm(s)) {
+                return false;
+            }
+        }
+        if let Some(sfx) = &self.ends_with_any {
+            let Some(s) = v.as_str() else { return false };
+            let s = norm(s);
+            if !sfx.iter().any(|x| s.ends_with(&norm(x))) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// A call-dependent risk, from `risk_rules` in `spec/tools.json`: when every condition holds the
+/// call is treated as `risk`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RiskRule {
+    /// Risk when the rule matches.
+    pub risk: Risk,
+    /// Why, in plain words (shown in the confirmation prompt).
+    #[serde(default)]
+    pub reason: String,
+    /// Conditions by argument name; all must hold.
+    #[serde(default)]
+    pub when: BTreeMap<String, Condition>,
+}
+
+impl RiskRule {
+    /// Whether the rule applies to a call with these arguments.
+    pub fn matches(&self, args: &Value) -> bool {
+        !self.when.is_empty() && self.when.iter().all(|(k, c)| c.holds(args.get(k)))
+    }
+}
+
 /// One tool from `spec/tools.json`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ToolSpec {
@@ -38,9 +122,28 @@ pub struct ToolSpec {
     pub idempotent: bool,
     /// JSON Schema of the arguments.
     pub input_schema: Value,
+    /// Argument-dependent risk rules (spec 0.3.0); empty for older catalogues.
+    #[serde(default)]
+    pub risk_rules: Vec<RiskRule>,
 }
 
 impl ToolSpec {
+    /// The first rule that applies to a call with these arguments and raises it to `Confirm`.
+    pub fn matching_rule(&self, args: &Value) -> Option<&RiskRule> {
+        self.risk_rules
+            .iter()
+            .find(|r| r.risk == Risk::Confirm && r.matches(args))
+    }
+
+    /// Risk of a call: the tool risk, raised by a matching rule.
+    pub fn effective_risk(&self, args: &Value) -> Risk {
+        if self.risk == Risk::Confirm || self.matching_rule(args).is_some() {
+            Risk::Confirm
+        } else {
+            Risk::Safe
+        }
+    }
+
     /// Whether the tool is defined for `platform`.
     pub fn supports(&self, platform: Platform) -> bool {
         self.platforms
@@ -133,10 +236,80 @@ mod tests {
     #[test]
     fn embedded_spec_loads() {
         let c = ToolCatalog::embedded();
-        assert_eq!(c.tools().len(), 50);
+        assert_eq!(c.tools().len(), 52);
+        assert_eq!(c.version, "0.3.0");
         assert!(c.get("audio_change_volume").is_some());
         assert_eq!(c.get("system_lock").unwrap().risk, Risk::Confirm);
         assert!(c.get("nope").is_none());
+    }
+
+    #[test]
+    fn risk_rules_from_the_spec() {
+        use serde_json::json;
+        let c = ToolCatalog::embedded();
+        let quit = c.get("app_quit").unwrap();
+        assert_eq!(quit.effective_risk(&json!({"app": "Slack"})), Risk::Safe);
+        assert_eq!(
+            quit.effective_risk(&json!({"app": "Slack", "force": false})),
+            Risk::Safe
+        );
+        assert_eq!(
+            quit.effective_risk(&json!({"app": "Slack", "force": true})),
+            Risk::Confirm
+        );
+        let open = c.get("file_open").unwrap();
+        for p in [
+            "~/Downloads/Setup.EXE",
+            "/Applications/Foo.app",
+            "~/run.sh ",
+            "C:\\x\\a.msi",
+        ] {
+            assert_eq!(
+                open.effective_risk(&json!({"path": p})),
+                Risk::Confirm,
+                "{p}"
+            );
+        }
+        for p in ["~/Documents/report.pdf", "~/Downloads", "~/notes.txt"] {
+            assert_eq!(open.effective_risk(&json!({"path": p})), Risk::Safe, "{p}");
+        }
+        let key = c.get("ui_key").unwrap();
+        assert_eq!(
+            key.effective_risk(&json!({"chord": "Cmd + Q"})),
+            Risk::Confirm
+        );
+        assert_eq!(key.effective_risk(&json!({"chord": "cmd+w"})), Risk::Safe);
+        assert_eq!(
+            key.effective_risk(&json!({"chord": "space", "hold_ms": 2000})),
+            Risk::Safe
+        );
+        assert_eq!(
+            c.get("ui_drag").unwrap().effective_risk(&json!({})),
+            Risk::Safe
+        );
+        assert_eq!(
+            c.get("system_lock").unwrap().effective_risk(&json!({})),
+            Risk::Confirm
+        );
+    }
+
+    #[test]
+    fn rule_conditions() {
+        use serde_json::json;
+        let r: RiskRule = serde_json::from_value(json!({
+            "risk": "confirm", "reason": "x",
+            "when": {"feature": {"equals": "wifi"}, "enabled": {"equals": false}, "note": {"present": false}}
+        }))
+        .unwrap();
+        assert!(r.matches(&json!({"feature": "WiFi", "enabled": false})));
+        assert!(!r.matches(&json!({"feature": "wifi", "enabled": true})));
+        assert!(!r.matches(&json!({"feature": "wifi", "enabled": false, "note": "a"})));
+        assert!(!r.matches(&json!({"feature": "wifi"})));
+        let empty: RiskRule = serde_json::from_value(json!({"risk": "confirm"})).unwrap();
+        assert!(
+            !empty.matches(&json!({})),
+            "a rule without conditions never matches"
+        );
     }
 
     #[test]

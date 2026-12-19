@@ -125,6 +125,9 @@ pub fn relative_index(active: Option<usize>, len: usize, direction: &str) -> Opt
 
 /// Positions of tabs whose title or URL matches `text`: substring match first,
 /// fuzzy as a fallback.
+/// Most tabs one `browser_tab_close` call may close by text match (same limit as the macOS executor).
+pub const MAX_TABS_PER_CLOSE: usize = 5;
+
 pub fn match_tabs(titles: &[String], urls: &[Option<String>], text: &str) -> Vec<usize> {
     let t = fuzzy::normalize(text);
     let contains: Vec<usize> = (0..titles.len())
@@ -210,5 +213,10 @@ mod tests {
         assert_eq!(match_tabs(&titles, &urls, "youtub"), vec![2]);
         assert_eq!(match_tabs(&titles, &urls, "yotube"), vec![2]);
         assert!(match_tabs(&titles, &urls, "zzzz").is_empty());
+    }
+
+    #[test]
+    fn close_limit_matches_the_mac_executor() {
+        assert_eq!(MAX_TABS_PER_CLOSE, 5);
     }
 }

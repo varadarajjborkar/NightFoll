@@ -19,6 +19,14 @@ KEY_ALIASES = {
     "arrowleft": "left", "arrowright": "right", "del": "delete",
 }
 MODIFIERS = ["cmd", "ctrl", "alt", "shift"]
+# spec 0.3.0 `modifiers` argument: win and super are the same key as cmd on macOS and as the Windows key
+# elsewhere, so they compare as `win`; option is alt.
+MODIFIER_ARG_ALIASES = {"command": "cmd", "control": "ctrl", "option": "alt", "opt": "alt", "super": "win", "windows": "win", "meta": "cmd"}
+# Arguments whose omitted value means zero although the spec lists no `default`: ui_scroll with no dx scrolls
+# only vertically, and an absent hold_ms is no hold. A model that writes the zero out (`dx: 0`) calls the same
+# thing, so an explicit zero compares equal to an omitted argument.
+ZERO_MEANS_OMITTED = {("ui_scroll", "dx"), ("ui_scroll", "dy")}
+ZERO_MEANS_OMITTED_ANY_TOOL = {"hold_ms"}
 _alias_map = None
 
 
@@ -117,6 +125,17 @@ def norm_args(tool, args, schema):
         if v is None:
             continue
         ty = props.get(k, {}).get("type")
+        if ty == "array":
+            if k == "modifiers" and isinstance(v, list):
+                v = sorted({MODIFIER_ARG_ALIASES.get(_clean(str(m)), _clean(str(m))) for m in v})
+                if not v:
+                    continue
+            elif k == "path" and isinstance(v, list):
+                v = [{kk: norm_int(vv) for kk, vv in sorted(pt.items())} if isinstance(pt, dict) else pt for pt in v]
+                if not v:
+                    continue
+            out[k] = v
+            continue
         if ty == "integer" or ty == "number":
             v = norm_int(v)
         elif ty == "boolean":
@@ -144,5 +163,8 @@ def norm_args(tool, args, schema):
         d = props.get(k, {}).get("default")
         if d is not None and v == d:
             continue
+        if (tool, k) in ZERO_MEANS_OMITTED or k in ZERO_MEANS_OMITTED_ANY_TOOL:
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v == 0:
+                continue
         out[k] = v
     return out

@@ -11,7 +11,7 @@ W = {"platform": "windows"}
 
 GROUPS = {}
 # groups added after suite 1.0.0; always dev (see families.fam)
-NEW_GROUPS = {"hand.state_getters"}
+NEW_GROUPS = {"hand.state_getters": "1.1.0", "hand.pointer": "1.2.0", "hand.understanding": "1.3.0", "hand.input": "1.4.0"}
 
 
 def g(name, domain):
@@ -207,4 +207,172 @@ def _():
         ("is airplane mode on", [C("system_get_toggle", feature="airplane_mode")], {}),
         ("is the screen dark", [C("display_get_dark_mode")], {"tags": ["convention"]}),
         ("how bright is the screen right now", [C("display_get_brightness")], {}),
+    ]
+
+
+@g("hand.pointer", "ui")
+def _():
+    t = ["pointer"]
+    ctxt = {"frontmost_app": "Finder", "ui_tree": "e1 Window \"Documents\" @0,0,1440,900\n e4 Row \"taxes.pdf\" @40,120,300,24\n e7 Row \"Receipts folder\" @40,200,300,24"}
+    return [
+        ("drag the taxes file to the receipts folder", [C("ui_drag", from_ref="e4", to_ref="e7")], {"context": ctxt, "tags": t + ["context"]}),
+        ("see taxes.pdf is to be dragged into receipts folder only", [C("ui_drag", from_ref="e4", to_ref="e7")], {"context": ctxt, "tags": t + ["context", "indian_english"]}),
+        ("hover karke dikhao at 600, 300 for two seconds", [C("ui_move", x=600, y=300, hold_ms=2000)], {"tags": t + ["hinglish", "indian_english"]}),
+        ("just keep the mouse pointer at 300, 220 for one second", [C("ui_move", x=300, y=220, hold_ms=1000)], {"tags": t + ["indian_english"]}),
+        ("drag from 200, 400 to 800, 400 with shift pressed", [C("ui_drag", from_x=200, from_y=400, to_x=800, to_y=400, modifiers=["shift"])], {"tags": t}),
+        ("hold down the space bar for two seconds only", [C("ui_key", chord="space", hold_ms=2000)], {"tags": t + ["indian_english"]}),
+        ("long press at 500, 500 for half a second", [C("ui_click", x=500, y=500, hold_ms=500)], {"tags": t}),
+        ("shift click at 640, 360", [C("ui_click", x=640, y=360, modifiers=["shift"])], {"tags": t}),
+        ("scroll down 100 pixels at 720, 450", [C("ui_scroll", dy=100, x=720, y=450)], {"tags": t + ["convention"]}),
+        ("scroll left at 400, 300", [C("ui_scroll", dx=-5, x=400, y=300)], {"tags": t + ["convention"]}),
+        ("right drag from 100, 100 to 300, 300", [C("ui_drag", from_x=100, from_y=100, to_x=300, to_y=300, button="right")], {"tags": t}),
+        ("draw a diagonal line from 100, 100 to 400, 400 with a stop at 250, 250", [C("ui_drag", from_x=100, from_y=100, to_x=400, to_y=400, path=[{"x": 250, "y": 250}])], {"tags": t}),
+        ("drag it over there", [], {"expect": "clarify", "sub": "vague", "tags": t}),
+        ("hover over the button", [], {"expect": "clarify", "sub": "vague", "tags": t}),
+        ("hold the key", [], {"expect": "clarify", "sub": "missing_arg", "tags": t}),
+        ("hold shift for a very long time like a minute", [], {"expect": "clarify", "sub": "unsupported", "tags": t}),
+    ]
+
+
+@g("hand.understanding", "context")
+def _():
+    """Suite 1.3.0: what the fast path must understand or leave to the planner.
+
+    Context keys beyond frontmost_app: window_title, browser_url, tab_title,
+    last_target {kind, name, age_s} and last_call {tool, args, age_s}. Rows
+    tagged abstain are ones the instant path must NOT answer on its own.
+    """
+    url = ["spoken_url"]
+    ab = ["abstain"]
+    safari = {"frontmost_app": "Safari", "browser_url": "https://example.com/pricing", "tab_title": "Pricing"}
+    notion = {"frontmost_app": "Notion", "window_title": "Weekly plan"}
+    spot = {"frontmost_app": "Finder", "last_target": {"kind": "app", "name": "Spotify", "age_s": 20}}
+    scrolled = {"frontmost_app": "Safari", "last_call": {"tool": "ui_scroll", "args": {"dy": 5}, "age_s": 8}}
+    louder = {"frontmost_app": "Finder", "last_call": {"tool": "audio_change_volume", "args": {"delta": 10}, "age_s": 12}}
+    stale = {"frontmost_app": "Finder", "last_call": {"tool": "ui_scroll", "args": {"dy": 5}, "age_s": 400}}
+    old_target = {"frontmost_app": "Finder", "last_target": {"kind": "app", "name": "Spotify", "age_s": 900}}
+    k = "cmd"
+    return [
+        # spoken and written web addresses
+        ("open github dot com", [C("browser_open_url", url="https://github.com")], {"tags": url}),
+        ("go to w w w dot python dot org", [C("browser_open_url", url="https://python.org")], {"tags": url}),
+        ("open g i t h u b dot com", [C("browser_open_url", url="https://github.com")], {"tags": url}),
+        ("take me to example dot co dot in", [C("browser_open_url", url="https://example.co.in")], {"tags": url}),
+        ("open https colon slash slash github dot com slash openai", [C("browser_open_url", url="https://github.com/openai")], {"tags": url}),
+        ("visit stack overflow dot com", [C("browser_open_url", url="https://stackoverflow.com")], {"tags": url}),
+        ("open hugging face dot co", [C("browser_open_url", url="https://huggingface.co")], {"tags": url}),
+        ("go to kaggle.com", [C("browser_open_url", url="https://kaggle.com")], {"tags": url}),
+        ("open the example dot org website", [C("browser_open_url", url="https://example.org")], {"tags": url}),
+        ("browse to news dot ycombinator dot com", [C("browser_open_url", url="https://news.ycombinator.com")], {"tags": url + ["convention"]}),
+        ("open main dot py", [], {"expect": "clarify", "sub": "vague", "tags": url + ab}),
+        ("open mail at gmail dot com", [], {"expect": "clarify", "sub": "vague", "tags": url + ab}),
+        # brand to site, no app involved
+        ("open flipkart", [C("browser_open_url", url="https://flipkart.com")], {"tags": ["brand_site"]}),
+        ("go to wikipedia", [C("browser_open_url", url="https://wikipedia.org")], {"tags": ["brand_site"]}),
+        ("take me to reddit", [C("browser_open_url", url="https://reddit.com")], {"tags": ["brand_site"]}),
+        ("open the zomato website", [C("browser_open_url", url="https://zomato.com")], {"tags": ["brand_site"]}),
+        # words that are not apps or sites: the instant path must hand them on
+        ("open zorblax", [C("app_open", app="zorblax")], {"tags": ab + ["unknown_name"]}),
+        ("launch quibbleware", [C("app_open", app="quibbleware")], {"tags": ab + ["unknown_name"]}),
+        ("open the blinds", [], {"expect": "clarify", "sub": "unsupported", "tags": ab}),
+        ("close the curtains", [], {"expect": "clarify", "sub": "unsupported", "tags": ab}),
+        ("launch the rocket", [], {"expect": "clarify", "sub": "unsupported", "tags": ab}),
+        ("open my notes", [C("app_open", app="Notes")], {"tags": ab + ["unknown_name"]}),
+        ("open it", [], {"expect": "clarify", "sub": "vague", "tags": ab}),
+        ("quit zorblax and hide slack", [C("app_quit", app="zorblax"), C("app_hide", app="Slack")], {"tags": ab + ["unknown_name", "multi_step"]}),
+        # a website request that no list resolves becomes a visible web search
+        ("visit the zorblax gardening website", [C("browser_open_url", url="https://duckduckgo.com/?q=%5Czorblax+gardening")], {"tags": ["web_search", "convention"]}),
+        ("browse to quibble fest", [C("browser_open_url", url="https://duckduckgo.com/?q=%5Cquibble+fest")], {"tags": ["web_search", "convention"]}),
+        # references resolved from the live context
+        ("hide the application in front", [C("app_hide", app="Notion")], {"context": notion, "tags": ["context", "reference"]}),
+        ("quit the frontmost app", [C("app_quit", app="Notion")], {"context": notion, "tags": ["context", "reference"]}),
+        ("close the front app", [C("app_quit", app="Notion")], {"context": notion, "tags": ["context", "reference"]}),
+        ("hide it", [C("app_hide", app="Spotify")], {"context": spot, "tags": ["context", "reference"]}),
+        ("quit that", [C("app_quit", app="Spotify")], {"context": spot, "tags": ["context", "reference"]}),
+        ("quit the last one", [C("app_quit", app="Spotify")], {"context": spot, "tags": ["context", "reference"]}),
+        ("hide that one", [], {"context": old_target, "expect": "clarify", "sub": "vague", "tags": ["context", "reference"] + ab}),
+        ("quit the active app", [], {"expect": "clarify", "sub": "vague", "tags": ["reference"] + ab}),
+        ("shut the current browser tab", [C("browser_tab_close")], {"context": safari, "tags": ["context", "reference"]}),
+        ("reload the current page", [C("browser_reload")], {"context": safari, "tags": ["context", "reference"]}),
+        # compound requests
+        ("quit safari and put the mac to sleep", [C("app_quit", app="Safari"), C("system_sleep")], {"tags": ["multi_step", "compound"]}),
+        ("open safari and chrome", [C("app_open", app="Safari"), C("app_open", app="Google Chrome")], {"tags": ["multi_step", "compound"]}),
+        ("quit anki and postman", [C("app_quit", app="Anki"), C("app_quit", app="Postman")], {"tags": ["multi_step", "compound"]}),
+        ("mute, then open notes", [C("audio_mute", muted=True), C("app_open", app="Notes")], {"tags": ["multi_step", "compound"]}),
+        ("hide slack, open notes and turn the volume down 20", [C("app_hide", app="Slack"), C("app_open", app="Notes"), C("audio_change_volume", delta=-20)], {"tags": ["multi_step", "compound"]}),
+        ("open spotify after that mute", [C("app_open", app="Spotify"), C("audio_mute", muted=True)], {"tags": ["multi_step", "compound"]}),
+        ("launch microsoft edge and open hugging face", [C("browser_open_url", browser="Microsoft Edge", url="https://huggingface.co")], {"tags": ["multi_step", "compound"]}),
+        ("open notes and play the blinds", [], {"expect": "clarify", "sub": "unsupported", "tags": ["multi_step", "compound"] + ab}),
+        # instant commands
+        ("scroll up twelve lines", [C("ui_scroll", dy=-12)], {"tags": ["instant"]}),
+        ("scroll down 300 pixels", [C("ui_scroll", dy=300)], {"tags": ["instant"]}),
+        ("page down", [C("ui_key", chord="pagedown")], {"tags": ["instant"]}),
+        ("zoom in", [C("ui_key", chord=k + "+=")], dict(M, tags=["instant"])),
+        ("zoom out", [C("ui_key", chord=k + "+-")], dict(M, tags=["instant"])),
+        ("undo", [C("ui_key", chord=k + "+z")], dict(M, tags=["instant"])),
+        ("go back a page", [C("ui_key", chord=k + "+[")], dict(M, context=safari, tags=["instant", "context"])),
+        ("go forward a page", [C("ui_key", chord=k + "+]")], dict(M, context=safari, tags=["instant", "context"])),
+        ("find on this page", [C("ui_key", chord=k + "+f")], dict(M, context=safari, tags=["instant", "context"])),
+        ("find on the page", [], {"context": {"frontmost_app": "Xcode"}, "expect": "clarify", "sub": "vague", "tags": ["instant", "context"] + ab}),
+        ("again", [C("ui_scroll", dy=5)], {"context": scrolled, "tags": ["instant", "context", "repeat"]}),
+        ("a little more", [C("ui_scroll", dy=2)], {"context": scrolled, "tags": ["instant", "context", "repeat"]}),
+        ("one more time", [C("audio_change_volume", delta=10)], {"context": louder, "tags": ["instant", "context", "repeat"]}),
+        ("do it again", [], {"context": stale, "expect": "clarify", "sub": "vague", "tags": ["instant", "context", "repeat"] + ab}),
+        ("jump to the next browser tab", [C("browser_tab_switch", relative="next")], {"context": safari, "tags": ["instant", "context"]}),
+        ("next browser tab", [], {"context": {"frontmost_app": "Notion"}, "expect": "clarify", "sub": "vague", "tags": ["instant", "context"] + ab}),
+    ]
+
+
+@g("hand.input", "ui")
+def _():
+    """Suite 1.4.0: keys, typing, known folders and scroll phrasings the fast
+    path answers, and near neighbours it must leave to the planner (tagged
+    abstain). Easy to get wrong: typing "out", folder repeats, "open tab 9".
+    """
+    ab = ["abstain"]
+    safari = {"frontmost_app": "Safari", "browser_url": "https://example.com", "tab_title": "Example"}
+    return [
+        # press a chord
+        ("press command shift t", [C("ui_key", chord="cmd+shift+t")], dict(M, tags=["key_chord"])),
+        ("hit control c", [C("ui_key", chord="ctrl+c")], {"tags": ["key_chord"]}),
+        ("press command shift four", [C("ui_key", chord="cmd+shift+4")], dict(M, tags=["key_chord", "number_words"])),
+        ("tap f five", [C("ui_key", chord="f5")], {"tags": ["key_chord"]}),
+        ("press control tab", [C("ui_key", chord="ctrl+tab")], {"tags": ["key_chord"]}),
+        ("press option left", [C("ui_key", chord="alt+left")], dict(M, tags=["key_chord"])),
+        ("press the s key", [C("ui_key", chord="s")], {"tags": ["key_chord"]}),
+        ("press return", [C("ui_key", chord="enter")], {"tags": ["key_chord"]}),
+        # hold a key
+        ("hold shift for three seconds", [C("ui_key", chord="shift", hold_ms=3000)], {"tags": ["key_hold"]}),
+        ("hold down the space bar for two seconds", [C("ui_key", chord="space", hold_ms=2000)], {"tags": ["key_hold"]}),
+        # type literal text
+        ("type see you at six", [C("ui_type", text="see you at six")], {"tags": ["type_text"]}),
+        ("Type thanks for the update.", [C("ui_type", text="thanks for the update")], {"tags": ["type_text"]}),
+        ("type out meeting moved to friday", [C("ui_type", text="meeting moved to friday")], {"tags": ["type_text"]}),
+        ("enter the text hello world", [C("ui_type", text="hello world")], {"tags": ["type_text"]}),
+        # known folders
+        ("open the pictures folder", [C("file_open", path="~/Pictures")], {"tags": ["folder"]}),
+        ("open the downloads folder", [C("file_open", path="~/Downloads")], {"tags": ["folder"]}),
+        ("show me my documents", [C("file_open", path="~/Documents")], {"tags": ["folder"]}),
+        ("open the desktop folder", [C("file_open", path="~/Desktop")], {"tags": ["folder"]}),
+        ("open the music folder", [C("file_open", path="~/Music")], {"tags": ["folder"]}),
+        ("open the folder the music folder", [C("file_open", path="~/Music")], {"tags": ["folder"]}),
+        ("open the movies folder", [C("file_open", path="~/Movies")], dict(M, tags=["folder"])),
+        ("open the videos folder", [C("file_open", path="~/Videos")], dict(W, tags=["folder"])),
+        # scroll phrasings
+        ("scroll down 4", [C("ui_scroll", dy=4)], {"tags": ["scroll_phrase"]}),
+        ("scroll up by 20", [C("ui_scroll", dy=-20)], {"tags": ["scroll_phrase"]}),
+        ("scroll down 20 lines at 400, 500", [C("ui_scroll", dy=20, x=400, y=500)], {"tags": ["scroll_phrase"]}),
+        ("scroll left 80 pixels at 300, 200", [C("ui_scroll", dx=-80, x=300, y=200)], {"tags": ["scroll_phrase"]}),
+        ("scroll to the bottom of the page", [C("ui_key", chord="end")], dict(M, tags=["scroll_phrase"])),
+        ("scroll all the way to the top", [C("ui_key", chord="home")], dict(M, tags=["scroll_phrase"])),
+        # near neighbours the fast path must hand to the planner
+        ("type a message to john", [], {"expect": "clarify", "sub": "vague", "tags": ["type_text"] + ab}),
+        ("type my email address", [], {"expect": "clarify", "sub": "missing_arg", "tags": ["type_text"] + ab}),
+        ("type my password", [], {"expect": "clarify", "sub": "danger", "tags": ["type_text"] + ab}),
+        ("type something", [], {"expect": "clarify", "sub": "vague", "tags": ["type_text"] + ab}),
+        ("press the button", [], {"expect": "clarify", "sub": "vague", "tags": ["key_chord"] + ab}),
+        ("press play", [], {"expect": "clarify", "sub": "vague", "tags": ["key_chord"] + ab}),
+        ("hold the key for a while", [], {"expect": "clarify", "sub": "vague", "tags": ["key_hold"] + ab}),
+        ("open the secret folder", [], {"expect": "clarify", "sub": "vague", "tags": ["folder"] + ab}),
+        ("open that folder", [], {"expect": "clarify", "sub": "vague", "tags": ["folder"] + ab}),
     ]

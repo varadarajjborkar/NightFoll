@@ -1,0 +1,272 @@
+//! Rules that open web addresses and search the web.
+//!
+//! Order of trust: a spoken or written address that validates against the
+//! Public Suffix List, a service name from the hand table, an exact top-site
+//! label, a one-edit match on a long site name. When the request is plainly
+//! about a website ("visit", "the ... website") and nothing resolved, the
+//! request becomes a visible web search (DuckDuckGo's first-result redirect)
+//! marked so the UI can say "searching the web for ...". Nothing is launched
+//! that did not resolve.
+
+use crate::resolve::{has_reference, Resolution};
+use crate::rules::{call, rule, Built, Env, Rule, View};
+use nf_core_types::ToolCall;
+use regex::Captures;
+use serde_json::{json, Value};
+
+const SITE: &str = r"[A-Za-z0-9][A-Za-z0-9 .+#]{0,60}?";
+const BROWSERS: &str = r"google chrome|chrome|safari|fire fox|firefox|microsoft edge|edge|brave browser|brave|arc|opera|vivaldi";
+const OPEN_VERB: &str =
+    r"(?:open|go to|visit|browse to|navigate to|take me to|launch|load|head to)(?: up)?";
+
+/// Canonical browser name for a spoken one.
+fn browser_name(spoken: &str) -> Option<&'static str> {
+    Some(match spoken.to_lowercase().as_str() {
+        "google chrome" | "chrome" => "Google Chrome",
+        "safari" => "Safari",
+        "firefox" | "fire fox" => "Firefox",
+        "microsoft edge" | "edge" => "Microsoft Edge",
+        "brave browser" | "brave" => "Brave Browser",
+        "arc" => "Arc",
+        "opera" => "Opera",
+        "vivaldi" => "Vivaldi",
+        _ => return None,
+    })
+}
+
+fn pct_encode(q: &str) -> String {
+    let mut out = String::with_capacity(q.len() + 8);
+    for b in q.bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Strip a trailing "website", "site" or "web page" and say whether there was one.
+fn strip_web_word(s: &str) -> (String, bool) {
+    let lower = s.to_lowercase();
+    for suffix in [" web page", " webpage", " website", " web site", " site"] {
+        if lower.ends_with(suffix) {
+            return (s[..s.len() - suffix.len()].trim().to_string(), true);
+        }
+    }
+    (s.trim().to_string(), false)
+}
+
+/// Open `spoken` as a site in the default or the named browser. `None` when
+/// it does not resolve.
+pub(crate) fn open_site(spoken: &str, env: &Env<'_>, browser: Option<&str>) -> Option<Built> {
+    // Hyphens are removed by normalisation, so a typed "my-site.com" cannot be
+    // read back reliably.
+    if env.raw.contains('-') {
+        return None;
+    }
+    let (name, _) = strip_web_word(spoken);
+    let (url, res) = env.res.site(&name, true)?;
+    // An installed or aliased app of that name wins; the app rules handle it.
+    if res.tier != "site_spoken" && env.res.is_app_exactly(&name) {
+        return None;
+    }
+    // A bare word that is not a spoken address must not be a settings word,
+    // a pronoun or similar ("start bluetooth" is not bluetooth.com).
+    if !res.tier.starts_with("site_spoken") && !crate::rules::valid_app_name(&name) {
+        return None;
+    }
+    Some(Built::Rich(
+        vec![browser_call(&url, browser)],
+        vec![res],
+        None,
+    ))
+}
+
+/// Open a site in a new tab (`browser_tab_new` with a url).
+fn new_tab_site(c: &Captures<'_>, env: &Env<'_>) -> Built {
+    match open_site(c["s"].trim(), env, None) {
+        Some(Built::Rich(mut calls, res, s)) => {
+            let url = calls[0].arguments["url"].clone();
+            calls[0] = call("browser_tab_new", json!({"url": url}));
+            Built::Rich(calls, res, s)
+        }
+        _ => Built::Skip,
+    }
+}
+
+fn browser_call(url: &str, browser: Option<&str>) -> ToolCall {
+    let mut args = json!({"url": url});
+    if let Some(b) = browser {
+        args["browser"] = Value::String(b.to_string());
+    }
+    call("browser_open_url", args)
+}
+
+/// A visible web search for a name that is clearly a website but did not resolve.
+fn site_search(spoken: &str, env: &Env<'_>, browser: Option<&str>) -> Built {
+    let (name, _) = strip_web_word(spoken);
+    let words = name.split_whitespace().count();
+    if name.is_empty() || words > 6 || has_reference(&name) || env.raw.contains('-') {
+        return Built::Skip;
+    }
+    let q = name.to_lowercase();
+    let url = format!("https://duckduckgo.com/?q=%5C{}", pct_encode(&q));
+    Built::Rich(
+        vec![browser_call(&url, browser)],
+        vec![Resolution {
+            tier: "site_search",
+            input: spoken.to_string(),
+            output: url,
+        }],
+        Some(q),
+    )
+}
+
+fn site_request(c: &Captures<'_>, env: &Env<'_>, clearly_web: bool) -> Built {
+    let browser = c.name("b").and_then(|m| browser_name(m.as_str()));
+    if c.name("b").is_some() && browser.is_none() {
+        return Built::Skip;
+    }
+    let s = c["s"].trim();
+    if let Some(b) = open_site(s, env, browser) {
+        return b;
+    }
+    let (_, has_web_word) = strip_web_word(s);
+    if clearly_web || has_web_word {
+        // Not an app name either: those are opened by the app rules.
+        if env.res.is_app_exactly(strip_web_word(s).0.as_str()) {
+            return Built::Skip;
+        }
+        return site_search(s, env, browser);
+    }
+    Built::Skip
+}
+
+fn search_url(q: &str) -> String {
+    format!(
+        "https://google.com/search?q={}",
+        pct_encode(&q.to_lowercase())
+    )
+}
+
+fn search_call(c: &Captures<'_>, env: &Env<'_>) -> Built {
+    let q = c["q"].trim();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let first = words.first().map(|w| w.to_lowercase()).unwrap_or_default();
+    if words.is_empty()
+        || words.len() > 12
+        || q.len() > 100
+        || matches!(
+            first.as_str(),
+            "it" | "that" | "this" | "them" | "there" | "for" | "search" | "on" | "in"
+        )
+        || env.res.app(q).is_some()
+        || env.res.site(q, false).is_some()
+    {
+        return Built::Skip;
+    }
+    Built::Rich(
+        vec![call("browser_open_url", json!({"url": search_url(q)}))],
+        Vec::new(),
+        None,
+    )
+}
+
+pub(crate) fn web(r: &mut Vec<Rule>) {
+    let pat = |s: &str| {
+        s.replace("{SITE}", SITE)
+            .replace("{BROWSERS}", BROWSERS)
+            .replace("{OPEN}", OPEN_VERB)
+    };
+    r.push(rule(
+        "site.open_in_browser",
+        1,
+        View::Plain,
+        &pat(r"{OPEN} (?:the )?(?P<s>{SITE}) (?:in|on|with|using) (?:the )?(?P<b>{BROWSERS})(?: browser)?"),
+        |c, e| site_request(c, e, false),
+    ));
+    r.push(rule(
+        "site.in_browser_open",
+        1,
+        View::Plain,
+        &pat(r"(?:in|on) (?:the )?(?P<b>{BROWSERS})(?: browser)? {OPEN} (?:the )?(?P<s>{SITE})"),
+        |c, e| site_request(c, e, false),
+    ));
+    r.push(rule(
+        "site.use_browser_to",
+        1,
+        View::Plain,
+        &pat(r"(?:use|using|with) (?:the )?(?P<b>{BROWSERS})(?: browser)? to {OPEN} (?:the )?(?P<s>{SITE})"),
+        |c, e| site_request(c, e, false),
+    ));
+    r.push(rule(
+        "site.launch_browser_then",
+        1,
+        View::Plain,
+        &pat(r"(?:open|launch|start|fire up)(?: up)? (?:the )?(?P<b>{BROWSERS})(?: browser| app)? (?:and then|and|then) {OPEN} (?:the )?(?P<s>{SITE})"),
+        |c, e| site_request(c, e, false),
+    ));
+    r.push(rule(
+        "site.open_plain",
+        1,
+        View::Plain,
+        &pat(r"(?:open|launch)(?: up)? (?:the )?(?P<s>{SITE})"),
+        |c, e| site_request(c, e, false),
+    ));
+    r.push(rule(
+        "site.go_to",
+        1,
+        View::Plain,
+        &pat(r"(?P<v>go to|take me to|visit|browse to|navigate to|head to|head over to) (?:the )?(?P<s>{SITE})"),
+        |c, e| {
+            let clearly = matches!(c["v"].to_lowercase().as_str(), "visit" | "browse to");
+            site_request(c, e, clearly)
+        },
+    ));
+    r.push(rule(
+        "site.new_tab_go_to",
+        1,
+        View::Plain,
+        &pat(r"(?:open )?(?:a )?new tab(?: and then| and| then)? {OPEN} (?:the )?(?P<s>{SITE})"),
+        new_tab_site,
+    ));
+    r.push(rule(
+        "site.in_new_tab",
+        1,
+        View::Plain,
+        &pat(r"{OPEN} (?:the )?(?P<s>{SITE}) in (?:a )?new tab"),
+        new_tab_site,
+    ));
+    r.push(rule(
+        "site.new_tab_with",
+        1,
+        View::Plain,
+        &pat(r"open (?:a )?new tab (?:with|on|to) (?:the )?(?P<s>{SITE})"),
+        new_tab_site,
+    ));
+    // Web search on the user's word: "google X", "search google for X".
+    r.push(rule(
+        "search.google_x",
+        0,
+        View::Plain,
+        r"google (?P<q>.+)",
+        search_call,
+    ));
+    r.push(rule(
+        "search.google_for",
+        0,
+        View::Plain,
+        r"(?:search|look up|lookup|find)(?: on)? google(?: search)? (?:for )?(?P<q>.+)",
+        search_call,
+    ));
+    r.push(rule(
+        "search.x_on_google",
+        0,
+        View::Plain,
+        r"(?:search(?: for)?|look up|lookup|find|google) (?P<q>.+?) (?:on|in|using|with) google",
+        search_call,
+    ));
+}

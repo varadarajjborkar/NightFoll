@@ -179,10 +179,14 @@ impl Server {
         }
         match rx.recv_timeout(budget) {
             Ok(r) => r,
-            Err(_) => Err(ToolError::timeout(format!(
-                "{name} did not finish within {} s",
-                budget.as_secs()
-            ))),
+            Err(_) => {
+                // never leave a key or mouse button pressed behind a timed-out call
+                crate::tools::on_timeout();
+                Err(ToolError::timeout(format!(
+                    "{name} did not finish within {} s",
+                    budget.as_secs()
+                )))
+            }
         }
     }
 }
@@ -319,6 +323,35 @@ mod tests {
         assert_eq!(r["result"]["structuredContent"]["args"]["relative"], "next");
         let r = call(&s, r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"browser_tab_switch","arguments":{"relative":"sideways"}}}"#);
         assert_eq!(r["result"]["isError"], true);
+    }
+
+    #[test]
+    fn input_tools_validate_modifiers_paths_and_hold_limits() {
+        let s = server();
+        let run = |name: &str, args: &str| {
+            let line = format!(r#"{{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{{"name":"{name}","arguments":{args}}}}}"#);
+            call(&s, &line)["result"].clone()
+        };
+        let r = run("ui_drag", r#"{"from_x":1,"from_y":2,"to_x":30,"to_y":40,"path":[{"x":5,"y":5}],"modifiers":["CTRL"],"hold_ms":300}"#);
+        assert_eq!(r["isError"], false);
+        let a = &r["structuredContent"]["args"];
+        assert_eq!(a["duration_ms"], 400, "default applied");
+        assert_eq!(a["button"], "left");
+        assert_eq!(a["modifiers"][0], "ctrl");
+        assert_eq!(a["path"][0]["x"].as_f64(), Some(5.0));
+        for (name, args) in [
+            ("ui_drag", r#"{"hold_ms":10001}"#),
+            ("ui_drag", r#"{"duration_ms":-5}"#),
+            ("ui_drag", r#"{"path":[{"x":1}]}"#),
+            ("ui_drag", r#"{"x":1,"y":2}"#),
+            ("ui_click", r#"{"x":1,"y":2,"modifiers":["hyper"]}"#),
+            ("ui_move", r#"{"x":1,"y":2,"hold_ms":99999}"#),
+            ("ui_key", r#"{"chord":"a","hold_ms":20000}"#),
+        ] {
+            assert_eq!(run(name, args)["isError"], true, "{name} {args}");
+        }
+        assert_eq!(run("ui_scroll", r#"{"dy":3,"x":10,"y":20}"#)["isError"], false);
+        assert_eq!(run("ui_move", r#"{"ref":"e3","hold_ms":800}"#)["isError"], false);
     }
 
     #[test]

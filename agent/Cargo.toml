@@ -7,6 +7,7 @@ members = [
     "crates/nf-mcp",
     "crates/nf-planner",
     "crates/nf-fastpath",
+    "crates/nf-lexicon",
     "crates/nf-safety",
     "crates/nf-testkit",
     "crates/nightfoll-agent",
@@ -45,6 +46,7 @@ nf-telemetry = { path = "crates/nf-telemetry" }
 nf-mcp = { path = "crates/nf-mcp" }
 nf-planner = { path = "crates/nf-planner" }
 nf-fastpath = { path = "crates/nf-fastpath" }
+nf-lexicon = { path = "crates/nf-lexicon" }
 nf-safety = { path = "crates/nf-safety" }
 nf-testkit = { path = "crates/nf-testkit" }
 

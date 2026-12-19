@@ -36,6 +36,9 @@ struct Cli {
     /// Planner model id.
     #[arg(long, global = true)]
     planner_model: Option<String>,
+    /// Planner system prompt version, 2 or 3 (default 3).
+    #[arg(long, global = true)]
+    prompt_version: Option<u32>,
     /// Disable the deterministic fast path (always use the planner).
     #[arg(long, global = true)]
     no_fastpath: bool,
@@ -99,6 +102,9 @@ fn load_config(cli: &Cli) -> Result<Config> {
     }
     if let Some(e) = &cli.executor {
         cfg.executor.path = e.display().to_string();
+    }
+    if let Some(v) = cli.prompt_version {
+        cfg.planner.prompt_version = v;
     }
     if cli.no_fastpath {
         cfg.fastpath.enabled = false;

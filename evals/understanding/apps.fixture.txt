@@ -1,0 +1,60 @@
+Activity Monitor
+Adobe Acrobat
+Adobe Photoshop
+Android Studio
+Anki
+Arc
+Books
+Brave Browser
+Calculator
+Calendar
+Clock
+Cursor
+Discord
+Docker
+Dropbox
+FaceTime
+Figma
+Finder
+Firefox
+Google Chrome
+Keynote
+Mail
+Maps
+Messages
+Microsoft Edge
+Microsoft Excel
+Microsoft Outlook
+Microsoft PowerPoint
+Microsoft Teams
+Microsoft Word
+Music
+Notes
+Notion
+Numbers
+OBS
+Obsidian
+OneNote
+Pages
+Photo Booth
+Photos
+Podcasts
+Postman
+Preview
+PyCharm
+Reminders
+Safari
+Skype
+Slack
+Spotify
+Steam
+System Settings
+Telegram
+Terminal
+TextEdit
+VLC
+Visual Studio Code
+WhatsApp
+Xcode
+iTerm
+zoom.us

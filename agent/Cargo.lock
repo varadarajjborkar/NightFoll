@@ -923,10 +923,15 @@ version = "0.1.0"
 dependencies = [
  "nf-config",
  "nf-core-types",
+ "nf-lexicon",
  "nf-planner",
  "regex",
  "serde_json",
 ]
+
+[[package]]
+name = "nf-lexicon"
+version = "0.1.0"
 
 [[package]]
 name = "nf-mcp"

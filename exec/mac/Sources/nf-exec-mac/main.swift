@@ -37,6 +37,19 @@ if args.contains("--request-permissions") {
     exit(0)
 }
 
+// A stopped executor must not leave a key or mouse button pressed (spec conventions.holds).
+var signalSources: [DispatchSourceSignal] = []
+for sig in [SIGTERM, SIGINT, SIGHUP] {
+    signal(sig, SIG_IGN)
+    let src = DispatchSource.makeSignalSource(signal: sig, queue: .global(qos: .userInitiated))
+    src.setEventHandler {
+        InputSystem.releaseAllActive()
+        exit(0)
+    }
+    src.resume()
+    signalSources.append(src)
+}
+
 let registry = ToolRegistry(config: config)
 Task {
     do {

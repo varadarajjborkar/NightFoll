@@ -127,6 +127,9 @@ pub struct PlannerConfig {
     pub exclude_tools: Vec<String>,
     /// Max recent actions kept in the compact context.
     pub recent_actions: usize,
+    /// System prompt version (2 or 3). 3 adds the web-search convention, the
+    /// ask-do-not-act rule and the `now:` line rule; 2 is kept to repeat runs.
+    pub prompt_version: u32,
 }
 
 impl Default for PlannerConfig {
@@ -141,6 +144,7 @@ impl Default for PlannerConfig {
             include_ui_tools: true,
             exclude_tools: Vec::new(),
             recent_actions: 5,
+            prompt_version: 3,
         }
     }
 }
@@ -258,6 +262,9 @@ pub struct FastPathConfig {
     /// Volume and brightness step in percentage points when the user gives no
     /// amount ("volume up").
     pub default_step: u8,
+    /// Read the Chrome and Edge bookmarks of this user, locally and read-only,
+    /// to resolve site names ("open jira"). Never overrides an installed app.
+    pub bookmarks: bool,
 }
 
 impl Default for FastPathConfig {
@@ -265,6 +272,35 @@ impl Default for FastPathConfig {
         Self {
             enabled: true,
             default_step: 10,
+            bookmarks: true,
+        }
+    }
+}
+
+/// Live context settings (front app, window and tab, last target).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ContextConfig {
+    /// Read the front app, window title and browser tab for the fast path and
+    /// the planner prompt. Uses only read-only executor getters.
+    pub enabled: bool,
+    /// Also read window title and browser tab (url, title). Costs one more
+    /// executor call and may need Accessibility or browser automation
+    /// permission; off keeps only the front app.
+    pub rich: bool,
+    /// How long the front app stays valid without a refresh, in milliseconds.
+    pub max_age_ms: u64,
+    /// How long window and tab details stay valid, in milliseconds.
+    pub rich_max_age_ms: u64,
+}
+
+impl Default for ContextConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            rich: true,
+            max_age_ms: 3000,
+            rich_max_age_ms: 20000,
         }
     }
 }
@@ -313,6 +349,8 @@ pub struct Config {
     pub safety: SafetyConfig,
     /// Fast path.
     pub fastpath: FastPathConfig,
+    /// Live context.
+    pub context: ContextConfig,
     /// Telemetry.
     pub telemetry: TelemetryConfig,
     /// Optional path of a `tools.json` replacing the embedded catalogue.
@@ -446,6 +484,9 @@ impl Config {
         }
         if self.planner.repair_retries > 3 {
             errs.push("planner.repair_retries must be at most 3".into());
+        }
+        if !(2..=3).contains(&self.planner.prompt_version) {
+            errs.push("planner.prompt_version must be 2 or 3".into());
         }
         if self.planner.recent_actions > 20 {
             errs.push("planner.recent_actions must be at most 20".into());

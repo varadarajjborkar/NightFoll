@@ -19,20 +19,23 @@ import handwritten as H  # noqa: E402
 import lexicon as L  # noqa: E402
 from engine import Ctx, assign_splits, finalize, make_rng  # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.4.0"
 SPEC = json.loads((HERE.parent.parent / "spec" / "tools.json").read_text())
 RISK = {t["name"]: t["risk"] for t in SPEC["tools"]}
 SCHEMAS = {t["name"]: t["input_schema"] for t in SPEC["tools"]}
 SPEC_VERSION = SPEC["version"]
 
 
-# Families whose expectations changed with spec 0.2.0 (all dev). Rows of these and of the new
-# families carry suite_version 1.1.0; every other row keeps its 1.0.0 provenance byte for byte.
+# Families whose expectations changed with spec 0.2.0 (all dev). Rows of these carry suite_version
+# 1.1.0, rows of families added for spec 0.2.0 or 0.3.0 carry the version that added them (new_fams
+# maps family to version); every other row keeps its 1.0.0 provenance byte for byte.
 REVISED = {"browser.tab_relative", "hand.query_state.a"}
 
 
 def row_version(family, new_fams):
-    return VERSION if family in new_fams or family in REVISED else "1.0.0"
+    if family in new_fams:
+        return new_fams[family]
+    return "1.1.0" if family in REVISED else "1.0.0"
 
 
 def norm_text(t):
@@ -54,12 +57,25 @@ def validate_call(call):
                 assert v >= p["minimum"], f"{name}.{k} below min"
             if "maximum" in p:
                 assert v <= p["maximum"], f"{name}.{k} above max"
+        elif ty == "number":
+            assert isinstance(v, (int, float)) and not isinstance(v, bool), f"{name}.{k} must be a number"
         elif ty == "boolean":
             assert isinstance(v, bool)
         elif ty == "string":
             assert isinstance(v, str)
             if "enum" in p:
                 assert v in p["enum"], f"{name}.{k}={v} not in enum"
+        elif ty == "array":
+            assert isinstance(v, list), f"{name}.{k} must be a list"
+            assert len(v) <= p.get("maxItems", len(v)), f"{name}.{k} has too many items"
+            items = p.get("items", {})
+            for it in v:
+                if items.get("type") == "string":
+                    assert isinstance(it, str) and it in items.get("enum", [it]), f"{name}.{k} item {it}"
+                elif items.get("type") == "object":
+                    assert isinstance(it, dict) and set(it) <= set(items["properties"]), f"{name}.{k} item {it}"
+                    for rk in items.get("required", []):
+                        assert rk in it, f"{name}.{k} item lacks {rk}"
     for r in sch.get("required", []):
         assert r in args, f"{name}: missing required {r}"
 
@@ -129,7 +145,8 @@ def main():
         for half, part in hand_halves(name, rows):
             fam_rows[half] = (domain, len(part))
     # families added after 1.0.0 are dev only and must not shift the 1.0.0 split assignment
-    new_fams = {u[0] for u in units if u[5]} | {h for n in H.NEW_GROUPS for h, _ in hand_halves(n, H.GROUPS[n][1])}
+    new_fams = {u[0]: ("1.1.0" if u[5] is True else u[5]) for u in units if u[5]}
+    new_fams.update({h: ver for n, ver in H.NEW_GROUPS.items() for h, _ in hand_halves(n, H.GROUPS[n][1])})
     forced = {"hand.user_trials.b", "hand.danger_route.b", "hand.context.b", "hand.query_state.b"}
     splits = assign_splits({f: v for f, v in fam_rows.items() if f not in forced and f not in new_fams}, 0.165)
     for f in forced:

@@ -1,9 +1,12 @@
+use crate::apps::AppIndex;
 use crate::norm::{normalize, numberize, split_compound};
+use crate::resolve::{Resolution, Resolver};
 use crate::rules::{all_rules, Built, Env, Rule, View};
 use nf_config::FastPathConfig;
-use nf_core_types::ToolCall;
+use nf_core_types::{ContextSnapshot, Platform, ToolCall};
 use regex::Captures;
 use std::collections::HashSet;
+use std::sync::{Arc, RwLock};
 
 /// Longest transcript (characters) the fast path will look at. Longer
 /// requests are not simple commands.
@@ -31,12 +34,9 @@ pub enum DeferReason {
     ToolUnavailable,
 }
 
-/// Information the fast path may use from the environment.
-#[derive(Debug, Clone, Default)]
-pub struct FastContext {
-    /// Frontmost application name, if known.
-    pub frontmost_app: Option<String>,
-}
+/// Information the fast path may use from the environment: the cached
+/// context snapshot (front app, window, tab, last target and last action).
+pub type FastContext = ContextSnapshot;
 
 /// A successful, exact match.
 #[derive(Debug, Clone)]
@@ -45,6 +45,11 @@ pub struct FastMatch {
     pub calls: Vec<ToolCall>,
     /// Names of the rules that matched, one per clause.
     pub rules: Vec<&'static str>,
+    /// How each name or address was resolved, in order.
+    pub resolutions: Vec<Resolution>,
+    /// Set when the request was turned into a web search the user did not
+    /// name an address for; the UI says "searching the web for ...".
+    pub web_search: Option<String>,
 }
 
 /// Result of [`FastPath::decide`].
@@ -72,12 +77,24 @@ pub struct FastPath {
     enabled: bool,
     step: i64,
     available: Option<HashSet<String>>,
+    resolver: RwLock<Arc<Resolver>>,
+    platform: Platform,
+}
+
+struct Hit {
+    calls: Vec<ToolCall>,
+    rule: &'static str,
+    res: Vec<Resolution>,
+    search: Option<String>,
 }
 
 enum Clause {
-    Match(Vec<ToolCall>, &'static str),
+    Match(Hit),
     Defer(DeferReason),
 }
+
+/// Most clauses a compound request may have.
+const MAX_PARTS: usize = 4;
 
 impl FastPath {
     /// Compile the rules.
@@ -87,7 +104,45 @@ impl FastPath {
             enabled: cfg.enabled,
             step: i64::from(cfg.default_step),
             available: None,
+            resolver: RwLock::new(Arc::new(Resolver::default())),
+            platform: Platform::current(),
         }
+    }
+
+    /// Use these installed and running app names (plus the built-in aliases)
+    /// to decide which names count as apps.
+    pub fn with_apps(self, apps: AppIndex) -> Self {
+        self.set_apps(apps);
+        self
+    }
+
+    /// Replace the app names (installed plus running) while the agent runs.
+    pub fn set_apps(&self, apps: AppIndex) {
+        let bookmarks = self.resolver().bookmarks().clone();
+        let r = Arc::new(Resolver::new(apps).with_bookmarks(bookmarks));
+        *self.resolver.write().unwrap_or_else(|e| e.into_inner()) = r;
+    }
+
+    /// Use the user's bookmarks (see [`crate::scan_bookmarks`]) to resolve site names.
+    pub fn with_bookmarks(self, bookmarks: crate::Bookmarks) -> Self {
+        let apps = self.resolver().apps().clone();
+        let r = Arc::new(Resolver::new(apps).with_bookmarks(bookmarks));
+        *self.resolver.write().unwrap_or_else(|e| e.into_inner()) = r;
+        self
+    }
+
+    /// Match for this platform (key chords and defaults differ).
+    pub fn with_platform(mut self, platform: Platform) -> Self {
+        self.platform = platform;
+        self
+    }
+
+    /// The current resolver, for probes and tests.
+    pub fn resolver(&self) -> Arc<Resolver> {
+        self.resolver
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Restrict matches to tools the executor actually lists; a match that
@@ -110,66 +165,145 @@ impl FastPath {
         if text.chars().count() > MAX_CHARS {
             return Decision::Defer(DeferReason::NoMatch);
         }
+        let res = self.resolver();
         let plain = normalize(text);
         if plain.is_empty() {
             return Decision::Defer(DeferReason::Empty);
         }
-        let outcome = match self.clause(&plain, ctx) {
-            Clause::Match(calls, rule) => Ok((calls, vec![rule])),
-            Clause::Defer(DeferReason::NoMatch) => self.compound(&plain, ctx),
+        let outcome = match self.clause(&plain, text, ctx, &res, true) {
+            Clause::Match(h) => Ok(vec![h]),
+            Clause::Defer(DeferReason::NoMatch) => self.compound(text, ctx, &res),
             Clause::Defer(r) => Err(r),
         };
         match outcome {
-            Ok((calls, rules)) => {
+            Ok(hits) => {
+                let calls: Vec<ToolCall> = hits.iter().flat_map(|h| h.calls.clone()).collect();
                 if let Some(avail) = &self.available {
                     if calls.iter().any(|c| !avail.contains(&c.name)) {
                         return Decision::Defer(DeferReason::ToolUnavailable);
                     }
                 }
-                Decision::Match(FastMatch { calls, rules })
+                Decision::Match(FastMatch {
+                    calls,
+                    rules: hits.iter().map(|h| h.rule).collect(),
+                    resolutions: hits.iter().flat_map(|h| h.res.clone()).collect(),
+                    web_search: hits.iter().find_map(|h| h.search.clone()),
+                })
             }
             Err(r) => Decision::Defer(r),
         }
     }
 
+    /// Split into clauses and match each one. Every clause must match; if one
+    /// does not, the whole request goes to the planner as one unit.
     fn compound(
         &self,
-        plain: &str,
+        raw: &str,
         ctx: &FastContext,
-    ) -> Result<(Vec<ToolCall>, Vec<&'static str>), DeferReason> {
-        let parts = split_compound(plain);
+        res: &Resolver,
+    ) -> Result<Vec<Hit>, DeferReason> {
+        let parts = self.split_parts(raw, res);
         if parts.len() < 2 {
             return Err(DeferReason::NoMatch);
         }
-        if parts.len() > 3 {
+        if parts.len() > MAX_PARTS {
             return Err(DeferReason::CompoundPartial);
         }
-        let mut calls = Vec::new();
-        let mut rules = Vec::new();
+        let mut hits: Vec<Hit> = Vec::new();
+        let mut verb: Option<String> = None;
         for p in &parts {
-            match self.clause(&normalize(p), ctx) {
-                Clause::Match(c, r) => {
-                    calls.extend(c);
-                    rules.push(r);
+            let plain = normalize(p);
+            match self.clause(&plain, p, ctx, res, false) {
+                Clause::Match(h) => {
+                    verb = h
+                        .rule
+                        .starts_with("app.")
+                        .then(|| first_word(&plain))
+                        .flatten();
+                    hits.push(h);
                 }
-                Clause::Defer(DeferReason::NoMatch) => return Err(DeferReason::CompoundPartial),
+                Clause::Defer(DeferReason::NoMatch) => {
+                    // "quit zoom and figma": a bare app name takes the verb of the clause before it.
+                    let inherited = verb.as_ref().and_then(|v| {
+                        match self.clause(
+                            &format!("{v} {plain}"),
+                            &format!("{v} {p}"),
+                            ctx,
+                            res,
+                            false,
+                        ) {
+                            Clause::Match(h) if h.rule.starts_with("app.") => Some(h),
+                            _ => None,
+                        }
+                    });
+                    match inherited {
+                        Some(h) => hits.push(h),
+                        None => return Err(DeferReason::CompoundPartial),
+                    }
+                }
                 Clause::Defer(r) => return Err(r),
             }
         }
-        Ok((calls, rules))
+        Ok(hits)
+    }
+
+    /// Clauses of a request: split on commas and semicolons (not inside
+    /// numbers), then on "and", "then", "after that" and "also". Names that
+    /// contain "and" ("Pages and Numbers") are kept whole.
+    fn split_parts(&self, raw: &str, res: &Resolver) -> Vec<String> {
+        let mut segs: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let chars: Vec<char> = raw.chars().collect();
+        for (i, &c) in chars.iter().enumerate() {
+            let between_digits = i > 0
+                && chars[i - 1].is_ascii_digit()
+                && chars.get(i + 1).is_some_and(char::is_ascii_digit);
+            if (c == ',' && !between_digits) || c == ';' {
+                segs.push(std::mem::take(&mut cur));
+            } else {
+                cur.push(c);
+            }
+        }
+        segs.push(cur);
+        let protect: Vec<String> = res
+            .apps()
+            .names_with_and()
+            .iter()
+            .map(|n| n.to_string())
+            .collect();
+        let mut out = Vec::new();
+        for seg in segs {
+            let plain = normalize(&seg);
+            if plain.is_empty() {
+                continue;
+            }
+            out.extend(split_compound_protected(&plain, &protect));
+        }
+        out
     }
 
     /// Match one clause against every rule, tier by tier. Within a tier any
     /// deferral wins, two different results are ambiguous, and exactly one
     /// result is a match.
-    fn clause(&self, plain: &str, ctx: &FastContext) -> Clause {
+    fn clause(
+        &self,
+        plain: &str,
+        raw: &str,
+        ctx: &FastContext,
+        res: &Resolver,
+        whole: bool,
+    ) -> Clause {
         let numeric = numberize(plain);
         let env = Env {
             step: self.step,
             ctx,
+            res,
+            platform: self.platform,
+            raw,
+            whole,
         };
         for tier in 0..=1u8 {
-            let mut found: Vec<(Vec<ToolCall>, &'static str)> = Vec::new();
+            let mut found: Vec<Hit> = Vec::new();
             let mut defer: Option<DeferReason> = None;
             for rule in self.rules.iter().filter(|r| r.tier == tier) {
                 let hay = match rule.view {
@@ -182,12 +316,8 @@ impl FastPath {
                 match (rule.build)(&caps, &env) {
                     Built::Skip => {}
                     Built::Defer(r) => defer = defer.or(Some(r)),
-                    Built::Calls(c) => {
-                        let same = found.iter().any(|(f, _)| same_calls(f, &c));
-                        if !same {
-                            found.push((c, rule.name));
-                        }
-                    }
+                    Built::Calls(c) => push_hit(&mut found, c, rule.name, Vec::new(), None),
+                    Built::Rich(c, res, search) => push_hit(&mut found, c, rule.name, res, search),
                 }
             }
             if let Some(r) = defer {
@@ -195,15 +325,62 @@ impl FastPath {
             }
             match found.len() {
                 0 => continue,
-                1 => {
-                    let (c, n) = found.remove(0);
-                    return Clause::Match(c, n);
-                }
+                1 => return Clause::Match(found.remove(0)),
                 _ => return Clause::Defer(DeferReason::Ambiguous),
             }
         }
         Clause::Defer(DeferReason::NoMatch)
     }
+}
+
+fn push_hit(
+    found: &mut Vec<Hit>,
+    calls: Vec<ToolCall>,
+    rule: &'static str,
+    res: Vec<Resolution>,
+    search: Option<String>,
+) {
+    if !found.iter().any(|f| same_calls(&f.calls, &calls)) {
+        found.push(Hit {
+            calls,
+            rule,
+            res,
+            search,
+        });
+    }
+}
+
+fn first_word(plain: &str) -> Option<String> {
+    let w = plain.split_whitespace().next()?.to_lowercase();
+    matches!(
+        w.as_str(),
+        "open" | "launch" | "start" | "quit" | "exit" | "hide" | "terminate"
+    )
+    .then_some(w)
+}
+
+/// `split_compound` that keeps the listed names (which contain "and") whole.
+fn split_compound_protected(plain: &str, protect: &[String]) -> Vec<String> {
+    let mut text = plain.to_string();
+    let mut swaps: Vec<(String, String)> = Vec::new();
+    for (i, name) in protect.iter().enumerate() {
+        let lower = text.to_lowercase();
+        let n = name.to_lowercase();
+        if let Some(pos) = lower.find(&n) {
+            let token = format!("zzname{i}zz");
+            text.replace_range(pos..pos + n.len(), &token);
+            swaps.push((token, name.clone()));
+        }
+    }
+    split_compound(&text)
+        .into_iter()
+        .map(|mut p| {
+            for (t, n) in &swaps {
+                p = p.replace(t, n);
+            }
+            p
+        })
+        .collect()
 }
 
 fn same_calls(a: &[ToolCall], b: &[ToolCall]) -> bool {

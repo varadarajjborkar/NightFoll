@@ -10,6 +10,7 @@ pub mod util;
 pub mod browser;
 pub mod dock;
 pub mod fuzzy;
+pub mod gesture;
 pub mod image;
 pub mod aliases;
 pub mod keys;

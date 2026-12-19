@@ -1,0 +1,10 @@
+[package]
+name = "nf-lexicon"
+version = "0.1.0"
+edition = "2021"
+description = "Vocabulary snapping: replace near-miss spoken names with known names"
+license = "MIT"
+publish = false
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

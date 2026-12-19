@@ -17,6 +17,7 @@
 mod agent;
 mod bench;
 mod check;
+mod context;
 mod report;
 mod stdin;
 

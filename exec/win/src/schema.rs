@@ -91,6 +91,30 @@ fn check_value(name: &str, v: &Value, def: &Value) -> Result<Value, String> {
                 .map(Value::Number)
                 .ok_or_else(|| format!("'{}' must be a finite number", name))?
         }
+        "array" => {
+            let items = v.as_array().ok_or_else(|| format!("'{}' must be an array", name))?;
+            if let Some(max) = def.get("maxItems").and_then(|m| m.as_u64()) {
+                if items.len() as u64 > max {
+                    return Err(format!("'{}' must have at most {} items", name, max));
+                }
+            }
+            let mut out = Vec::new();
+            for (i, item) in items.iter().enumerate() {
+                match def.get("items") {
+                    Some(idef) => out.push(check_value(&format!("{}[{}]", name, i), item, idef)?),
+                    None => out.push(item.clone()),
+                }
+            }
+            return Ok(Value::Array(out));
+        }
+        "object" => {
+            if !v.is_object() {
+                return Err(format!("'{}' must be an object", name));
+            }
+            return validate(v, def)
+                .map(Value::Object)
+                .map_err(|e| format!("'{}': {}", name, e));
+        }
         _ => v.clone(),
     };
     if let Some(en) = def.get("enum").and_then(|e| e.as_array()) {
@@ -179,6 +203,22 @@ mod tests {
         let m = validate(&json!({"target":"SCREEN"}), &s).unwrap();
         assert_eq!(m["target"], "screen");
         assert!(validate(&json!({"target":"monitor"}), &s).is_err());
+    }
+
+    #[test]
+    fn arrays_and_nested_objects() {
+        let s = json!({"type":"object","properties":{
+            "modifiers":{"type":"array","items":{"type":"string","enum":["cmd","shift"]},"maxItems":2},
+            "path":{"type":"array","maxItems":2,"items":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false}}
+        },"required":[],"additionalProperties":false});
+        assert!(validate(&json!({"modifiers":["cmd","SHIFT"],"path":[{"x":1,"y":2}]}), &s).is_ok());
+        assert_eq!(validate(&json!({"modifiers":["SHIFT"]}), &s).unwrap()["modifiers"][0], "shift");
+        assert!(validate(&json!({"modifiers":["hyper"]}), &s).is_err());
+        assert!(validate(&json!({"modifiers":"cmd"}), &s).is_err());
+        assert!(validate(&json!({"modifiers":["cmd","shift","cmd"]}), &s).is_err());
+        assert!(validate(&json!({"path":[{"x":1}]}), &s).is_err());
+        assert!(validate(&json!({"path":[[1,2]]}), &s).is_err());
+        assert!(validate(&json!({"path":[{"x":1,"y":1},{"x":1,"y":1},{"x":1,"y":1}]}), &s).is_err());
     }
 
     #[test]

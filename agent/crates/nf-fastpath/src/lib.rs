@@ -19,10 +19,24 @@
 //! number words become digits ("twenty five" becomes 25) and "%" becomes
 //! "percent".
 
+mod apps;
+mod bookmarks;
 mod engine;
+mod inputrules;
+mod instant;
 mod norm;
 mod panes;
+mod psl;
+mod resolve;
 mod rules;
+mod sites;
+mod spoken;
+mod webrules;
 
+pub use apps::{scan_installed, AppHit, AppIndex, AppTier};
+pub use bookmarks::{parse_bookmarks, scan_bookmarks, Bookmarks};
 pub use engine::{Decision, DeferReason, FastContext, FastMatch, FastPath};
 pub use norm::{normalize, numberize, split_compound};
+pub use resolve::{Resolution, Resolver};
+pub use sites::{lookup as lookup_site, SiteHit, SiteTier};
+pub use spoken::{parse as parse_spoken_url, SpokenUrl};

@@ -13,12 +13,14 @@
 
 mod cancel;
 mod catalog;
+mod context;
 mod outcome;
 mod platform;
 mod transcript;
 
 pub use cancel::{CancelHub, CancelToken};
-pub use catalog::{CatalogError, ToolCatalog, ToolSpec};
+pub use catalog::{CatalogError, Condition, RiskRule, ToolCatalog, ToolSpec};
+pub use context::{is_browser, ContextSnapshot, LastCall, LastTarget, TargetKind};
 pub use outcome::{ErrorCode, ToolCall, ToolError, ToolOutcome};
 pub use platform::{Platform, Risk};
 pub use transcript::{

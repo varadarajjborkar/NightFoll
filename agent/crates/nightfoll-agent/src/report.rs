@@ -71,6 +71,11 @@ pub struct RequestReport {
     pub route: Route,
     /// Fast-path rule names that matched.
     pub rules: Vec<String>,
+    /// How the fast path resolved names, as `tier: input -> output`.
+    pub resolutions: Vec<String>,
+    /// Set when the request became a web search because no site matched; the
+    /// UI shows "searching the web for ...".
+    pub web_search: Option<String>,
     /// Executed calls in order.
     pub calls: Vec<ExecutedCall>,
     /// Calls the safety gate refused, with reasons.
@@ -98,6 +103,8 @@ impl RequestReport {
             transcript,
             route: Route::Error,
             rules: Vec::new(),
+            resolutions: Vec::new(),
+            web_search: None,
             calls: Vec::new(),
             refusals: Vec::new(),
             reply: None,

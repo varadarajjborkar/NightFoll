@@ -34,6 +34,17 @@ fn dry_run_flags_every_result_and_skips_state_changes() {
     assert_eq!(read["summary"], "really ran display_get_dark_mode");
     assert_eq!(read["dry_run"], true);
 
+    for (name, args) in [
+        ("ui_move", json!({"x": 5, "y": 5, "hold_ms": 500})),
+        ("ui_drag", json!({"from_x": 1, "from_y": 1, "to_x": 9, "to_y": 9})),
+        ("ui_click", json!({"x": 5, "y": 5, "modifiers": ["cmd"], "hold_ms": 200})),
+        ("ui_key", json!({"chord": "space", "hold_ms": 1000})),
+    ] {
+        let r = call(&s, name, args);
+        assert_eq!(r["dry_run"], true, "{name}");
+        assert!(r["summary"].as_str().unwrap().starts_with("Dry run"), "{name}");
+    }
+
     let bad = call(&s, "audio_set_volume", json!({"percent": 500}));
     assert_eq!(bad["ok"], false);
     std::env::remove_var("NF_EXEC_DRY_RUN");

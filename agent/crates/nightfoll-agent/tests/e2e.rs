@@ -46,7 +46,7 @@ async fn fast_path_runs_without_touching_the_planner() {
     assert_eq!(mock.state().volume, 30);
     assert!(model.requests().is_empty());
     let names: Vec<_> = r.stages.iter().map(|s| s.stage.as_str()).collect();
-    assert_eq!(names, ["fastpath", "safety", "executor"]);
+    assert_eq!(names, ["context_read", "fastpath", "safety", "executor"]);
     assert!(r.first_action_ms.is_some());
 }
 
@@ -328,7 +328,7 @@ async fn hidden_tools_are_never_offered_or_matched() {
     let r = say(&a, "mute").await;
     assert_eq!(r.route, Route::Reply);
     let tools = model.requests()[0]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 49);
+    assert_eq!(tools.len(), 51);
 }
 
 #[tokio::test]
@@ -446,4 +446,243 @@ async fn channel_source_drives_the_agent_like_a_voice_crate_would() {
     assert!(reports[0].succeeded(), "{}", reports[0].render());
     assert_eq!(mock.state().volume, 20);
     assert!(reports[0].stages.iter().any(|s| s.stage == "stt"));
+}
+
+fn planner_says(model: &MockOpenAi, tool: &str, args: serde_json::Value) {
+    model.push(MockReply::ToolCalls(vec![(tool.into(), args)]));
+}
+
+#[tokio::test]
+async fn pointer_tools_of_spec_0_3_0_run_through_the_planner() {
+    let mock = MockExecutor::new();
+    let model = MockOpenAi::start().await;
+    planner_says(
+        &model,
+        "ui_drag",
+        json!({"from_x": 100, "from_y": 200, "to_x": 400, "to_y": 220, "path": [{"x": 200, "y": 300}],
+               "button": "left", "modifiers": ["alt"], "duration_ms": 600, "hold_ms": 250}),
+    );
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    let r = say(&a, "drag the slider handle to the right with option held").await;
+    assert_eq!(r.route, Route::Planner, "{}", r.render());
+    assert!(r.succeeded(), "{}", r.render());
+    let st = mock.state();
+    assert_eq!(st.pointer, Some((400, 220)));
+    assert_eq!(st.gestures, ["drag left 100,200 -> 400,220 via=1 mods=alt"]);
+    assert!(r.render().contains("ui_drag"));
+
+    planner_says(
+        &model,
+        "ui_click",
+        json!({"x": 50, "y": 60, "modifiers": ["cmd"]}),
+    );
+    say(&a, "cmd click on that link").await;
+    planner_says(&model, "ui_move", json!({"ref": "e7", "hold_ms": 1200}));
+    say(&a, "hover over the menu for a second").await;
+    planner_says(&model, "ui_scroll", json!({"dy": 5, "x": 300, "y": 200}));
+    say(&a, "scroll down on the right pane").await;
+    planner_says(&model, "ui_key", json!({"chord": "space", "hold_ms": 2000}));
+    say(&a, "hold space for two seconds").await;
+    let g = mock.state().gestures;
+    assert_eq!(g.len(), 5, "{g:?}");
+    assert!(g[1].contains("mods=cmd"));
+    assert!(g[4].contains("hold=2000"));
+}
+
+#[tokio::test]
+async fn invalid_pointer_arguments_never_reach_the_executor() {
+    let mock = MockExecutor::new();
+    let model = MockOpenAi::start().await;
+    // the planner keeps sending a hold above the 10 s limit; the validator rejects every attempt
+    model.set_fallback(|_| {
+        MockReply::ToolCalls(vec![(
+            "ui_click".into(),
+            json!({"x": 1, "y": 1, "hold_ms": 30000}),
+        )])
+    });
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    let r = say(&a, "press and hold the button for half a minute").await;
+    assert!(!r.succeeded(), "{}", r.render());
+    assert!(mock.state().gestures.is_empty());
+    assert!(
+        mock.calls().iter().all(|c| c.name != "ui_click"),
+        "{:?}",
+        mock.calls()
+    );
+}
+
+#[tokio::test]
+async fn opening_a_program_asks_first_and_a_document_does_not() {
+    let model = MockOpenAi::start().await;
+    planner_says(
+        &model,
+        "file_open",
+        json!({"path": "~/Downloads/setup.exe"}),
+    );
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    let r = say(&a, "run the installer in my downloads").await;
+    assert_eq!(r.route, Route::Refused, "{}", r.render());
+    assert!(
+        mock.calls().iter().all(|c| c.name != "file_open"),
+        "{:?}",
+        mock.calls()
+    );
+    assert!(r.refusals[0].contains("setup.exe"), "{:?}", r.refusals);
+
+    let model = MockOpenAi::start().await;
+    planner_says(
+        &model,
+        "file_open",
+        json!({"path": "~/Downloads/setup.exe"}),
+    );
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::Yes).await;
+    let r = say(&a, "run the installer in my downloads").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert_eq!(
+        mock.calls()
+            .iter()
+            .filter(|c| c.name == "file_open")
+            .count(),
+        1
+    );
+
+    let model = MockOpenAi::start().await;
+    planner_says(
+        &model,
+        "file_open",
+        json!({"path": "~/Documents/report.pdf"}),
+    );
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    let r = say(&a, "open the report in my documents").await;
+    assert!(r.succeeded(), "{}", r.render());
+}
+
+#[tokio::test]
+async fn dry_run_pointer_calls_are_flagged_and_do_nothing() {
+    let mock = MockExecutor::with_config(MockConfig {
+        dry_run: true,
+        ..Default::default()
+    });
+    let model = MockOpenAi::start().await;
+    planner_says(
+        &model,
+        "ui_drag",
+        json!({"from_x": 1, "from_y": 2, "to_x": 30, "to_y": 40}),
+    );
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    let r = say(&a, "drag the file to the folder").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert!(r.calls[0].dry_run);
+    assert!(r.render().contains("ui_drag"));
+    assert!(r.render().contains("(dry run)"));
+    assert!(mock.state().gestures.is_empty());
+}
+
+/// Calls the mock executor ran, without the read-only getters the context uses.
+fn acting_calls(mock: &MockExecutor) -> Vec<nf_core_types::ToolCall> {
+    mock.calls()
+        .into_iter()
+        .filter(|c| {
+            !matches!(
+                c.name.as_str(),
+                "app_list_running" | "window_list" | "browser_tab_list"
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn current_app_reference_resolves_from_the_front_app() {
+    let model = MockOpenAi::start().await;
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    let r = say(&a, "hide the current app").await;
+    assert_eq!(r.route, Route::Fast, "{}", r.render());
+    let acted = acting_calls(&mock);
+    assert_eq!(acted[0].name, "app_hide");
+    assert_eq!(acted[0].arguments["app"], "Finder");
+    assert!(
+        r.resolutions[0].starts_with("ref_front"),
+        "{:?}",
+        r.resolutions
+    );
+    assert!(model.requests().is_empty());
+}
+
+#[tokio::test]
+async fn unresolved_name_goes_to_the_planner_and_launches_nothing() {
+    let model = MockOpenAi::start().await;
+    model.push(MockReply::Text("What would you like me to open?".into()));
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    let r = say(&a, "open the door").await;
+    assert_eq!(r.route, Route::Reply, "{}", r.render());
+    assert!(acting_calls(&mock).is_empty());
+    assert_eq!(model.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn last_target_reaches_the_fast_path_and_the_planner_prompt() {
+    let model = MockOpenAi::start().await;
+    model.push(MockReply::Text("Which one?".into()));
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    assert_eq!(say(&a, "open Notes").await.route, Route::Fast);
+    // "hide it" now means Notes, without a model call.
+    let r = say(&a, "hide it").await;
+    assert_eq!(r.route, Route::Fast, "{}", r.render());
+    assert_eq!(acting_calls(&mock)[1].name, "app_hide");
+    assert_eq!(acting_calls(&mock)[1].arguments["app"], "Notes");
+    // A request that needs the model carries the context line.
+    let _ = say(&a, "make it better").await;
+    let body = model.requests()[0].to_string();
+    assert!(body.contains("last target app Notes"), "{body}");
+    assert!(body.contains("front app"), "{body}");
+}
+
+#[tokio::test]
+async fn web_search_fallback_is_marked_for_the_ui() {
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), None, Answer::No).await;
+    let r = say(&a, "visit the zorblax gardening website").await;
+    assert_eq!(r.route, Route::Fast, "{}", r.render());
+    assert_eq!(r.web_search.as_deref(), Some("zorblax gardening"));
+    assert!(
+        r.message
+            .starts_with("Searching the web for zorblax gardening"),
+        "{}",
+        r.message
+    );
+    let acted = acting_calls(&mock);
+    assert_eq!(acted[0].name, "browser_open_url");
+    assert!(acted[0].arguments["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("https://duckduckgo.com/?q=%5C"));
+}
+
+#[tokio::test]
+async fn context_read_stays_far_below_two_milliseconds() {
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), None, Answer::No).await;
+    a.refresh_context().await;
+    assert_eq!(
+        a.context_snapshot().frontmost_app.as_deref(),
+        Some("Finder")
+    );
+    let mut us: Vec<f64> = (0..2000)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            let s = a.context_snapshot();
+            std::hint::black_box(&s);
+            t.elapsed().as_secs_f64() * 1e6
+        })
+        .collect();
+    us.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    let (p50, p95) = (us[us.len() / 2], us[us.len() * 95 / 100]);
+    eprintln!("context snapshot read: p50 {p50:.1} us, p95 {p95:.1} us");
+    assert!(p95 < 2000.0, "p95 {p95} us");
 }

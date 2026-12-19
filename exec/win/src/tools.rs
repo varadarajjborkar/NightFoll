@@ -15,6 +15,8 @@ pub fn timeout_for(name: &str) -> Duration {
         "file_search" => 12,
         "screen_capture" | "system_screenshot" => 15,
         "ui_tree" => 20,
+        // holds and drags can wait up to 10 s each (spec 0.3.0)
+        "ui_click" | "ui_move" | "ui_drag" | "ui_key" | "ui_scroll" => 30,
         n if n.starts_with("browser_") => 15,
         n if n.starts_with("dock_") => 25,
         _ => 10,
@@ -26,6 +28,12 @@ pub fn timeout_for(name: &str) -> Duration {
 pub fn process_init() {
     #[cfg(windows)]
     crate::win::process_init();
+}
+
+/// A tool call ran out of time: stop its gesture and release whatever it still holds down.
+pub fn on_timeout() {
+    #[cfg(windows)]
+    crate::win::input::abort_and_release();
 }
 
 /// Called at the start of every worker thread.
@@ -115,6 +123,8 @@ mod tests {
             "system_lock",
             "browser_tab_switch",
             "ui_click",
+            "ui_move",
+            "ui_drag",
             "dock_remove",
             "system_screenshot",
         ] {

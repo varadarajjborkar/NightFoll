@@ -62,22 +62,14 @@ enum Keyboard {
     }
 
     static func requirePostAccess() throws {
-        guard AXIsProcessTrusted() || CGPreflightPostEventAccess() else {
-            throw ToolFailure.denied(.accessibility, "sending keys and mouse events needs Accessibility permission")
-        }
+        try InputSystem.requireAccess()
     }
 
-    static func press(chord: String) throws {
+    /// Presses the chord. With `holdMs` the key stays down that long; it is always released before returning.
+    static func press(chord: String, holdMs: Int = 0) throws {
         try requirePostAccess()
         let c = try parse(chord: chord)
-        let src = CGEventSource(stateID: .hidSystemState)
-        let down = CGEvent(keyboardEventSource: src, virtualKey: c.keyCode, keyDown: true)
-        let up = CGEvent(keyboardEventSource: src, virtualKey: c.keyCode, keyDown: false)
-        down?.flags = c.flags
-        up?.flags = c.flags
-        down?.post(tap: .cghidEventTap)
-        usleep(8_000)
-        up?.post(tap: .cghidEventTap)
+        InputSystem.withSession { s in Gesture.key(s, code: c.keyCode, flags: c.flags, holdMs: holdMs) }
     }
 
     /// Types arbitrary Unicode text, layout independent, in small chunks.
@@ -124,39 +116,29 @@ enum Keyboard {
 enum Mouse {
     static func location() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
-    static func click(at p: CGPoint, button: String = "left", count: Int = 1) throws {
+    static func click(at p: CGPoint, button: String = "left", count: Int = 1, flags: CGEventFlags = [], holdMs: Int = 0) throws {
         try Keyboard.requirePostAccess()
-        let (downType, upType, cgButton): (CGEventType, CGEventType, CGMouseButton) = {
-            switch button {
-            case "right": return (.rightMouseDown, .rightMouseUp, .right)
-            case "middle": return (.otherMouseDown, .otherMouseUp, .center)
-            default: return (.leftMouseDown, .leftMouseUp, .left)
-            }
-        }()
-        let src = CGEventSource(stateID: .hidSystemState)
-        CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
-        usleep(15_000)
-        for i in 1...max(1, min(3, count)) {
-            let d = CGEvent(mouseEventSource: src, mouseType: downType, mouseCursorPosition: p, mouseButton: cgButton)
-            let u = CGEvent(mouseEventSource: src, mouseType: upType, mouseCursorPosition: p, mouseButton: cgButton)
-            d?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
-            u?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
-            d?.post(tap: .cghidEventTap)
-            usleep(8_000)
-            u?.post(tap: .cghidEventTap)
-            usleep(20_000)
+        InputSystem.withSession { s in
+            Gesture.click(s, at: p, button: MouseButton(name: button), count: count, flags: flags, holdMs: holdMs)
+        }
+    }
+
+    static func move(to p: CGPoint, flags: CGEventFlags = [], holdMs: Int = 0) throws {
+        try Keyboard.requirePostAccess()
+        let from = location()
+        InputSystem.withSession { s in Gesture.move(s, from: from, to: p, flags: flags, holdMs: holdMs) }
+    }
+
+    static func drag(from: CGPoint, to: CGPoint, path: [CGPoint], button: String, flags: CGEventFlags, durationMs: Int, holdMs: Int) throws {
+        try Keyboard.requirePostAccess()
+        InputSystem.withSession { s in
+            Gesture.drag(s, from: from, to: to, path: path, button: MouseButton(name: button), flags: flags, durationMs: durationMs, holdMs: holdMs)
         }
     }
 
     /// Scroll in pixels: positive dy scrolls content up (wheel down), like a trackpad swipe.
     static func scroll(dx: Int, dy: Int, at p: CGPoint?) throws {
         try Keyboard.requirePostAccess()
-        let src = CGEventSource(stateID: .hidSystemState)
-        if let p {
-            CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
-            usleep(15_000)
-        }
-        let ev = CGEvent(scrollWheelEvent2Source: src, units: .pixel, wheelCount: 2, wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0)
-        ev?.post(tap: .cghidEventTap)
+        InputSystem.withSession { s in Gesture.scroll(s, dx: dx, dy: dy, at: p) }
     }
 }

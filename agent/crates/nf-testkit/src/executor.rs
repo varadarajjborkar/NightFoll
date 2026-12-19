@@ -36,6 +36,10 @@ pub struct MockState {
     pub locked: bool,
     /// Whether media is playing.
     pub playing: bool,
+    /// Where the last pointer tool left the pointer, as `(x, y)`.
+    pub pointer: Option<(i64, i64)>,
+    /// One line per pointer gesture, for example `drag left e1 -> 40,50 mods=cmd`.
+    pub gestures: Vec<String>,
 }
 
 impl Default for MockState {
@@ -59,6 +63,8 @@ impl Default for MockState {
             settings_pane: None,
             locked: false,
             playing: false,
+            pointer: None,
+            gestures: Vec::new(),
         }
     }
 }
@@ -563,7 +569,112 @@ impl MockExecutor {
                 s.playing = !s.playing;
                 ToolOutcome::success(if s.playing { "Playing" } else { "Paused" })
             }
+            "ui_click" | "ui_move" | "ui_drag" | "ui_scroll" | "ui_key" => {
+                pointer_tool(&mut s, name, a)
+            }
             _ => ToolOutcome::success(format!("{name} done")),
+        }
+    }
+}
+
+/// Pointer and key tools of spec 0.3.0. Nothing is pressed for real; the mock records the gesture
+/// and checks what an executor would reject.
+fn pointer_tool(s: &mut MockState, name: &str, a: &Value) -> ToolOutcome {
+    let num = |k: &str| a.get(k).and_then(Value::as_f64);
+    let text = |k: &str| a.get(k).and_then(Value::as_str);
+    for k in ["hold_ms", "duration_ms"] {
+        if let Some(ms) = a.get(k).and_then(Value::as_i64) {
+            if !(0..=10_000).contains(&ms) {
+                return bad(&format!("{k} must be between 0 and 10000 ms"));
+            }
+        }
+    }
+    let point = |r: &str, x: &str, y: &str| -> Result<Option<(i64, i64)>, ToolOutcome> {
+        if text(r).is_some() {
+            return Ok(Some((100, 100)));
+        }
+        match (num(x), num(y)) {
+            (Some(px), Some(py)) => Ok(Some((px.round() as i64, py.round() as i64))),
+            (None, None) => Ok(None),
+            _ => Err(bad(&format!("needs both {x} and {y}"))),
+        }
+    };
+    let mods = a
+        .get("modifiers")
+        .and_then(Value::as_array)
+        .map(|m| {
+            m.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("+")
+        })
+        .unwrap_or_default();
+    match name {
+        "ui_move" => match point("ref", "x", "y") {
+            Ok(Some(p)) => {
+                s.pointer = Some(p);
+                s.gestures.push(format!("move {},{} mods={mods}", p.0, p.1));
+                ToolOutcome::success(format!("Moved the pointer to {},{}", p.0, p.1))
+            }
+            Ok(None) => bad("ui_move needs a ref or both x and y"),
+            Err(e) => e,
+        },
+        "ui_drag" => {
+            let from = match point("from_ref", "from_x", "from_y") {
+                Ok(Some(p)) => p,
+                Ok(None) => return bad("ui_drag needs a start"),
+                Err(e) => return e,
+            };
+            let to = match point("to_ref", "to_x", "to_y") {
+                Ok(Some(p)) => p,
+                Ok(None) => return bad("ui_drag needs an end"),
+                Err(e) => return e,
+            };
+            s.pointer = Some(to);
+            s.gestures.push(format!(
+                "drag {} {},{} -> {},{} via={} mods={mods}",
+                text("button").unwrap_or("left"),
+                from.0,
+                from.1,
+                to.0,
+                to.1,
+                a.get("path").and_then(Value::as_array).map_or(0, Vec::len)
+            ));
+            ToolOutcome::success(format!("Dragged to {},{}", to.0, to.1))
+        }
+        "ui_click" => {
+            let hold = a.get("hold_ms").and_then(Value::as_i64).unwrap_or(0);
+            if hold > 0 && a.get("count").and_then(Value::as_i64).unwrap_or(1) > 1 {
+                return bad("hold_ms needs count 1");
+            }
+            match point("ref", "x", "y") {
+                Ok(Some(p)) => {
+                    s.pointer = Some(p);
+                    s.gestures
+                        .push(format!("click {},{} mods={mods} hold={hold}", p.0, p.1));
+                    ToolOutcome::success("Clicked")
+                }
+                Ok(None) => bad("ui_click needs a ref or both x and y"),
+                Err(e) => e,
+            }
+        }
+        "ui_scroll" => match point("ref", "x", "y") {
+            Ok(at) => {
+                if let Some(p) = at {
+                    s.pointer = Some(p);
+                }
+                s.gestures.push(format!("scroll at={at:?}"));
+                ToolOutcome::success("Scrolled")
+            }
+            Err(e) => e,
+        },
+        _ => {
+            s.gestures.push(format!(
+                "key {} hold={}",
+                text("chord").unwrap_or(""),
+                a.get("hold_ms").and_then(Value::as_i64).unwrap_or(0)
+            ));
+            ToolOutcome::success(format!("Pressed {}", text("chord").unwrap_or("")))
         }
     }
 }

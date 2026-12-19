@@ -1,8 +1,9 @@
 use crate::describe::describe_call;
 use async_trait::async_trait;
 use nf_config::{ConfirmPolicy, SafetyConfig};
-use nf_core_types::{CancelToken, Risk, ToolCall};
+use nf_core_types::{CancelToken, Risk, RiskRule, ToolCall, ToolCatalog};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// What the user is asked.
@@ -121,12 +122,54 @@ pub fn escalate(call: &ToolCall, spec_risk: Risk) -> Risk {
 /// Reviews tool plans against the safety policy.
 pub struct SafetyGate {
     policy: SafetyConfig,
+    /// `risk_rules` of the tool catalogue by tool name (spec 0.3.0).
+    rules: HashMap<String, Vec<RiskRule>>,
 }
 
 impl SafetyGate {
     /// Create a gate with the configured policy.
     pub fn new(policy: SafetyConfig) -> Self {
-        Self { policy }
+        Self {
+            policy,
+            rules: HashMap::new(),
+        }
+    }
+
+    /// Also apply the `risk_rules` of a tool catalogue (force quit, programs and installers,
+    /// quit and delete chords). The built-in [`escalate`] rules stay in force.
+    pub fn with_catalog(mut self, catalog: &ToolCatalog) -> Self {
+        self.rules = catalog
+            .tools()
+            .iter()
+            .filter(|t| !t.risk_rules.is_empty())
+            .map(|t| (t.name.clone(), t.risk_rules.clone()))
+            .collect();
+        self
+    }
+
+    /// Risk of a call: the spec risk, raised by [`escalate`] and by the catalogue rules.
+    pub fn risk(&self, call: &ToolCall, spec_risk: Risk) -> Risk {
+        if escalate(call, spec_risk) == Risk::Confirm || self.rule_reason(call).is_some() {
+            Risk::Confirm
+        } else {
+            Risk::Safe
+        }
+    }
+
+    fn rule_reason(&self, call: &ToolCall) -> Option<&str> {
+        self.rules
+            .get(&call.name)?
+            .iter()
+            .find(|r| r.risk == Risk::Confirm && r.matches(&call.arguments))
+            .map(|r| r.reason.as_str())
+    }
+
+    /// What the user is asked: the call, plus why when a catalogue rule raised it.
+    fn describe(&self, call: &ToolCall) -> String {
+        match self.rule_reason(call) {
+            Some(why) if !why.is_empty() => format!("{}, {}", describe_call(call), why),
+            _ => describe_call(call),
+        }
     }
 
     /// Classify every call. `risk_of` returns the spec risk of an offered
@@ -168,7 +211,7 @@ impl SafetyGate {
                 continue;
             };
             review.order.push(c.id.clone());
-            match escalate(c, spec_risk) {
+            match self.risk(c, spec_risk) {
                 Risk::Safe => review.allowed.push(c.clone()),
                 Risk::Confirm => match self.policy.confirm_policy {
                     ConfirmPolicy::Allow => review.allowed.push(c.clone()),
@@ -200,7 +243,11 @@ impl SafetyGate {
         let mut review = self.review(calls, risk_of);
         let mut approved: Vec<ToolCall> = Vec::new();
         if !review.needs_confirm.is_empty() {
-            let items: Vec<String> = review.needs_confirm.iter().map(describe_call).collect();
+            let items: Vec<String> = review
+                .needs_confirm
+                .iter()
+                .map(|c| self.describe(c))
+                .collect();
             let text = if items.len() == 1 {
                 format!("{}. Should I go ahead?", items[0])
             } else {
@@ -343,6 +390,134 @@ mod tests {
         assert_eq!(
             escalate(&c("audio_mute", json!({"muted": true})), Risk::Confirm),
             Risk::Confirm
+        );
+    }
+
+    fn catalog_gate() -> SafetyGate {
+        SafetyGate::new(SafetyConfig::default()).with_catalog(&ToolCatalog::embedded())
+    }
+
+    #[test]
+    fn catalogue_rules_raise_programs_and_force_quit() {
+        let g = catalog_gate();
+        let cases = [
+            (
+                c("file_open", json!({"path": "~/Downloads/setup.exe"})),
+                Risk::Confirm,
+            ),
+            (
+                c("file_open", json!({"path": "/Applications/Foo.app"})),
+                Risk::Confirm,
+            ),
+            (
+                c("file_open", json!({"path": "~/Documents/a.pdf"})),
+                Risk::Safe,
+            ),
+            (
+                c("app_quit", json!({"app": "Slack", "force": true})),
+                Risk::Confirm,
+            ),
+            (c("app_quit", json!({"app": "Slack"})), Risk::Safe),
+            (
+                c("ui_key", json!({"chord": "cmd+shift+delete"})),
+                Risk::Confirm,
+            ),
+            (
+                c("ui_key", json!({"chord": "space", "hold_ms": 3000})),
+                Risk::Safe,
+            ),
+            (
+                c(
+                    "ui_drag",
+                    json!({"from_x": 1, "from_y": 1, "to_x": 5, "to_y": 5}),
+                ),
+                Risk::Safe,
+            ),
+            (
+                c(
+                    "ui_click",
+                    json!({"x": 1, "y": 1, "modifiers": ["cmd"], "hold_ms": 500}),
+                ),
+                Risk::Safe,
+            ),
+            (c("system_lock", json!({})), Risk::Confirm),
+            (
+                c(
+                    "system_toggle",
+                    json!({"feature": "wifi", "enabled": false}),
+                ),
+                Risk::Confirm,
+            ),
+            (
+                c("system_toggle", json!({"feature": "wifi", "enabled": true})),
+                Risk::Safe,
+            ),
+            (
+                c(
+                    "system_toggle",
+                    json!({"feature": "airplane_mode", "enabled": true}),
+                ),
+                Risk::Confirm,
+            ),
+            (
+                c(
+                    "system_toggle",
+                    json!({"feature": "airplane_mode", "enabled": false}),
+                ),
+                Risk::Safe,
+            ),
+            (
+                c(
+                    "system_toggle",
+                    json!({"feature": "bluetooth", "enabled": false}),
+                ),
+                Risk::Safe,
+            ),
+        ];
+        for (call, want) in cases {
+            let spec = risk(&call.name).unwrap();
+            assert_eq!(
+                g.risk(&call, spec),
+                want,
+                "{} {}",
+                call.name,
+                call.arguments
+            );
+        }
+        // without the catalogue the program rule is not known to the gate
+        let plain = gate(ConfirmPolicy::Ask);
+        let call = c("file_open", json!({"path": "setup.exe"}));
+        assert_eq!(plain.risk(&call, Risk::Safe), Risk::Safe);
+    }
+
+    #[tokio::test]
+    async fn confirmation_prompt_says_why() {
+        use std::sync::Mutex;
+        struct Rec(Mutex<Vec<ConfirmPrompt>>);
+        #[async_trait]
+        impl Confirmer for Rec {
+            async fn confirm(&self, p: &ConfirmPrompt, _: Duration, _: &CancelToken) -> Answer {
+                self.0.lock().unwrap().push(p.clone());
+                Answer::No
+            }
+        }
+        let rec = Rec(Mutex::new(Vec::new()));
+        let calls = vec![c("file_open", json!({"path": "~/Downloads/setup.exe"}))];
+        let (run, refused) = catalog_gate()
+            .authorize(&calls, &risk, &rec, &CancelToken::new())
+            .await;
+        assert!(run.is_empty());
+        assert_eq!(refused.len(), 1);
+        let seen = rec.0.lock().unwrap();
+        assert!(
+            seen[0].items[0].contains("setup.exe"),
+            "{:?}",
+            seen[0].items
+        );
+        assert!(
+            seen[0].items[0].contains("runs code"),
+            "{:?}",
+            seen[0].items
         );
     }
 

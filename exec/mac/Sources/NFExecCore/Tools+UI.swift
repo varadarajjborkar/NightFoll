@@ -136,11 +136,18 @@ extension ToolRegistry {
         register("ui_click") { args in
             let button = args.string("button") ?? "left"
             let count = max(1, min(3, args.int("count") ?? 1))
+            let flags = try Gesture.flags(args)
+            let holdMs = try InputLimits.ms(args, "hold_ms")
+            if holdMs > 0, count > 1 { throw ToolFailure(.failed, "hold_ms needs count 1") }
+            guard args.string("ref") != nil || (args.double("x") != nil && args.double("y") != nil) else {
+                throw ToolFailure(.failed, "ui_click needs a ref or both x and y")
+            }
+            // A plain click may use the accessibility action; modifiers and holds need a real press.
+            let plain = flags.isEmpty && holdMs == 0
+            let note = PointerTarget.describe(args, count: count, button: button, holdMs: holdMs)
             if args.dry {
-                guard args.string("ref") != nil || (args.double("x") != nil && args.double("y") != nil) else {
-                    throw ToolFailure(.failed, "ui_click needs a ref or both x and y")
-                }
-                return args.wouldDo("\(button) click\(count > 1 ? " x\(count)" : "") on \(args.string("ref") ?? "a point")", ["accessibility": .bool(AXIsProcessTrusted())])
+                _ = try PointerTarget.resolve(args, label: "click")
+                return args.wouldDo(note, ["accessibility": .bool(AXIsProcessTrusted())])
             }
             if let ref = args.string("ref") {
                 try AX.requireTrusted("clicking an element")
@@ -148,7 +155,7 @@ extension ToolRegistry {
                     throw ToolFailure(.notFound, "unknown element ref '\(ref)'; call ui_tree again, refs expire on each ui_tree")
                 }
                 let frame = AX.frame(el)
-                if button == "left", count == 1 {
+                if plain, button == "left", count == 1 {
                     var names: CFArray?
                     AXUIElementCopyActionNames(el, &names)
                     let actions = (names as? [String]) ?? []
@@ -156,21 +163,53 @@ extension ToolRegistry {
                         return ToolOutput("Clicked \(ref).", ["ref": .string(ref), "route": .string("AXPress")])
                     }
                 }
-                if button == "right" {
+                if plain, button == "right" {
                     if AXUIElementPerformAction(el, "AXShowMenu" as CFString) == .success {
                         return ToolOutput("Opened the context menu of \(ref).", ["ref": .string(ref), "route": .string("AXShowMenu")])
                     }
                 }
                 guard let f = frame, f.width > 0 else { throw ToolFailure(.failed, "element \(ref) is not on screen") }
                 let p = CGPoint(x: f.midX, y: f.midY)
-                try Mouse.click(at: p, button: button, count: count)
+                try Mouse.click(at: p, button: button, count: count, flags: flags, holdMs: holdMs)
                 return ToolOutput("Clicked \(ref) at \(Int(p.x)),\(Int(p.y)).", ["ref": .string(ref), "route": .string("cgevent"), "x": .int(Int(p.x)), "y": .int(Int(p.y))])
             }
-            guard let x = args.double("x"), let y = args.double("y") else {
+            guard let target = try PointerTarget.resolve(args, label: "click")?.point else {
                 throw ToolFailure(.failed, "ui_click needs a ref or both x and y")
             }
-            try Mouse.click(at: CGPoint(x: x, y: y), button: button, count: count)
-            return ToolOutput("Clicked at \(Int(x)),\(Int(y)).", ["x": .int(Int(x)), "y": .int(Int(y)), "route": .string("cgevent")])
+            try Mouse.click(at: target, button: button, count: count, flags: flags, holdMs: holdMs)
+            return ToolOutput("Clicked at \(Int(target.x)),\(Int(target.y)).", ["x": .int(Int(target.x)), "y": .int(Int(target.y)), "route": .string("cgevent")])
+        }
+
+        register("ui_move") { args in
+            let flags = try Gesture.flags(args)
+            let holdMs = try InputLimits.ms(args, "hold_ms")
+            guard args.has("ref") || args.has("x") || args.has("y") else { throw ToolFailure(.failed, "ui_move needs a ref or both x and y") }
+            let target = try PointerTarget.resolve(args, label: "move")
+            if args.dry { return args.wouldDo("move the pointer to \(args.string("ref") ?? "a point")\(holdMs > 0 ? " and wait \(holdMs) ms" : "")", ["accessibility": .bool(AXIsProcessTrusted())]) }
+            guard let p = target?.point else { throw ToolFailure(.failed, "ui_move needs a ref or both x and y") }
+            try Mouse.move(to: p, flags: flags, holdMs: holdMs)
+            return ToolOutput("Moved the pointer to \(Int(p.x)),\(Int(p.y))\(holdMs > 0 ? " and held \(holdMs) ms" : "").", ["x": .int(Int(p.x)), "y": .int(Int(p.y)), "hold_ms": .int(holdMs)])
+        }
+
+        register("ui_drag") { args in
+            let flags = try Gesture.flags(args)
+            let holdMs = try InputLimits.ms(args, "hold_ms")
+            let durationMs = try InputLimits.ms(args, "duration_ms", default: 400)
+            let button = args.string("button") ?? "left"
+            let path = try PointerTarget.path(args)
+            let from = try PointerTarget.resolve(args, ref: "from_ref", x: "from_x", y: "from_y", label: "drag start")
+            let to = try PointerTarget.resolve(args, ref: "to_ref", x: "to_x", y: "to_y", label: "drag end")
+            guard args.has("from_ref") || args.has("from_x"), args.has("to_ref") || args.has("to_x") else {
+                throw ToolFailure(.failed, "ui_drag needs a start (from_ref or from_x and from_y) and an end (to_ref or to_x and to_y)")
+            }
+            if args.dry {
+                return args.wouldDo("drag with the \(button) button from \(args.string("from_ref") ?? "a point") to \(args.string("to_ref") ?? "a point") over \(durationMs) ms\(path.isEmpty ? "" : " through \(path.count) waypoints")", ["accessibility": .bool(AXIsProcessTrusted())])
+            }
+            guard let a = from?.point, let b = to?.point else { throw ToolFailure(.failed, "could not resolve the drag start or end") }
+            try Mouse.drag(from: a, to: b, path: path, button: button, flags: flags, durationMs: durationMs, holdMs: holdMs)
+            return ToolOutput("Dragged from \(Int(a.x)),\(Int(a.y)) to \(Int(b.x)),\(Int(b.y)) and released the button.",
+                              ["from_x": .int(Int(a.x)), "from_y": .int(Int(a.y)), "to_x": .int(Int(b.x)), "to_y": .int(Int(b.y)),
+                               "waypoints": .int(path.count), "duration_ms": .int(durationMs)])
         }
 
         register("ui_type") { args in
@@ -191,26 +230,23 @@ extension ToolRegistry {
         register("ui_key") { args in
             let chord = try args.requireString("chord")
             let parsed = try Keyboard.parse(chord: chord)
-            if args.dry { return args.wouldDo("press \(chord)", ["key": .string(parsed.key), "key_code": .int(Int(parsed.keyCode)), "accessibility": .bool(AXIsProcessTrusted())]) }
-            try Keyboard.press(chord: chord)
-            return ToolOutput("Pressed \(chord).", ["chord": .string(chord)])
+            let holdMs = try InputLimits.ms(args, "hold_ms")
+            if args.dry { return args.wouldDo("press \(chord)\(holdMs > 0 ? " and hold it \(holdMs) ms" : "")", ["key": .string(parsed.key), "key_code": .int(Int(parsed.keyCode)), "accessibility": .bool(AXIsProcessTrusted())]) }
+            try Keyboard.press(chord: chord, holdMs: holdMs)
+            return ToolOutput(holdMs > 0 ? "Held \(chord) for \(holdMs) ms." : "Pressed \(chord).", ["chord": .string(chord), "hold_ms": .int(holdMs)])
         }
 
         register("ui_scroll") { args in
             func pixels(_ n: Int) -> Int { abs(n) < 50 ? n * 40 : n }
             let dx = pixels(args.int("dx") ?? 0), dy = pixels(args.int("dy") ?? 0)
             guard dx != 0 || dy != 0 else { throw ToolFailure(.failed, "ui_scroll needs a non-zero dx or dy") }
-            if args.dry { return args.wouldDo("scroll by \(dx),\(dy) pixels", ["dx": .int(dx), "dy": .int(dy), "accessibility": .bool(AXIsProcessTrusted())]) }
+            // ref wins over x and y; a lone x or y is an error.
+            let target = try PointerTarget.resolve(args, label: "scroll")
+            if args.dry { return args.wouldDo("scroll by \(dx),\(dy) pixels\(args.has("x") ? " at a point" : "")", ["dx": .int(dx), "dy": .int(dy), "accessibility": .bool(AXIsProcessTrusted())]) }
             try Keyboard.requirePostAccess()
-            var at: CGPoint?
-            if let ref = args.string("ref") {
-                guard let el = ElementStore.shared.get(ref) else {
-                    throw ToolFailure(.notFound, "unknown element ref '\(ref)'; call ui_tree again, refs expire on each ui_tree")
-                }
-                if let f = AX.frame(el) { at = CGPoint(x: f.midX, y: f.midY) }
-            }
+            let at = target?.point
             try Mouse.scroll(dx: dx, dy: dy, at: at)
-            return ToolOutput("Scrolled by \(dx),\(dy) pixels.", ["dx": .int(dx), "dy": .int(dy)])
+            return ToolOutput("Scrolled by \(dx),\(dy) pixels\(at.map { " at \(Int($0.x)),\(Int($0.y))" } ?? "").", ["dx": .int(dx), "dy": .int(dy)])
         }
 
         register("screen_capture") { args in
@@ -224,7 +260,9 @@ extension ToolRegistry {
                               ["kind": .string(shot.kind), "image_width": .int(shot.pixelWidth), "image_height": .int(shot.pixelHeight),
                                "region": .object(["x": .double(shot.region.minX), "y": .double(shot.region.minY),
                                                   "width": .double(shot.region.width), "height": .double(shot.region.height)]),
-                               "scale": .double(shot.scale), "app": .string(shot.app)],
+                               "scale": .double(shot.scale), "app": .string(shot.app),
+                               "origin_x": .double(shot.region.minX), "origin_y": .double(shot.region.minY),
+                               "screen_per_pixel": .double(shot.scale > 0 ? 1.0 / shot.scale : 1.0)],
                               images: [ToolImage(data: shot.jpeg, mimeType: "image/jpeg")])
         }
     }
@@ -273,5 +311,52 @@ enum ScreenGrab {
         CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { throw ToolFailure(.failed, "cannot encode the image") }
         return Shot(jpeg: data as Data, pixelWidth: image.width, pixelHeight: image.height, region: region, scale: scale, kind: kind, app: frontName)
+    }
+}
+
+/// Resolves the pointer arguments shared by ui_click, ui_move, ui_drag and ui_scroll.
+enum PointerTarget {
+    struct Resolved { var point: CGPoint?; var label: String }
+
+    /// `ref` wins over `x`,`y`. Returns nil when neither is given. In dry-run mode a ref is checked
+    /// against the store but its frame is only read when Accessibility is granted.
+    static func resolve(_ args: Args, ref: String = "ref", x: String = "x", y: String = "y", label: String) throws -> Resolved? {
+        if let r = args.string(ref) {
+            guard let el = ElementStore.shared.get(r) else {
+                throw ToolFailure(.notFound, "unknown element ref '\(r)'; call ui_tree again, refs expire on each ui_tree")
+            }
+            if args.dry, !AXIsProcessTrusted() { return Resolved(point: nil, label: r) }
+            try AX.requireTrusted("moving to an element")
+            guard let f = AX.frame(el), f.width > 0 else { throw ToolFailure(.failed, "element \(r) is not on screen") }
+            let p = CGPoint(x: f.midX, y: f.midY)
+            return Resolved(point: p, label: r)
+        }
+        let hx = args.double(x), hy = args.double(y)
+        if hx == nil, hy == nil { return nil }
+        guard let px = hx, let py = hy else { throw ToolFailure(.failed, "\(label) needs both \(x) and \(y)") }
+        let p = CGPoint(x: px, y: py)
+        try Displays.require(p, label)
+        return Resolved(point: p, label: "\(Int(px)),\(Int(py))")
+    }
+
+    static func path(_ args: Args) throws -> [CGPoint] {
+        guard let arr = args.raw["path"]?.arrayValue else { return [] }
+        guard arr.count <= InputLimits.maxPathPoints else { throw ToolFailure(.failed, "path has \(arr.count) points, the limit is \(InputLimits.maxPathPoints)") }
+        return try arr.map { v in
+            guard let o = v.objectValue, let x = o["x"]?.doubleValue ?? o["x"]?.intValue.map(Double.init),
+                  let y = o["y"]?.doubleValue ?? o["y"]?.intValue.map(Double.init) else {
+                throw ToolFailure(.failed, "every path point needs x and y")
+            }
+            let p = CGPoint(x: x, y: y)
+            try Displays.require(p, "path")
+            return p
+        }
+    }
+
+    static func describe(_ args: Args, count: Int, button: String, holdMs: Int) -> String {
+        var s = "\(button) click\(count > 1 ? " x\(count)" : "") on \(args.string("ref") ?? "a point")"
+        if let m = args.raw["modifiers"]?.arrayValue, !m.isEmpty { s += " with " + m.compactMap { $0.stringValue }.joined(separator: "+") }
+        if holdMs > 0 { s += " held \(holdMs) ms" }
+        return s
     }
 }

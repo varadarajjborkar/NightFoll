@@ -1,5 +1,5 @@
 use crate::client::{ChatClient, ChatResult, RawToolCall, Usage};
-use crate::context::{build_user_message, PlanContext, SYSTEM_PROMPT};
+use crate::context::{build_user_message, system_prompt, PlanContext};
 use crate::error::PlannerError;
 use crate::inline::parse_inline_tool_calls;
 use crate::tools::ToolSet;
@@ -58,6 +58,7 @@ pub struct Planner {
     client: ChatClient,
     tools: Arc<ToolSet>,
     repair_retries: u32,
+    prompt_version: u32,
 }
 
 impl Planner {
@@ -67,7 +68,14 @@ impl Planner {
             client,
             tools,
             repair_retries,
+            prompt_version: 3,
         }
+    }
+
+    /// Use the system prompt of this version (2 or 3, default 3).
+    pub fn with_prompt_version(mut self, version: u32) -> Self {
+        self.prompt_version = version;
+        self
     }
 
     /// The tools offered.
@@ -136,7 +144,7 @@ impl Planner {
 
     fn initial_messages(&self, req: &PlanRequest<'_>) -> Vec<Value> {
         let mut m = vec![
-            json!({"role": "system", "content": SYSTEM_PROMPT}),
+            json!({"role": "system", "content": system_prompt(self.prompt_version)}),
             json!({"role": "user", "content": build_user_message(req.context, req.transcript)}),
         ];
         if !req.prior.is_empty() {
