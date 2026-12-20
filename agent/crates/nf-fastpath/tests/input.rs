@@ -235,3 +235,66 @@ fn bookmarks_name_sites_but_never_beat_an_installed_app() {
     // Two addresses with one title: not unique, so not used.
     assert!(run("open dup").is_none() || run("open dup").unwrap()[0].0 != "browser_open_url");
 }
+
+#[test]
+fn scroll_with_no_direction_is_one_page_down_and_next_item_is_one_step() {
+    // Demo v3: "Could you scroll for me?" was a question; "next reel" was too.
+    for t in [
+        "Could you scroll for me?",
+        "scroll",
+        "please scroll the page",
+        "scroll it",
+        "scroll the page for me please",
+    ] {
+        assert_eq!(args(t), json!({"dy": 600}), "{t}");
+    }
+    for t in ["next reel", "scroll to the next short"] {
+        assert_eq!(args(t), json!({"dy": 500}), "{t}");
+    }
+    // The rest of the demo v3 phrasings.
+    for t in [
+        "Okay, that was reels. Anyways, could you scroll the reels for me?",
+        "Could you scroll a reel for me?",
+        "could you scroll the Instagram page?",
+        "Yo none of your actions were registered. Could you please scroll it?",
+        "Could you please scroll the Instagram page",
+    ] {
+        assert_eq!(args(t), json!({"dy": 600}), "{t}");
+    }
+    assert_eq!(
+        args("Could you scroll it down? I want to view the next one."),
+        json!({"dy": 5})
+    );
+    // An earlier sentence that is a command is never dropped for the last one.
+    assert!(mac("Open Notes. Scroll down.").is_none());
+    assert_eq!(args("previous reel"), json!({"dy": -500}));
+    assert_eq!(args("scroll it down"), json!({"dy": 5}));
+    assert_eq!(args("scroll up"), json!({"dy": -5}));
+    // Not a bare scroll: a target or a direction is another rule's.
+    assert!(mac("scroll the list on the left of the screen to the top").is_none());
+}
+
+#[test]
+fn a_window_goes_to_a_side_with_the_tiling_keys() {
+    // Demo v3: "shift the terminal towards the right side" was ui_move with shift held.
+    let c = mac("shift the Safari towards the right side").unwrap();
+    assert_eq!(c[0].0, "app_focus");
+    assert_eq!(c[0].1, json!({"app": "Safari"}));
+    assert_eq!(
+        c[1],
+        ("ui_key".to_string(), json!({"chord": "ctrl+fn+right"}))
+    );
+    let c = mac("move this window to the left").unwrap();
+    assert_eq!(
+        c,
+        vec![("ui_key".to_string(), json!({"chord": "ctrl+fn+left"}))]
+    );
+    let c = mac("could you snap it to the right half of the screen").unwrap();
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].1, json!({"chord": "ctrl+fn+right"}));
+    assert!(run("move this window to the left", Platform::Windows).is_none());
+    assert!(
+        mac("move the mouse to the right").is_none()
+            || mac("move the mouse to the right").unwrap()[0].0 != "ui_key"
+    );
+}

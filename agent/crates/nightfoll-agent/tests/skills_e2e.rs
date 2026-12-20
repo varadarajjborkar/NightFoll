@@ -324,6 +324,159 @@ async fn a_follow_up_send_sends_the_draft_that_was_typed() {
 }
 
 #[tokio::test]
+async fn every_way_the_user_asked_to_send_in_demo_v3_sends_the_draft() {
+    for follow in [
+        "Or could you send that Messages?",
+        "could you send that message",
+        "send that Messages",
+        "I mean I I'm okay with you sending the Messages. Please go on.",
+        "Uh also send it please",
+        "send it",
+        "send that message",
+        "go ahead and send",
+        "go ahead and send it",
+        "you can send it",
+        "you can send that message now",
+        "yes send it",
+        "please send the message",
+        "hit send",
+        "send the text",
+    ] {
+        let (mock, sent) = world(CHAT);
+        let a = agent(mock, None, Answer::No, |_| {}).await;
+        say(&a, "type see you at five").await;
+        assert!(sent.lock().unwrap().is_empty());
+        let r = say(&a, follow).await;
+        assert_eq!(
+            *sent.lock().unwrap(),
+            ["see you at five"],
+            "{follow}: {}",
+            r.render()
+        );
+        assert_ne!(r.route, Route::Reply, "{follow}: {}", r.render());
+        assert!(!r.message.contains("can't send"), "{}", r.message);
+    }
+}
+
+#[tokio::test]
+async fn type_also_types_the_users_words_verbatim() {
+    let (mock, sent) = world(CHAT);
+    let a = agent(mock.clone(), None, Answer::No, |_| {}).await;
+    let r = say(
+        &a,
+        "Uh could you also type what the fuck is going on? Uh how could you do this?",
+    )
+    .await;
+    assert!(sent.lock().unwrap().is_empty());
+    let typed: Vec<String> = mock
+        .calls()
+        .into_iter()
+        .filter(|c| c.name == "ui_type")
+        .map(|c| c.arguments["text"].as_str().unwrap_or("").to_string())
+        .collect();
+    assert_eq!(
+        typed,
+        ["what the fuck is going on? how could you do this?"],
+        "{}",
+        r.render()
+    );
+}
+
+const REEL: &str = "e1 Window \"Instagram\" @0,0,1200,800\n e2 Button \"Like\" @900,400,40,40\n e3 Button \"Comment\" @900,450,40,40\n e4 Button \"Share\" @900,500,40,40\n";
+const REEL_LIKED: &str = "e1 Window \"Instagram\" @0,0,1200,800\n e2 Button \"Unlike\" @900,400,40,40\n e3 Button \"Comment\" @900,450,40,40\n";
+
+/// A page whose like button flips between Like and Unlike when clicked.
+fn reel_world(start: &str) -> MockExecutor {
+    let mock = MockExecutor::from_state(MockState {
+        running: vec!["Safari".into(), "Finder".into()],
+        windows: vec![MockWindow {
+            app: "Safari".into(),
+            title: "Instagram".into(),
+            focused: true,
+            ..MockWindow::default()
+        }],
+        installed: Some(vec!["Safari".into(), "Finder".into()]),
+        ui_tree: Some(start.to_string()),
+        ..MockState::default()
+    });
+    mock.set_args_hook(Arc::new(
+        move |tool: &str, args: &Value, s: &mut MockState| {
+            if tool == "ui_click" && args["ref"] == "e2" {
+                let t = s.ui_tree.clone().unwrap_or_default();
+                s.ui_tree = Some(
+                    if t.contains("\"Unlike\"") {
+                        REEL
+                    } else {
+                        REEL_LIKED
+                    }
+                    .to_string(),
+                );
+            }
+        },
+    ));
+    mock
+}
+
+fn clicks(mock: &MockExecutor) -> usize {
+    mock.calls().iter().filter(|c| c.name == "ui_click").count()
+}
+
+#[tokio::test]
+async fn like_this_video_clicks_the_like_button_once_and_verifies() {
+    let mock = reel_world(REEL);
+    let a = agent(mock.clone(), None, Answer::No, |_| {}).await;
+    let r = say(&a, "Could you like this video?").await;
+    assert_eq!(r.route, Route::Skill, "{}", r.render());
+    assert_eq!(clicks(&mock), 1, "{}", r.render());
+    assert!(r.message.contains("Liked"), "{}", r.message);
+    assert!(!r.message.contains("conversation"), "{}", r.message);
+    // Asking again does not unlike it.
+    let r = say(&a, "I mean could you hit the like button on this video?").await;
+    assert_eq!(clicks(&mock), 1, "{}", r.render());
+    assert!(r.message.contains("already liked"), "{}", r.message);
+    // Unlike undoes it.
+    let r = say(&a, "unlike this video").await;
+    assert_eq!(clicks(&mock), 2, "{}", r.render());
+}
+
+#[tokio::test]
+async fn open_prefers_the_control_on_the_screen_to_launching_an_app() {
+    // Demo v3: "open Messages" launched Messages.app while the Instagram page showed a Messages
+    // link, and "open updates" offered two apps while an Updates control was in front.
+    let tree = "e1 Window \"Instagram\" @0,0,1200,800\n e2 Link \"Messages\" @10,100,100,30\n e3 Button \"Updates\" @10,140,100,30\n";
+    let mock = reel_world(tree);
+    let a = agent(mock.clone(), None, Answer::No, |_| {}).await;
+    let r = say(&a, "Could you please open Messages?").await;
+    assert_eq!(r.route, Route::Screen, "{}", r.render());
+    let names: Vec<_> = mock.calls().iter().map(|c| c.name.clone()).collect();
+    assert!(!names.iter().any(|n| n == "app_open"), "{names:?}");
+    assert_eq!(
+        mock.calls()
+            .iter()
+            .find(|c| c.name == "ui_click")
+            .unwrap()
+            .arguments,
+        serde_json::json!({"ref": "e2"})
+    );
+    let r = say(&a, "Um could you open updates?").await;
+    assert_eq!(r.route, Route::Screen, "{}", r.render());
+    assert_eq!(
+        mock.calls()
+            .iter()
+            .rfind(|c| c.name == "ui_click")
+            .unwrap()
+            .arguments,
+        serde_json::json!({"ref": "e3"})
+    );
+    // With nothing of that name on the page the app is launched as before.
+    let mock = reel_world(REEL);
+    let a = agent(mock.clone(), None, Answer::No, |_| {}).await;
+    let r = say(&a, "Could you please open Messages?").await;
+    assert_eq!(r.route, Route::Fast, "{}", r.render());
+    assert!(mock.calls().iter().any(|c| c.name == "app_open"));
+}
+
+#[tokio::test]
 async fn a_request_without_a_message_box_goes_on_to_the_planner() {
     let planner = MockOpenAi::start().await;
     planner.push(MockReply::Text("Which app should I write in?".into()));

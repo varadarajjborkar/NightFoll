@@ -440,14 +440,14 @@ async fn a_name_written_where_a_ref_belongs_is_grounded_not_sent_to_the_executor
 async fn an_invented_ref_the_grounder_cannot_find_asks_and_an_empty_one_never_reaches_it() {
     let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
     g.set_fallback(|_| MockReply::Text("I cannot see that.".into()));
-    plan(&p, "ui_scroll", json!({"ref": "#1", "dy": 3}));
+    plan(&p, "ui_scroll", json!({"ref": "the sidebar", "dy": 3}));
     let m = mock(true, PLAIN_TREE);
     let a = agent(m.clone(), &p, &g).await;
-    let r = say(&a, "scroll down a bit").await;
+    let r = say(&a, "scroll the sidebar down a bit").await;
     assert_eq!(r.route, Route::Reply, "{}", r.render());
     assert!(r.message.ends_with('?'), "{}", r.message);
     assert!(m.calls().iter().all(|c| c.name != "ui_scroll"));
-    assert_eq!(r.pointer[0].reference, "screen:#1");
+    assert_eq!(r.pointer[0].reference, "screen:the sidebar");
 
     let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
     role_grounder(&g);
@@ -458,4 +458,27 @@ async fn an_invented_ref_the_grounder_cannot_find_asks_and_an_empty_one_never_re
     assert_eq!(r.route, Route::Reply, "{}", r.render());
     assert_eq!(g.requests().len(), 0);
     assert!(m.calls().iter().all(|c| c.name != "ui_scroll"));
+}
+
+#[tokio::test]
+async fn a_scroll_with_the_ref_hash_one_scrolls_the_window_in_front() {
+    // Demo v3: `ui_scroll {"dy":10,"ref":"#1"}` failed as an unknown ref.
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    role_grounder(&g);
+    plan(&p, "ui_scroll", json!({"ref": "#1", "dy": 10}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent(m.clone(), &p, &g).await;
+    let r = say(&a, "please scroll the Instagram page").await;
+    assert_eq!(r.route, Route::Planner, "{}", r.render());
+    assert_eq!(
+        g.requests().len(),
+        0,
+        "no grounding for a whole-window scroll"
+    );
+    let sent = m
+        .calls()
+        .into_iter()
+        .find(|c| c.name == "ui_scroll")
+        .unwrap();
+    assert_eq!(sent.arguments, json!({"dy": 10}));
 }

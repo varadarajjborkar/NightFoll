@@ -71,6 +71,15 @@ pub struct ModelHost {
     pub retry_backoff_ms: u64,
     /// Timeout of the `GET /models` health probe in milliseconds.
     pub health_timeout_ms: u64,
+    /// First attempt of a planner request gives up after this many milliseconds and is sent once
+    /// more with the rest of `timeout_ms`. A host that stalled on one request (demo v3: 18 s,
+    /// then 0.7 s for the next) answers the retry at once. 0 turns it off.
+    #[serde(default = "default_soft_timeout_ms")]
+    pub soft_timeout_ms: u64,
+}
+
+fn default_soft_timeout_ms() -> u64 {
+    8_000
 }
 
 impl Default for ModelHost {
@@ -84,6 +93,7 @@ impl Default for ModelHost {
             retries: 2,
             retry_backoff_ms: 250,
             health_timeout_ms: 3_000,
+            soft_timeout_ms: default_soft_timeout_ms(),
         }
     }
 }
@@ -636,6 +646,48 @@ impl Default for PerceptionConfig {
     }
 }
 
+/// What the user is attending to (see `docs/design/attention.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AttentionConfig {
+    /// Master switch for the attention routes (on-screen first, short-video swipes, social
+    /// actions, reading the attended window). Needs the executor extra `attention_read`.
+    pub enabled: bool,
+    /// Put a compact `[attention]` summary into the planner context. Off by default: it changes
+    /// the planner prompt, which the live regression has to clear first.
+    pub planner_block: bool,
+    /// Longest `[attention]` summary, in characters.
+    pub summary_chars: usize,
+    /// Windows whose elements are read per request.
+    pub trees: usize,
+    /// Elements read per window.
+    pub max_nodes: usize,
+    /// A read younger than this is reused, in milliseconds.
+    pub reuse_ms: u64,
+    /// "open X" with nothing visible and nothing known: ground X on the attended window.
+    pub ground: bool,
+    /// "swipe", "next video" in a Shorts, Reels or TikTok window move one item.
+    pub short_video: bool,
+    /// Like, comments, save, share on the item in view.
+    pub social: bool,
+}
+
+impl Default for AttentionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            planner_block: false,
+            summary_chars: 500,
+            trees: 2,
+            max_nodes: 300,
+            reuse_ms: 1200,
+            ground: true,
+            short_video: true,
+            social: true,
+        }
+    }
+}
+
 /// Generic app skills: typing into the message box or search box, sending, replying, reacting
 /// (see `docs/design/compose-send.md`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -834,6 +886,8 @@ pub struct Config {
     pub context: ContextConfig,
     /// Screen perception: the change stream, the `[screen]` block and the observe-act-verify loop.
     pub perception: PerceptionConfig,
+    /// What the user attends to: ranked visible windows, on-screen first, short videos, social.
+    pub attention: AttentionConfig,
     /// Generic app skills: compose, send, reply, react, in-app search.
     pub compose: ComposeConfig,
     /// Long-horizon history (off by default).
@@ -1463,6 +1517,20 @@ mod compose_tests {
         assert_eq!(c.compose.draft_ttl_s, 60);
         let c = Config::from_toml("[compose]\nauto_send = false\n", "t").unwrap();
         assert!(!c.compose.auto_send && c.compose.enabled);
+    }
+}
+
+#[cfg(test)]
+mod attention_tests {
+    use super::*;
+
+    #[test]
+    fn attention_is_on_and_leaves_the_planner_prompt_alone_by_default() {
+        let c = Config::default();
+        assert!(c.attention.enabled && !c.attention.planner_block);
+        let c = Config::from_toml("[attention]\nplanner_block = true\ntrees = 3\n", "t").unwrap();
+        assert!(c.attention.planner_block && c.attention.enabled);
+        assert_eq!(c.attention.trees, 3);
     }
 }
 

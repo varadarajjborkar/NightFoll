@@ -127,12 +127,15 @@ pub struct CheckReport {
 /// What the executor may do on this machine. Without Accessibility it cannot read windows or
 /// click elements; without Screen Recording it cannot see the screen. The 2026-12-20 demo ran
 /// with neither granted to Terminal and the agent was blind in WhatsApp without saying why.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Permissions {
     /// The process may read the accessibility tree and post input.
     pub accessibility: bool,
     /// The process may capture the screen.
     pub screen_recording: bool,
+    /// Automation (Apple Events) state per installed browser: name and `granted`, `denied`,
+    /// `not_asked` or `not_running`. Without it tabs are closed through Accessibility only.
+    pub browsers: Vec<(String, String)>,
 }
 
 impl Permissions {
@@ -141,6 +144,20 @@ impl Permissions {
         Some(Self {
             accessibility: d.get("accessibility")?.as_bool()?,
             screen_recording: d.get("screen_recording")?.as_bool()?,
+            browsers: d
+                .get("browser_automation")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|b| {
+                            Some((
+                                b.get("name")?.as_str()?.to_string(),
+                                b.get("state")?.as_str()?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
     }
 
@@ -165,6 +182,34 @@ impl Permissions {
                 "  WARNING: the app that started the agent (Terminal) lacks {}. Turn it on in System Settings > Privacy & Security, then quit and reopen Terminal.\n",
                 missing.join(" and ")
             ));
+        }
+        if !self.browsers.is_empty() {
+            let parts: Vec<String> = self
+                .browsers
+                .iter()
+                .map(|(n, st)| {
+                    let word = match st.as_str() {
+                        "granted" => "granted",
+                        "denied" => "DENIED",
+                        "not_asked" => "NOT asked yet",
+                        _ => "unknown (not running)",
+                    };
+                    format!("{n} {word}")
+                })
+                .collect();
+            s.push_str(&format!("browser automation: {}\n", parts.join(", ")));
+            let todo: Vec<&str> = self
+                .browsers
+                .iter()
+                .filter(|(_, st)| st == "denied" || st == "not_asked")
+                .map(|(n, _)| n.as_str())
+                .collect();
+            if !todo.is_empty() {
+                s.push_str(&format!(
+                    "  Optional: Automation for {} makes tab listing exact (with page addresses). Tab switching, closing and opening already work in every browser without it, through the keyboard and Accessibility. To grant it, start those browsers, then run: exec/mac/.build/release/nf-exec-mac --request-permissions (a denied one is turned on in System Settings > Privacy & Security > Automation). The agent never raises these prompts itself.\n",
+                    todo.join(", ")
+                ));
+            }
         }
         s
     }
@@ -278,8 +323,22 @@ mod tests {
         let ok = Permissions {
             accessibility: true,
             screen_recording: true,
+            browsers: Vec::new(),
         };
         assert!(!ok.render().contains("WARNING"));
+        d.insert(
+            "browser_automation".into(),
+            serde_json::json!([
+                {"name": "Safari", "bundle_id": "com.apple.Safari", "state": "granted"},
+                {"name": "Comet", "bundle_id": "ai.perplexity.comet", "state": "not_asked"},
+            ]),
+        );
+        let r = Permissions::from_data(&d).expect("fields").render();
+        assert!(r.contains("Safari granted, Comet NOT asked yet"), "{r}");
+        assert!(
+            r.contains("--request-permissions") && r.contains("Automation for Comet makes"),
+            "{r}"
+        );
     }
 
     #[tokio::test]

@@ -120,6 +120,33 @@ impl AppIndex {
         &self.with_and
     }
 
+    /// Every name that stands for the same app as `name`: the name itself, the installed display
+    /// name, the canonical name and every spoken alias that maps to it ("Code" gives "Visual
+    /// Studio Code", "vs code", "v s code"). Only the name itself when the app is unknown.
+    pub fn names_for(&self, name: &str) -> Vec<String> {
+        let name = name.trim();
+        let sq = squash(&key(name));
+        let mut out = vec![name.to_string()];
+        let canon = self
+            .alias
+            .get(&sq)
+            .map(|(_, c)| c.clone())
+            .or_else(|| self.installed.get(&sq).cloned());
+        let Some(canon) = canon else {
+            return out;
+        };
+        let csq = squash(&key(&canon));
+        out.push(canon.clone());
+        for (k, c) in self.alias.values() {
+            if squash(&key(c)) == csq {
+                out.push(k.clone());
+            }
+        }
+        out.sort_by_key(|s| s.to_lowercase());
+        out.dedup_by_key(|s| s.to_lowercase());
+        out
+    }
+
     /// Resolve a spoken app name. `snap` allows near-miss snapping.
     pub fn resolve(&self, spoken: &str, snap: bool) -> Option<AppHit> {
         let spoken = spoken.trim();
@@ -128,6 +155,7 @@ impl AppIndex {
             if let Some(h) = self
                 .resolve_exact(head)
                 .or_else(|| snap.then(|| self.resolve_snap(head)).flatten())
+                .or_else(|| snap.then(|| self.resolve_browser_sound(head)).flatten())
             {
                 return Some(h);
             }
@@ -168,6 +196,30 @@ impl AppIndex {
             });
         }
         None
+    }
+
+    /// "Comment browser" for Comet: the user said the word browser, so only installed browsers
+    /// compete, and one close sound (same first sound, one or two edits between the sound
+    /// keys) is enough. Two candidates is no answer.
+    fn resolve_browser_sound(&self, spoken: &str) -> Option<AppHit> {
+        let sk = nf_fuzzy::sound_key(spoken);
+        if sk.chars().count() < 4 {
+            return None;
+        }
+        let allowed = if sk.chars().count() <= 6 { 1 } else { 2 };
+        let mut hits = self.installed.values().filter(|n| {
+            crate::webrules::browser_of_app(n).is_some() && {
+                let nk = nf_fuzzy::sound_key(n.trim_end_matches(" Browser"));
+                nk.chars().count() >= 4
+                    && nk.chars().next() == sk.chars().next()
+                    && nf_fuzzy::levenshtein(&sk, &nk) <= allowed
+            }
+        });
+        let first = hits.next()?;
+        hits.next().is_none().then(|| AppHit {
+            name: first.clone(),
+            tier: AppTier::Snapped,
+        })
     }
 
     fn resolve_snap(&self, spoken: &str) -> Option<AppHit> {

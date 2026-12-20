@@ -24,12 +24,28 @@ pub type StatusFn = Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Default)]
 pub(super) struct Drafts {
     last: Mutex<Option<(Instant, Draft)>>,
+    /// Text offered after typing ("Add that to the message?"), typed on a spoken yes.
+    pending_add: Mutex<Option<(Instant, String)>>,
     hook: Mutex<Option<StatusFn>>,
 }
 
 impl Drafts {
     fn set(&self, d: Draft) {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), d));
+    }
+
+    fn offer_add(&self, text: String) {
+        *self.pending_add.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), text));
+    }
+
+    /// The text offered last, consumed: any next request answers the offer, yes or not.
+    fn take_add(&self, ttl: Duration) -> Option<String> {
+        self.pending_add
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(t, _)| t.elapsed() <= ttl)
+            .map(|(_, s)| s)
     }
 
     fn clear(&self) {
@@ -45,7 +61,7 @@ impl Drafts {
 }
 
 /// How a step of the plan ended.
-enum Moved {
+pub(super) enum Moved {
     Result(ActResult),
     /// The request is finished (refused, cancelled or declined) and the report says why.
     Stop,
@@ -93,6 +109,34 @@ impl Agent {
         {
             h(line);
         }
+    }
+
+    /// "Add that to the message?" for a short dictation-like sentence said right after the agent
+    /// typed: it is probably more of the message. `true` when the question was asked.
+    pub(super) fn offer_add_to_draft(&self, tr: &Transcript, rep: &mut RequestReport) -> bool {
+        if !self.cfg.compose.enabled
+            || self.drafts.recent(Duration::from_secs(90)).is_none()
+            || !tone::is_dictation(&tr.text)
+        {
+            return false;
+        }
+        let text = tone::dictation_text(&tr.text);
+        if text.is_empty() {
+            return false;
+        }
+        self.drafts.offer_add(text);
+        let q = "Add that to the message?".to_string();
+        rep.rules.push("offer_add".into());
+        rep.route = Route::Reply;
+        rep.message = q.clone();
+        rep.reply = Some(q);
+        true
+    }
+
+    /// A yes to "Add that to the message?": the text to type.
+    pub(super) fn accepted_add(&self, tr: &Transcript) -> Option<String> {
+        let text = self.drafts.take_add(Duration::from_secs(30))?;
+        tone::is_yes(&tr.text).then_some(text)
     }
 
     /// The fast path typed text into whatever had focus: remember it, so a "send it" within the
@@ -146,6 +190,81 @@ impl Agent {
             app = self.refresh_front(cancel).await.unwrap_or_default();
         }
         Some(Scene::new(els, &app, &title))
+    }
+
+    /// Like the post, video or reel in front: read the like button's state, click it once only
+    /// when the state is not already what was asked, read it again. `false`: not handled (no
+    /// screen to read), the request goes on.
+    pub(super) async fn run_like(
+        &self,
+        intent: nf_screen::LikeIntent,
+        tr: &Transcript,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> bool {
+        use nf_screen::{find_like, LikeState};
+        let (old_route, old_message) = (rep.route, rep.message.clone());
+        rep.route = Route::Skill;
+        rep.skill = Some(crate::report::SkillInfo {
+            intent: if intent.unlike { "unlike" } else { "like" }.into(),
+            verb: if intent.unlike { "unlike" } else { "like" }.into(),
+            why: "like_button".into(),
+            steps: vec!["like".into()],
+            ..Default::default()
+        });
+        let g = trace.stage("screen");
+        let scene = self.skill_scene(cancel, rep).await;
+        g.finish();
+        let Some(scene) = scene else {
+            rep.route = old_route;
+            rep.message = old_message;
+            rep.skill = None;
+            return false;
+        };
+        let state = find_like(&scene.els);
+        let want_on = !intent.unlike;
+        let message = match state {
+            LikeState::On { .. } if want_on => "It is already liked, so I left it.".to_string(),
+            LikeState::Off { .. } if !want_on => "It is not liked, so I left it.".to_string(),
+            LikeState::NotFound if intent.unlike => {
+                "I do not see a like button to undo.".to_string()
+            }
+            LikeState::On { r#ref } | LikeState::Off { r#ref } => {
+                let call = ToolCall::new("ui_click", json!({ "ref": r#ref }));
+                if let Moved::Stop = self.skill_call(call, tr, trace, cancel, rep, started).await {
+                    return true;
+                }
+                if let Some(i) = rep.skill.as_mut() {
+                    i.moves += 1;
+                }
+                let after = self.skill_scene(cancel, rep).await;
+                match after.map(|a| find_like(&a.els)) {
+                    Some(LikeState::On { .. }) if want_on => "Liked.".to_string(),
+                    Some(LikeState::Off { .. }) if !want_on => "Removed the like.".to_string(),
+                    Some(LikeState::NotFound) | None => {
+                        "Clicked the like button. I could not read the page to confirm it."
+                            .to_string()
+                    }
+                    Some(_) => "I clicked like, but the page does not show it as liked.".into(),
+                }
+            }
+            LikeState::NotFound => {
+                // No like control in the accessibility tree: the grounder finds the button.
+                let d = Do::Vision {
+                    instruction:
+                        "the like button (a heart or a thumbs up) of the video or post in front"
+                            .into(),
+                };
+                if let Moved::Stop = self.skill_do(d, tr, trace, cancel, rep, started).await {
+                    return true;
+                }
+                "Clicked the like button. I could not read its state to confirm it.".to_string()
+            }
+        };
+        rep.message = message;
+        true
     }
 
     /// Run a plan. `false` means it was not for the skills after all (nothing was done) and the
@@ -271,7 +390,9 @@ impl Agent {
                 }
             }
             if matches!(runner.skill(), Skill::Send { .. })
-                && said.last().is_some_and(|m| m == "Sent")
+                && said
+                    .last()
+                    .is_some_and(|m| m == "Sent" || m.starts_with("Pressed send"))
             {
                 self.drafts.clear();
             }
@@ -343,7 +464,7 @@ impl Agent {
         }
     }
 
-    async fn skill_call(
+    pub(super) async fn skill_call(
         &self,
         call: ToolCall,
         tr: &Transcript,
@@ -371,6 +492,10 @@ impl Agent {
             return Moved::Stop;
         }
         let Some(step) = steps.last() else {
+            // A `screen:` ref that could not be found is already a question to the user.
+            if rep.route == Route::Reply && !rep.message.is_empty() {
+                return Moved::Stop;
+            }
             // The gate or the floor did not let it through.
             let why = rep
                 .floor

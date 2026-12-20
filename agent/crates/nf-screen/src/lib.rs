@@ -10,6 +10,7 @@
 mod afford;
 mod bubble;
 mod events;
+mod like;
 mod names;
 mod render;
 mod request;
@@ -28,10 +29,12 @@ pub use bubble::{
     MsgPick, Parsed, Which,
 };
 pub use events::{ChangeEvent, Kind, Poll, PollState};
+pub use like::{find_like, like_label_state, parse_like, LikeIntent, LikeState};
 pub use render::{est_tokens, render_block, BlockOpts, Rendered};
 pub use request::{is_verbatim_span, plan_request, Decision, Plan, WordTime, PAUSE_MS};
 pub use route::{
-    has_verb, is_screen_request, match_target, parse_target, Pick, Quantifier, Target,
+    has_verb, is_screen_request, match_target, open_on_screen, parse_target, Pick, Quantifier,
+    Target,
 };
 pub use settle::{SettleCfg, SettleResult, Settler, Step};
 pub use skills::{ActResult, Do, Draft, Next, Runner, Scene, Scope, SendHow, Skill, Who};

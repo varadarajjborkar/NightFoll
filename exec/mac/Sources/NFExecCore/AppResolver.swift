@@ -201,6 +201,7 @@ enum AppResolver {
             return 0.78 + 0.1 * Double(qs.count) / Double(ns.count)
         }
         if qs.count >= 4, ns.contains(qs) { return 0.72 + 0.1 * Double(qs.count) / Double(ns.count) }
+        if SoundKey.near(q, candidate.name) { return 0.8 }
         let jw = max(Fuzzy.jaroWinkler(qs, ns), nt.map { Fuzzy.jaroWinkler(qs, $0) }.max() ?? 0)
         if jw >= 0.88 { return 0.5 + 0.2 * jw }
         return 0
@@ -208,7 +209,10 @@ enum AppResolver {
 
     /// Picks the best app for a spoken name. `runningOnly` restricts to running apps.
     static func resolve(_ query: String, runningOnly: Bool = false, in pool: [AppInfo]? = nil) throws -> AppInfo {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        // "Comment Browser", "the Comet browser": a browser is found by its browser name, which
+        // tolerates the speech model's near misses and prefers the one on screen.
+        if pool == nil, Fuzzy.normalize(q).split(separator: " ").last == "browser", let b = BrowserKit.named(q) { q = b.name }
         guard !q.isEmpty else { throw ToolFailure(.failed, "empty application name") }
         let alias = AppAliases.canonical(q)
         let run = running()

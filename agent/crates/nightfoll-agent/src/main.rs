@@ -109,6 +109,10 @@ enum Command {
         /// Parakeet model folder inside `models`.
         #[arg(long, default_value = "parakeet-v3-int8")]
         stt_model: String,
+        /// Use a loopback STT server instead of in-process Parakeet, for example
+        /// `http://127.0.0.1:8765` for Bark 3.0 Pro (`evals/stt/bark_server.py`).
+        #[arg(long)]
+        stt_url: Option<String>,
         /// Extra names to snap misheard words to, comma separated (installed apps are added).
         #[arg(long, value_delimiter = ',')]
         lexicon: Vec<String>,
@@ -467,10 +471,20 @@ async fn dispatch(cli: &Cli, agent: &Agent) -> Result<i32> {
         Command::Listen {
             models,
             stt_model,
+            stt_url,
             lexicon,
             wav,
         } => {
-            voice::listen(agent, models, stt_model, lexicon, wav, cli.json).await?;
+            voice::listen(
+                agent,
+                models,
+                stt_model,
+                stt_url.as_deref(),
+                lexicon,
+                wav,
+                cli.json,
+            )
+            .await?;
         }
         Command::Bench { .. } | Command::History { .. } => {}
         #[cfg(feature = "mock")]
@@ -529,6 +543,7 @@ mod voice {
         agent: &Agent,
         models: &str,
         stt_model: &str,
+        stt_url: Option<&str>,
         extra: &[String],
         wavs: &[PathBuf],
         json: bool,
@@ -542,9 +557,21 @@ mod voice {
         cfg.partial_interval_ms = 0;
         let mut names = installed_app_names();
         names.extend(extra.iter().filter(|s| !s.trim().is_empty()).cloned());
-        let engine = VoiceEngine::new(cfg)
-            .map_err(|e| anyhow!("cannot load speech models: {e}"))?
-            .with_lexicon(Lexicon::new(&names));
+        let (engine, engine_name) = match stt_url {
+            Some(url) => {
+                let backend = nf_voice::stt::HttpBackend::new(url)
+                    .map_err(|e| anyhow!("cannot reach the STT server: {e}"))?;
+                (
+                    VoiceEngine::with_backend(cfg, Arc::new(backend)),
+                    format!("STT server {url}"),
+                )
+            }
+            None => (
+                VoiceEngine::new(cfg).map_err(|e| anyhow!("cannot load speech models: {e}"))?,
+                format!("local Parakeet {stt_model}"),
+            ),
+        };
+        let engine = engine.with_lexicon(Lexicon::new(&names));
         let (session, mut stream) = engine
             .open()
             .map_err(|e| anyhow!("cannot open voice session: {e}"))?;
@@ -556,7 +583,7 @@ mod voice {
                 .map_err(|e| anyhow!("{e}"))
                 .context("cannot open the microphone (allow it for this terminal in System Settings, Privacy and Security, Microphone)")?;
             eprintln!(
-                "listening on {} (local Parakeet, {} lexicon names). Speak a request; Ctrl-C quits.",
+                "listening on {} ({engine_name}, {} lexicon names). Speak a request; Ctrl-C quits.",
                 m.device_name,
                 names.len()
             );

@@ -35,8 +35,39 @@ enum WindowTools {
         return AppInfo(name: name, bundleID: front.bundleIdentifier, url: front.bundleURL, pid: front.processIdentifier)
     }
 
+    /// True when two rectangles are the same window within a few points.
+    static func sameFrame(_ a: CGRect, _ b: CGRect, tolerance: CGFloat = 6) -> Bool {
+        abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance
+            && abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance
+    }
+
+    /// The window a request with no app means: the frontmost app's focused window when it is
+    /// showing, else the topmost window that is on screen. A minimized window is never it (the
+    /// 2026-12-20 demo minimized the Terminal twice, the second time "already minimized").
+    static func frontVisible() -> Target? {
+        if let front = AppResolver.frontmost(), let name = front.localizedName,
+           let w = AX.focusedWindow(of: front.processIdentifier), AX.bool(w, kAXMinimizedAttribute) != true {
+            let info = AppInfo(name: name, bundleID: front.bundleIdentifier, url: front.bundleURL, pid: front.processIdentifier)
+            return Target(app: info, window: w, title: AX.string(w, kAXTitleAttribute) ?? "")
+        }
+        for info in WindowKit.list(onScreenOnly: true) where info.onScreen {
+            guard let run = NSRunningApplication(processIdentifier: info.pid), run.activationPolicy == .regular,
+                  let name = run.localizedName else { continue }
+            if let w = AX.windows(of: info.pid).first(where: { win in
+                AX.bool(win, kAXMinimizedAttribute) != true && (AX.frame(win).map { sameFrame($0, info.bounds) } ?? false)
+            }) {
+                let app = AppInfo(name: name, bundleID: run.bundleIdentifier, url: run.bundleURL, pid: info.pid)
+                return Target(app: app, window: w, title: AX.string(w, kAXTitleAttribute) ?? "")
+            }
+        }
+        return nil
+    }
+
     static func resolve(app appName: String?, title: String?) throws -> Target {
         try AX.requireTrusted("window control")
+        let noApp = appName?.trimmingCharacters(in: .whitespaces).isEmpty ?? true
+        let noTitle = title?.trimmingCharacters(in: .whitespaces).isEmpty ?? true
+        if noApp, noTitle, let t = frontVisible() { return t }
         let app = try appForTarget(appName)
         guard let pid = app.pid else { throw ToolFailure(.notFound, "\(app.name) is not running") }
         let wins = AX.windows(of: pid)
@@ -142,6 +173,14 @@ extension ToolRegistry {
 
         register("window_maximize") { args in
             let t = try WindowTools.resolve(app: args.string("app"), title: args.string("title"))
+            // A window the user minimized comes back first ("maximize the one we minimized").
+            let wasMinimized = AX.bool(t.window, kAXMinimizedAttribute) == true
+            if wasMinimized, !args.dry {
+                AXUIElementSetAttributeValue(t.window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                AXUIElementPerformAction(t.window, kAXRaiseAction as CFString)
+                try await AppControl.activate(t.app)
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
             guard let f = AX.frame(t.window) else { throw ToolFailure(.failed, "cannot read the window frame") }
             let idx = WindowKit.displayIndex(for: f)
             guard let d = WindowKit.displays().first(where: { $0.index == idx }) else { throw ToolFailure(.failed, "display not found") }
@@ -151,7 +190,7 @@ extension ToolRegistry {
             AX.setSize(t.window, target.size)
             AX.setPoint(t.window, target.origin)
             let after = AX.frame(t.window) ?? target
-            return ToolOutput("Maximized the \(t.app.name) window on display \(idx).",
+            return ToolOutput("\(wasMinimized ? "Restored and maximized" : "Maximized") the \(t.app.name) window on display \(idx).",
                               ["app": appValue(t.app), "width": .int(Int(after.width)), "height": .int(Int(after.height)), "display": .int(idx)])
         }
 

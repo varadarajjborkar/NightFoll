@@ -353,6 +353,8 @@ def assistant_text(target: dict[str, Any]) -> str:
 
 
 def build_messages(row: dict[str, Any]) -> list[dict[str, Any]]:
+    if row.get("system"):  # rows of the planner v3 sources carry the exact production system text (ml/data/planner_v3)
+        return [{"role": "system", "content": row["system"]}] + [{"role": m["role"], "content": m["content"]} for m in row["messages"]]
     sys_text = planner_system(row.get("platform", "generic"), row.get("context") or {}) if row["source"].startswith("nightfoll") else \
         "You are a helpful assistant. Call a function only when it fits the request and all required details are given; otherwise ask or answer in text."
     return [{"role": "system", "content": sys_text}] + [{"role": m["role"], "content": m["content"]} for m in row["messages"]]

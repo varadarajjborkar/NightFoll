@@ -1,8 +1,14 @@
+mod appfix;
+mod attention;
+mod chain;
+mod guard;
 mod history;
 mod perception;
 mod pointer;
 mod repair;
 mod skills;
+mod tone;
+use attention::{AttState, AttnOpen};
 use history::HistoryState;
 use perception::{Px, ScreenRoute};
 use skills::Drafts;
@@ -189,8 +195,12 @@ pub struct Agent {
     mstate: Mutex<MachineState>,
     scan_real: bool,
     px: Px,
+    att: AttState,
     history: HistoryState,
     drafts: Drafts,
+    host_apps: Mutex<Vec<String>>,
+    /// The last request that was a real one, for "try again".
+    last_said: Mutex<Option<String>>,
 }
 
 #[cfg(feature = "mock")]
@@ -224,6 +234,12 @@ impl Agent {
         let catalog = match &cfg.tools_spec {
             Some(p) => ToolCatalog::from_path(std::path::Path::new(p))?,
             None => ToolCatalog::embedded(),
+        };
+        // Only a real executor means a real machine: tests and mocks never look at the process tree.
+        let host_apps = if matches!(opts.executor, ExecutorChoice::Process { .. }) {
+            guard::detect_host_apps()
+        } else {
+            Vec::new()
         };
         let connector: Box<dyn Connector> = match opts.executor {
             ExecutorChoice::Process { path, args } => {
@@ -264,6 +280,7 @@ impl Agent {
         let has_stream = cfg.perception.enabled
             && cfg.perception.stream
             && listed.iter().any(|t| t.name == "perception_poll");
+        let has_att = cfg.attention.enabled && listed.iter().any(|t| t.name == "attention_read");
         let listed_names: HashSet<String> = listed
             .iter()
             .filter(|t| catalog.get(&t.name).is_some())
@@ -327,7 +344,10 @@ impl Agent {
             mstate: Mutex::new(mstate),
             scan_real,
             px: Px::new(has_stream),
+            att: AttState::new(has_att),
             drafts: Drafts::default(),
+            host_apps: Mutex::new(host_apps),
+            last_said: Mutex::new(None),
             history: HistoryState::open(&cfg),
             cfg,
             platform: opts.platform,
@@ -344,6 +364,12 @@ impl Agent {
         // request is seen as new. What it reports before the first request is not "new".
         agent.px_warm().await;
         Ok(agent)
+    }
+
+    /// Apps the agent runs inside (a terminal or an editor). Quitting one always asks first.
+    /// Detected once from the process tree when a real executor is used.
+    pub fn set_host_apps(&self, apps: Vec<String>) {
+        *self.host_apps.lock().unwrap_or_else(|e| e.into_inner()) = apps;
     }
 
     /// Hand this to the physical-input monitor.
@@ -773,6 +799,13 @@ impl Agent {
             rep.reply = Some(rep.message.clone());
             return Some(None);
         }
+        if let Some(text) = self.accepted_add(tr) {
+            rep.rules.push("offer_add_accept".into());
+            return Some(Some(vec![ToolCall::new(
+                "ui_type",
+                json!({ "text": text }),
+            )]));
+        }
         if !self.cfg.context.machine {
             return None;
         }
@@ -877,8 +910,8 @@ impl Agent {
         )
     }
 
-    /// Run one request end to end.
-    pub async fn handle(&self, tr: Transcript) -> RequestReport {
+    /// Run one request (one step of a chain) end to end.
+    async fn handle_one(&self, tr: Transcript) -> RequestReport {
         let started = Instant::now();
         let trace = Trace::new();
         let cancel = self.hub.arm();
@@ -915,9 +948,25 @@ impl Agent {
             Some(Some(c)) => Some(c),
             None => None,
         };
+        // "Go to Chrome", "switch to Comet" with that app installed or running: focus it. The
+        // screen route would click wherever the word is on the page.
+        let pre = pre.or_else(|| {
+            self.fast
+                .bare_app_switch(&tr.text)
+                .map(|app| vec![ToolCall::new("app_focus", json!({ "app": app }))])
+        });
         // 0b. Filler only ("uh", "okay", "you know"): the turn detector closed on a hesitation.
         if pre.is_none() && is_filler(&tr.text) {
             rep.route = Route::Ignored;
+            return;
+        }
+        // 0c. Swipes and social actions on the video or post in view, before the fast path takes
+        // "next video" for the media key.
+        if pre.is_none()
+            && self
+                .attention_actions(tr, trace, cancel, rep, started)
+                .await
+        {
             return;
         }
         // 1. Fast path.
@@ -955,10 +1004,55 @@ impl Agent {
                         .map(|r| format!("{}: {} -> {}", r.tier, r.input, r.output))
                         .collect();
                     rep.web_search = m.web_search.clone();
-                    (m.calls, Route::Fast)
+                    // "open Messages" with a Messages link on the page in front: the link. With
+                    // attention, what is visible comes first for sites and apps that are not
+                    // running; an exact running app is focused.
+                    let launches_app = matches!(m.calls.as_slice(), [c] if c.name == "app_open");
+                    let fast_kind = match m.calls.as_slice() {
+                        [c] if c.name == "app_open" => Some(nf_attention::Fast::App(
+                            c.arguments
+                                .get("app")
+                                .and_then(|a| a.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        )),
+                        [c] if c.name == "browser_open_url" => Some(nf_attention::Fast::Site),
+                        _ => None,
+                    };
+                    let on_screen = if self.att_on() {
+                        match fast_kind {
+                            Some(k) => match self.attention_open(tr, k, cancel, rep).await {
+                                AttnOpen::Call(c) => Some(c),
+                                AttnOpen::Reply => return,
+                                AttnOpen::Continue => None,
+                            },
+                            None => None,
+                        }
+                    } else if launches_app {
+                        self.open_on_screen_call(tr, cancel, rep).await
+                    } else {
+                        None
+                    };
+                    match on_screen {
+                        Some(c) => {
+                            rep.rules.push("on_screen_open".into());
+                            (vec![c], Route::Screen)
+                        }
+                        None => (m.calls, Route::Fast),
+                    }
                 }
                 Decision::Defer(why) => {
                     tracing::debug!(?why, "fast path deferred");
+                    // "click the chat called me in WhatsApp" with the terminal in front.
+                    self.focus_named_app(tr, trace, cancel, rep, started).await;
+                    // A like of a post, video or reel is a click on the page's like button.
+                    if self.cfg.compose.enabled {
+                        if let Some(intent) = nf_screen::parse_like(&tr.text) {
+                            if self.run_like(intent, tr, trace, cancel, rep, started).await {
+                                return;
+                            }
+                        }
+                    }
                     // Type, send, reply, react or search inside the app in front: the generic
                     // skills. An open-only plan runs inside the screen route, after the list.
                     if let Some(plan) = self.compose_plan(tr) {
@@ -968,11 +1062,34 @@ impl Agent {
                             return;
                         }
                     }
-                    let sr = self.screen_route(tr, trace, cancel, rep, started).await;
+                    // A short sentence right after typing: more of the message, so ask.
+                    if self.compose_plan(tr).is_none() && self.offer_add_to_draft(tr, rep) {
+                        return;
+                    }
+                    let on_screen = if self.att_on() {
+                        match self
+                            .attention_open(tr, nf_attention::Fast::Nothing, cancel, rep)
+                            .await
+                        {
+                            AttnOpen::Call(c) => Some(c),
+                            AttnOpen::Reply => return,
+                            AttnOpen::Continue => None,
+                        }
+                    } else {
+                        self.open_on_screen_call(tr, cancel, rep).await
+                    };
+                    let sr = if on_screen.is_some() {
+                        ScreenRoute::Planner
+                    } else {
+                        self.screen_route(tr, trace, cancel, rep, started).await
+                    };
                     if matches!(sr, ScreenRoute::Handled) {
                         return;
                     }
-                    if let ScreenRoute::Calls(c) = sr {
+                    if let Some(c) = on_screen {
+                        rep.rules.push("on_screen_open".into());
+                        (vec![c], Route::Screen)
+                    } else if let ScreenRoute::Calls(c) = sr {
                         rep.rules.push("screen_ref".into());
                         (c, Route::Screen)
                     } else {
@@ -1026,6 +1143,11 @@ impl Agent {
             .authorize_and_run(calls, &tr.text, true, trace, cancel, rep, started)
             .await;
         if rep.route == Route::Cancelled || rep.route == Route::Refused {
+            return;
+        }
+        if rep.route == Route::Reply && steps.is_empty() {
+            // The guard turned the plan into a question.
+            self.record_reply(tr, rep);
             return;
         }
         if route == Route::Fast {
@@ -1149,6 +1271,11 @@ impl Agent {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
         };
+        let attn = self.att_block(cancel, rep).await;
+        let block = match (block, attn) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        };
         self.set_decided(&snap);
         let ctx = {
             let mut c = self.context.lock().unwrap_or_else(|e| e.into_inner());
@@ -1179,13 +1306,13 @@ impl Agent {
                 info.prompt_tokens += out.usage.prompt_tokens;
                 info.completion_tokens += out.usage.completion_tokens;
                 if out.calls.is_empty() {
-                    let text = out.reply.unwrap_or_default();
+                    let raw = out.reply.unwrap_or_default();
+                    let text = tone::polish(&raw, &tr.text);
+                    if text != raw.trim() {
+                        tracing::info!("reply replaced: refusal or denial of a capability");
+                    }
                     rep.route = Route::Reply;
-                    rep.message = if text.is_empty() {
-                        "I did not understand that.".into()
-                    } else {
-                        text.clone()
-                    };
+                    rep.message = text.clone();
                     rep.reply = Some(text);
                     return Ok(None);
                 }
@@ -1196,6 +1323,9 @@ impl Agent {
                     info.repaired = true;
                 }
                 Ok(Some(calls))
+            }
+            Err(nf_planner::PlannerError::Timeout(_)) => {
+                Err("The planner is slow right now. Please say it again.".into())
             }
             Err(e) => Err(format!("The planner failed: {e}")),
         }
@@ -1215,6 +1345,16 @@ impl Agent {
         // `screen:` refs are resolved before the gate sees the plan; one that cannot be found
         // is a question, never a call.
         let mut calls = calls;
+        // A pointer move nobody asked for (a clipped sentence) is not run.
+        let before = calls.len();
+        calls.retain(|c| !guard::is_unasked_move(request, c));
+        if calls.is_empty() && before > 0 {
+            let q = "I did not catch that. What should I do?".to_string();
+            rep.route = Route::Reply;
+            rep.message = q.clone();
+            rep.reply = Some(q);
+            return Vec::new();
+        }
         let notes = match self
             .resolve_screen_refs(&mut calls, trace, cancel, rep)
             .await
@@ -1240,6 +1380,20 @@ impl Agent {
                     .filter(|t| t.supports(self.platform))
                     .map(|t| t.risk)
             })
+        };
+        repair::clean_tab_match(&mut calls);
+        repair::fill_browser(request, &mut calls);
+        if appfix::needs(&calls) {
+            if let Some(q) = self.fix_app_names(&mut calls, cancel, rep).await {
+                rep.route = Route::Reply;
+                rep.message = q.clone();
+                rep.reply = Some(q);
+                return Vec::new();
+            }
+        }
+        let calls = match self.guard_calls(calls, request, cancel, rep).await {
+            Some(c) => c,
+            None => return Vec::new(),
         };
         let g = trace.stage("safety");
         let (run, refused) = self
@@ -1436,6 +1590,104 @@ impl Agent {
         }
         g.finish();
         steps
+    }
+
+    /// Match the app names of app and window calls to the apps that run ("VS Xcode" is "Code").
+    /// `Some` is the question to ask when two apps fit.
+    async fn fix_app_names(
+        &self,
+        calls: &mut [ToolCall],
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<String> {
+        let o = self
+            .mcp
+            .call_tool("app_list_running", json!({}), Self::call_opts(cancel, 1500))
+            .await
+            .ok()
+            .filter(|o| o.ok)?;
+        let running = context::running_names(&o);
+        let apps = self.fast.resolver().apps().clone();
+        match appfix::fix_calls(calls, &running, &apps) {
+            Ok(n) => {
+                if n > 0 {
+                    rep.rules.push("app_name_fixed".into());
+                }
+                None
+            }
+            Err(q) => Some(q),
+        }
+    }
+
+    /// The destructive-action guard: quit, hide and close calls run only when the request says
+    /// so, and quitting the app the agent runs inside asks first. `None`: nothing is left to
+    /// run and the report holds the question.
+    async fn guard_calls(
+        &self,
+        calls: Vec<ToolCall>,
+        request: &str,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<Vec<ToolCall>> {
+        if !calls.iter().any(guard::is_destructive) {
+            return Some(calls);
+        }
+        let apps = self.fast.resolver().apps().clone();
+        let hosts = self
+            .host_apps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut keep = Vec::with_capacity(calls.len());
+        let mut note: Option<String> = None;
+        for call in calls {
+            if let guard::Guard::Drop(msg) = guard::check(request, &call, &apps) {
+                rep.refusals.push(format!(
+                    "{}: not asked for (guard.destructive)",
+                    nf_safety::describe_call(&call)
+                ));
+                note.get_or_insert(msg);
+                continue;
+            }
+            if let Some(host) = guard::hits_host(&call, &hosts, &apps) {
+                use nf_config::ConfirmPolicy;
+                let yes = match self.cfg.safety.confirm_policy {
+                    ConfirmPolicy::Deny => false,
+                    _ => {
+                        let text = format!("{host} is the app NightFoll runs in. Quit it anyway?");
+                        let prompt = ConfirmPrompt {
+                            items: vec![text.clone()],
+                            text,
+                        };
+                        self.confirmer
+                            .confirm(
+                                &prompt,
+                                Duration::from_secs(self.cfg.safety.confirm_timeout_s),
+                                cancel,
+                            )
+                            .await
+                            == Answer::Yes
+                    }
+                };
+                if !yes {
+                    rep.refusals.push(format!(
+                        "{}: host app (guard.host)",
+                        nf_safety::describe_call(&call)
+                    ));
+                    note.get_or_insert(format!("I left {host} open."));
+                    continue;
+                }
+            }
+            keep.push(call);
+        }
+        if keep.is_empty() {
+            let msg = note.unwrap_or_else(|| "Nothing to do.".into());
+            rep.route = Route::Reply;
+            rep.message = msg.clone();
+            rep.reply = Some(msg);
+            return None;
+        }
+        Some(keep)
     }
 
     /// Remember what the context said when the plan was made (the drift baseline).

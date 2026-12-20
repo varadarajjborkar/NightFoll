@@ -291,6 +291,13 @@ impl Agent {
                 return Some(g.elements.clone());
             }
         }
+        // The window the user attends to, not the host terminal in front of it.
+        if let Some(els) = self.attended_elements(cancel, rep, reuse).await {
+            let mut g = self.px.lock();
+            g.elements.clone_from(&els);
+            g.elements_at = Some(Instant::now());
+            return Some(els);
+        }
         let t = Instant::now();
         let o = self
             .mcp
@@ -313,6 +320,26 @@ impl Agent {
         g.elements.clone_from(&els);
         g.elements_at = Some(Instant::now());
         Some(els)
+    }
+
+    /// "open <name>" when a control with exactly that name is on the screen in front: the click
+    /// that opens it, instead of launching an app of that name.
+    pub(super) async fn open_on_screen_call(
+        &self,
+        tr: &Transcript,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<ToolCall> {
+        let cfg = &self.cfg.perception;
+        if !cfg.enabled || !cfg.direct_click || !tr.text.to_lowercase().contains("open") {
+            return None;
+        }
+        let els = self
+            .px_elements(cancel, rep, Some(Duration::from_millis(1500)))
+            .await?;
+        let r = nf_screen::open_on_screen(&tr.text, &els)?;
+        Self::px_info(rep).target = Some("ref".into());
+        Some(ToolCall::new("ui_click", json!({ "ref": r })))
     }
 
     fn screen_wanted(&self, request: &str) -> bool {

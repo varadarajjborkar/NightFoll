@@ -151,20 +151,26 @@ extension ToolRegistry {
             let maxDepth = max(1, min(40, args.int("max_depth") ?? 12))
             let maxNodes = max(1, min(3000, args.int("max_nodes") ?? 400))
             guard let front = AppResolver.frontmost() else { throw ToolFailure(.notFound, "no frontmost application") }
-            guard let win = AX.focusedWindow(of: front.processIdentifier) else {
+            guard var win = AX.focusedWindow(of: front.processIdentifier) else {
                 throw ToolFailure(.notFound, "\(front.localizedName ?? "the front app") has no open window")
+            }
+            // Chromium and Electron apps build their page accessibility tree only when asked once
+            // per run (AXManualAccessibility); a page then shows its links and buttons. The ask
+            // changes nothing visible and takes no focus.
+            if WebAccess.ensure(front) {
+                usleep(350_000)
+                win = AX.focusedWindow(of: front.processIdentifier) ?? win
             }
             ElementStore.shared.reset()
             var built = UITree.build(root: win, maxDepth: maxDepth, maxNodes: maxNodes)
-            // Chromium and Electron apps build their accessibility tree only when an assistive
-            // technology asks for it. A near-empty tree gets one request (once per app run) and a re-read.
+            // Other toolkits (Firefox) answer to the older switch when the tree stayed nearly empty.
             if built.count < 8, UITree.requestedManual.insert(front.processIdentifier).inserted {
+                WebAccess.enhanced(front.processIdentifier)
                 let appEl = AXUIElementCreateApplication(front.processIdentifier)
-                if AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
-                    usleep(250_000)
-                    ElementStore.shared.reset()
-                    built = UITree.build(root: AX.focusedWindow(of: front.processIdentifier) ?? win, maxDepth: maxDepth, maxNodes: maxNodes)
-                }
+                _ = AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+                usleep(250_000)
+                ElementStore.shared.reset()
+                built = UITree.build(root: AX.focusedWindow(of: front.processIdentifier) ?? win, maxDepth: maxDepth, maxNodes: maxNodes)
             }
             let appName = front.localizedName ?? "?"
             let title = AX.string(win, kAXTitleAttribute) ?? ""
@@ -292,9 +298,16 @@ extension ToolRegistry {
             let target = try PointerTarget.resolve(args, label: "scroll")
             if args.dry { return args.wouldDo("scroll by \(dx),\(dy) pixels\(args.has("x") ? " at a point" : "")", ["dx": .int(dx), "dy": .int(dy), "accessibility": .bool(AXIsProcessTrusted())]) }
             try Keyboard.requirePostAccess()
-            let at = target?.point
+            // With no target the wheel goes to the centre of the window in front, not to wherever the
+            // mouse happens to be (demo v3: the user saw nothing move).
+            var at = target?.point
+            var inApp = ""
+            if at == nil, AXIsProcessTrusted(), let w = WindowTools.frontVisible(), let f = AX.frame(w.window) {
+                at = CGPoint(x: f.midX, y: f.midY)
+                inApp = " in \(w.app.name)"
+            }
             try Mouse.scroll(dx: dx, dy: dy, at: at)
-            return ToolOutput("Scrolled by \(dx),\(dy) pixels\(at.map { " at \(Int($0.x)),\(Int($0.y))" } ?? "").", ["dx": .int(dx), "dy": .int(dy)])
+            return ToolOutput("Scrolled by \(dx),\(dy) pixels\(at.map { " at \(Int($0.x)),\(Int($0.y))" } ?? "")\(inApp).", ["dx": .int(dx), "dy": .int(dy)])
         }
 
         register("screen_capture") { args in

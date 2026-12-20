@@ -87,6 +87,42 @@ fn is_element_ref(s: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Words that name the whole window or page, not a spot in it: a scroll with such a ref scrolls
+/// the window in front (the executor aims at its centre) and needs no grounding.
+fn is_whole_window(t: &str) -> bool {
+    let l = t.trim().to_lowercase();
+    if l.strip_prefix('#')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return true;
+    }
+    matches!(
+        l.as_str(),
+        "window"
+            | "the window"
+            | "screen"
+            | "the screen"
+            | "page"
+            | "the page"
+            | "this"
+            | "it"
+            | "here"
+            | "content"
+            | "main"
+            | "main window"
+            | "front window"
+            | "frontmost window"
+            | "current window"
+            | "active window"
+            | "the active window"
+            | "the current window"
+            | "the main window"
+            | "the frontmost window"
+            | "feed"
+            | "the feed"
+    )
+}
+
 /// A planner that cannot see the tree sometimes writes a name where a ref belongs
 /// (`{"ref": "window"}`, `{"ref": "#1"}`): the executor would fail it as an unknown ref. On the
 /// pointer tools such a ref is taken as the description of the target, that is as
@@ -108,6 +144,11 @@ pub(super) fn describe_unknown_refs(calls: &mut [ToolCall]) -> usize {
             };
             let t = text.trim();
             if description(t).is_some() || is_element_ref(t) {
+                continue;
+            }
+            if tool == "ui_scroll" && key == "ref" && is_whole_window(t) {
+                args.remove(key);
+                n += 1;
                 continue;
             }
             args.insert(key.to_string(), Value::String(format!("{PREFIX}{t}")));
@@ -405,26 +446,31 @@ mod tests {
     fn invented_refs_become_descriptions_and_real_refs_stay() {
         let mut calls = vec![
             call("ui_move", json!({"ref": "window"})),
-            call("ui_scroll", json!({"ref": "#1", "dy": 3})),
+            call("ui_scroll", json!({"ref": "the sidebar", "dy": 3})),
+            call("ui_scroll", json!({"ref": "#1", "dy": 10})),
+            call("ui_scroll", json!({"ref": "window", "dy": 10})),
             call("ui_click", json!({"ref": "e12"})),
             call("ui_click", json!({"ref": "screen:the link"})),
             call("ui_drag", json!({"from_ref": "the knob", "to_ref": "e3"})),
             call("ui_type", json!({"ref": "the box", "text": "x"})),
             call("ui_click", json!({"x": 1, "y": 2})),
         ];
-        assert_eq!(describe_unknown_refs(&mut calls), 3);
+        assert_eq!(describe_unknown_refs(&mut calls), 5);
         let refs: Vec<Value> = calls.iter().map(|c| c.arguments.clone()).collect();
         assert_eq!(refs[0], json!({"ref": "screen:window"}));
-        assert_eq!(refs[1], json!({"ref": "screen:#1", "dy": 3}));
-        assert_eq!(refs[2], json!({"ref": "e12"}));
-        assert_eq!(refs[3], json!({"ref": "screen:the link"}));
+        assert_eq!(refs[1], json!({"ref": "screen:the sidebar", "dy": 3}));
+        // demo v3: `#1` and `window` on a scroll mean the window in front: no ref at all
+        assert_eq!(refs[2], json!({"dy": 10}));
+        assert_eq!(refs[3], json!({"dy": 10}));
+        assert_eq!(refs[4], json!({"ref": "e12"}));
+        assert_eq!(refs[5], json!({"ref": "screen:the link"}));
         assert_eq!(
-            refs[4],
+            refs[6],
             json!({"from_ref": "screen:the knob", "to_ref": "e3"})
         );
         // only the pointer tools are touched
-        assert_eq!(refs[5], json!({"ref": "the box", "text": "x"}));
-        assert_eq!(refs[6], json!({"x": 1, "y": 2}));
+        assert_eq!(refs[7], json!({"ref": "the box", "text": "x"}));
+        assert_eq!(refs[8], json!({"x": 1, "y": 2}));
         assert!(is_element_ref("e7") && !is_element_ref("e") && !is_element_ref("e7a"));
     }
 

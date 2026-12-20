@@ -395,6 +395,8 @@ pub struct Runner {
     last_call: Option<(String, u64)>,
     composers_before: usize,
     soft: bool,
+    /// The send was made from the remembered draft because the box could not be read.
+    blind_send: bool,
 }
 
 const MAX_STEPS: u32 = 14;
@@ -485,6 +487,7 @@ impl Runner {
             last_call: None,
             composers_before: 0,
             soft: true,
+            blind_send: false,
         }
     }
 
@@ -1012,18 +1015,48 @@ impl Runner {
                 .iter()
                 .rev()
                 .any(|b| b.mine && norm(&b.text).contains(&before));
-            if now.is_empty() || sent_bubble {
+            if sent_bubble {
                 return Next::Done("Sent".into());
+            }
+            if now.is_empty() {
+                return Next::Done(if self.blind_send {
+                    "Pressed send; I could not read the chat to confirm it".into()
+                } else {
+                    "Sent".into()
+                });
             }
             return Next::Done("I pressed send, but the text is still in the box".into());
         }
         let Some(c) = sc.composer() else {
             return Next::Fail("there is no message box to send from".into());
         };
-        let text = sc.els[c].value.clone();
+        let mut text = sc.els[c].value.clone();
+        // Some apps (WhatsApp) show the box without its text. A text this agent typed a moment
+        // ago, not already in a bubble of the user's own, is then what the box holds.
+        let mut blind = false;
         if text.trim().is_empty() {
-            return Next::Fail("the message box is empty, so there is nothing to send".into());
+            match &self.expect {
+                Some(d)
+                    if !d.readback_ok
+                        && !d.text.trim().is_empty()
+                        && !sc
+                            .bubbles
+                            .iter()
+                            .rev()
+                            .take(4)
+                            .any(|b| b.mine && norm(&b.text).contains(&norm(&d.text))) =>
+                {
+                    text = d.text.clone();
+                    blind = true;
+                }
+                _ => {
+                    return Next::Fail(
+                        "the message box is empty, so there is nothing to send".into(),
+                    )
+                }
+            }
         }
+        self.blind_send = blind;
         let chat = sc.conversation_name();
         let (auto_ok, doubt) = match &self.expect {
             Some(d) if norm(&d.text) != norm(&text) => {
@@ -1032,7 +1065,7 @@ impl Runner {
             Some(d) if !d.chat.is_empty() && !chat.is_empty() && norm(&d.chat) != norm(&chat) => {
                 (false, "the open chat is not the one I typed in")
             }
-            Some(d) if !d.readback_ok => (false, "I could not read the text back"),
+            Some(d) if !d.readback_ok && !blind => (false, "I could not read the text back"),
             Some(d) if !d.recipient_ok => (false, "the chat header does not match the recipient"),
             Some(_) if !explicit => (false, "you did not say to send it"),
             Some(_) => (true, ""),

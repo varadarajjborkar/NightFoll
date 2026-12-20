@@ -704,3 +704,42 @@ fn gmail_web_types_into_the_body_and_the_send_button_sends_it() {
     assert_eq!(sim.sent, ["thanks for the update"], "{:?}", r.end);
     assert_eq!(sim.log.last().unwrap().0, "ui_click");
 }
+
+#[test]
+fn a_follow_up_send_works_when_the_box_cannot_be_read() {
+    // Demo v3: WhatsApp showed the box without its text, so "send that message" had nothing to send.
+    use nf_screen::{Do, Draft, Next, Runner, Skill};
+    let mut sim = whatsapp("whatsapp_chat");
+    let c = sim.scene().composer().unwrap();
+    sim.screens.get_mut("whatsapp_chat").unwrap()[c].value = String::new();
+    let draft = Draft {
+        text: "hey how are you".into(),
+        chat: "Vaibhav Naudiyal".into(),
+        recipient_ok: true,
+        readback_ok: false,
+    };
+    let mut r = Runner::new(Skill::Send { explicit: true }, "cmd", Some(draft.clone()));
+    match r.next(&sim.scene(), None) {
+        Next::Do(Do::Send {
+            text,
+            auto_ok,
+            doubt,
+            ..
+        }) => {
+            assert_eq!(text, "hey how are you");
+            assert!(auto_ok, "{doubt}");
+        }
+        n => panic!("{n:?}"),
+    }
+    // Another chat open: still a question, never an automatic send.
+    let mut other = draft.clone();
+    other.chat = "Someone Else".into();
+    let mut r = Runner::new(Skill::Send { explicit: true }, "cmd", Some(other));
+    match r.next(&sim.scene(), None) {
+        Next::Do(Do::Send { auto_ok, .. }) => assert!(!auto_ok),
+        n => panic!("{n:?}"),
+    }
+    // No draft of our own: nothing to send.
+    let mut r = Runner::new(Skill::Send { explicit: true }, "cmd", None);
+    assert!(matches!(r.next(&sim.scene(), None), Next::Fail(_)));
+}

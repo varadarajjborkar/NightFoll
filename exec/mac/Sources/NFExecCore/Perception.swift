@@ -378,6 +378,7 @@ public final class PerceptionHub: @unchecked Sendable {
             "running": .bool(on), "streaming": .bool(live),
             "accessibility": .bool(AXIsProcessTrusted()), "screen_recording": .bool(CGPreflightScreenCaptureAccess()),
             "max_fps": .int(10),
+            "browser_automation": .array(PermissionProbe.browserAutomation()),
         ])
     }
 }

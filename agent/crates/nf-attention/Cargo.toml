@@ -1,0 +1,17 @@
+[package]
+name = "nf-attention"
+description = "What the user is attending to: ranked visible windows, referents, on-screen label matching, short-video and social-action semantics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nf-core-types.workspace = true
+nf-fuzzy.workspace = true
+nf-screen.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

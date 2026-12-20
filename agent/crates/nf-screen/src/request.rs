@@ -122,6 +122,14 @@ const POLITE: &[&str] = &[
     "nightfoll",
     "actually",
     "well",
+    "also",
+    "or",
+    "and",
+    "then",
+    "now",
+    "oh",
+    "but",
+    "again",
 ];
 const SEND_VERBS: &[&str] = &[
     "send", "text", "message", "msg", "tell", "ping", "dm", "whatsapp",
@@ -266,6 +274,8 @@ pub fn plan_request(text: &str, timing: Option<&[WordTime]>) -> Option<Plan> {
     });
     let verb = all[v].w.clone();
     deictic_send(&all, v, &verb)
+        .or_else(|| permission_send(&all))
+        .or_else(|| parse_add(text, &all))
         .or_else(|| parse_react(text, &all, v))
         .or_else(|| parse_reply(text, &all, v, timing))
         .or_else(|| parse_search(text, &all, v))
@@ -295,6 +305,14 @@ fn deictic_send(t: &[Tok], v: usize, verb: &str) -> Option<Plan> {
                 | "this"
                 | "the"
                 | "message"
+                | "messages"
+                | "msg"
+                | "msgs"
+                | "text"
+                | "texts"
+                | "draft"
+                | "one"
+                | "chat"
                 | "now"
                 | "please"
                 | "to"
@@ -314,6 +332,133 @@ fn deictic_send(t: &[Tok], v: usize, verb: &str) -> Option<Plan> {
             verb: verb.to_string(),
             span: None,
             why: "deictic_send",
+            box_named: false,
+        },
+    })
+}
+
+/// Words a spoken permission to send may hold besides the send word and the okay word.
+const PERMISSION_WORDS: &[&str] = &[
+    "i",
+    "i'm",
+    "im",
+    "i'll",
+    "i'd",
+    "mean",
+    "you",
+    "your",
+    "with",
+    "it",
+    "that",
+    "this",
+    "the",
+    "message",
+    "messages",
+    "msg",
+    "msgs",
+    "text",
+    "texts",
+    "draft",
+    "go",
+    "on",
+    "ahead",
+    "please",
+    "to",
+    "him",
+    "her",
+    "them",
+    "are",
+    "am",
+    "is",
+    "can",
+    "could",
+    "would",
+    "now",
+    "just",
+    "so",
+    "then",
+    "for",
+    "me",
+    "us",
+    "chat",
+    "we",
+    "all",
+    "right",
+    "uh",
+    "um",
+    "yeah",
+    "well",
+    "of",
+    "course",
+    "that's",
+    "thats",
+    "okay",
+    "ok",
+    "fine",
+    "yes",
+    "yep",
+    "sure",
+    "allow",
+    "allowed",
+    "permission",
+    "proceed",
+    "give",
+    "gave",
+    "have",
+    "my",
+    "has",
+    "been",
+    "and",
+    "or",
+    "also",
+    "a",
+    "an",
+    "already",
+    "out",
+    "away",
+    "do",
+    "done",
+    "up",
+];
+
+/// "I'm okay with you sending the messages, please go on": permission to send the draft.
+/// Only a short request made of these words, with a send word and an okay word, counts; any
+/// other word (a name, a negation, a type verb) means it is not one.
+fn permission_send(t: &[Tok]) -> Option<Plan> {
+    if t.len() > 16 {
+        return None;
+    }
+    let w: Vec<&str> = t.iter().map(|x| x.w.as_str()).collect();
+    let sends = w
+        .iter()
+        .any(|x| matches!(*x, "send" | "sending" | "sent" | "sends"));
+    let okay = w.iter().any(|x| {
+        matches!(
+            *x,
+            "okay"
+                | "ok"
+                | "fine"
+                | "allow"
+                | "allowed"
+                | "permission"
+                | "proceed"
+                | "yes"
+                | "yep"
+                | "sure"
+        )
+    }) || w
+        .windows(2)
+        .any(|p| p[0] == "go" && matches!(p[1], "on" | "ahead"));
+    let clean = w.iter().all(|x| {
+        PERMISSION_WORDS.contains(x) || matches!(*x, "send" | "sending" | "sent" | "sends")
+    });
+    (sends && okay && clean).then(|| Plan {
+        steps: vec![Skill::Send { explicit: true }],
+        decision: Decision {
+            intent: "send_draft",
+            verb: "send".to_string(),
+            span: None,
+            why: "permission_send",
             box_named: false,
         },
     })
@@ -389,6 +534,29 @@ fn parse_react(text: &str, t: &[Tok], v: usize) -> Option<Plan> {
     }
     let rest = words(&t[j..]);
     if !react_verbs && !looks_like_message_ref(&rest) {
+        return None;
+    }
+    // "like this video": a like button on a page, not a reaction to a chat message.
+    if liking
+        && !rest.iter().any(|x| {
+            matches!(
+                *x,
+                "message"
+                    | "messages"
+                    | "msg"
+                    | "text"
+                    | "reply"
+                    | "last"
+                    | "latest"
+                    | "from"
+                    | "about"
+                    | "his"
+                    | "her"
+                    | "their"
+                    | "previous"
+            )
+        })
+    {
         return None;
     }
     let desc = rest.join(" ");
@@ -677,6 +845,158 @@ fn open_plan(verb: &str, name: String, span: Option<(usize, usize)>) -> Plan {
     }
 }
 
+/// Words that may come before the verb of an "add" frame: the stumbles of speech ("in i in in
+/// the chat add in ...") and the name of the box.
+const ADD_LEAD: &[&str] = &[
+    "in",
+    "into",
+    "to",
+    "on",
+    "i",
+    "the",
+    "this",
+    "a",
+    "my",
+    "chat",
+    "message",
+    "box",
+    "composer",
+    "conversation",
+    "text",
+    "field",
+    "also",
+    "and",
+    "then",
+    "now",
+    "there",
+    "it",
+    "here",
+    "current",
+    "same",
+    "open",
+    "that",
+];
+const BOX_NOUNS: &[&str] = &[
+    "chat",
+    "message",
+    "box",
+    "composer",
+    "conversation",
+    "field",
+];
+const ADD_VERBS: &[&str] = &["add", "append", "type", "write", "put"];
+/// After "add": words that point at the box, not part of the text ("add in that I will ...").
+const ADD_SKIP: &[&str] = &[
+    "in",
+    "into",
+    "that",
+    "this",
+    "saying",
+    "also",
+    "here",
+    "following",
+];
+/// "add X to the dock": not text for a box.
+const NOT_TEXT_TARGETS: &[&str] = &[
+    "dock",
+    "list",
+    "playlist",
+    "calendar",
+    "cart",
+    "queue",
+    "favorites",
+    "favourites",
+    "library",
+    "reminders",
+    "contacts",
+    "folder",
+    "desktop",
+    "bookmarks",
+    "wishlist",
+    "basket",
+];
+
+/// "In the chat add that I will be sending the demo soon", "add in that ...", "also add ...",
+/// "uh in i in in the chat add in that ...": the text after the frame, verbatim, goes into the
+/// composer that is open. Nothing before the verb is typed.
+fn parse_add(text: &str, t: &[Tok]) -> Option<Plan> {
+    let j = t
+        .iter()
+        .take(12)
+        .position(|x| ADD_VERBS.contains(&x.w.as_str()))?;
+    // Only stumbles and box words may come before the verb.
+    if !t[..j]
+        .iter()
+        .all(|x| is_filler(x) || POLITE.contains(&x.w.as_str()) || ADD_LEAD.contains(&x.w.as_str()))
+    {
+        return None;
+    }
+    let verb = t[j].w.as_str();
+    let box_named = t[..j].iter().any(|x| BOX_NOUNS.contains(&x.w.as_str()));
+    let adding = matches!(verb, "add" | "append");
+    let said_also = t[..j]
+        .iter()
+        .any(|x| matches!(x.w.as_str(), "also" | "and" | "then"));
+    let pointed = t
+        .get(j + 1)
+        .is_some_and(|n| matches!(n.w.as_str(), "in" | "that" | "this" | "into"));
+    // Without the box named, a bare verb is the ordinary frame (or not text at all).
+    if !(box_named || (adding && (pointed || said_also))) {
+        return None;
+    }
+    let mut lo = j + 1;
+    while lo + 2 <= t.len() && ADD_SKIP.contains(&t[lo].w.as_str()) {
+        lo += 1;
+    }
+    if lo >= t.len() {
+        return None;
+    }
+    if adding && !box_named {
+        let rest = words(&t[lo..]);
+        if rest.len() < 2 {
+            return None;
+        }
+        if rest.iter().enumerate().any(|(i, w)| {
+            *w == "to"
+                && rest[i + 1..rest.len().min(i + 4)]
+                    .iter()
+                    .any(|x| NOT_TEXT_TARGETS.contains(x))
+        }) {
+            return None;
+        }
+    }
+    let mut hi = t.len();
+    let (h2, tail_at) = trim_send_tail(t, lo, hi);
+    let ask_send = tail_at.is_some();
+    if ask_send {
+        hi = h2;
+    }
+    if lo >= hi {
+        return None;
+    }
+    let content = span_text(text, t, lo, hi);
+    if content.is_empty() {
+        return None;
+    }
+    let mut steps = vec![Skill::Compose {
+        text: content,
+        to: Who::Current,
+    }];
+    if ask_send {
+        steps.push(Skill::Send { explicit: false });
+    }
+    Some(Plan {
+        steps,
+        decision: Decision {
+            intent: "type",
+            verb: verb.to_string(),
+            span: span_of(t, lo, hi),
+            why: "add_frame",
+            box_named,
+        },
+    })
+}
+
 fn parse_compose(text: &str, t: &[Tok], v: usize, timing: Option<&[WordTime]>) -> Option<Plan> {
     let verb = t[v].w.as_str();
     let mut lo = v + 1;
@@ -866,6 +1186,45 @@ mod tests {
     }
 
     #[test]
+    fn add_frames_type_only_the_text_after_them() {
+        for (said, want) in [
+            (
+                "Uh in i in in the chat add in that I will be sending him the demo soon. This is from the demo.",
+                "I will be sending him the demo soon. This is from the demo",
+            ),
+            ("in the chat add I'll be late", "I'll be late"),
+            ("add in that I will send it tomorrow", "I will send it tomorrow"),
+            ("Add in, I'll be sending you soon.", "I'll be sending you soon"),
+            ("also add see you at five", "see you at five"),
+            ("in the message box type hello there", "hello there"),
+        ] {
+            let p = plan(said);
+            let (text, to, sends) = compose(&p);
+            assert_eq!(text, want, "{said}");
+            assert_eq!(to, Who::Current, "{said}");
+            assert!(!sends, "{said}");
+            assert_eq!(p.decision.why, "add_frame", "{said}");
+        }
+    }
+
+    #[test]
+    fn add_is_not_a_frame_for_other_things() {
+        for said in [
+            "add Slack to the dock",
+            "also add that song to the queue",
+            "add a reminder for tomorrow",
+            "add milk",
+            "also add it",
+        ] {
+            let p = plan_request(said, None);
+            assert!(
+                p.as_ref().is_none_or(|p| p.decision.why != "add_frame"),
+                "{said}: {p:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_request_to_the_assistant_is_not_a_message() {
         for s in [
             "tell me a joke about weather",
@@ -956,6 +1315,19 @@ mod tests {
         assert!(matches!(compose(&p).1, Who::Lead(_)));
         let p = plan("send hi to him");
         assert_eq!(compose(&p), ("hi".to_string(), Who::Current, true));
+        let p = plan("text Varad saying I will be late");
+        assert_eq!(
+            compose(&p),
+            (
+                "I will be late".to_string(),
+                Who::Named("Varad".into()),
+                true
+            )
+        );
+        let p = plan("message Varad I will be late");
+        assert_eq!(p.decision.intent, "send");
+        let p = plan("could you text Priya that dinner is ready");
+        assert_eq!(p.decision.intent, "send");
         let p = plan("write back saying I'll call you tomorrow");
         assert_eq!(p.decision.intent, "send");
         let p = plan("uh could you please type the meeting is at four");
@@ -974,6 +1346,10 @@ mod tests {
             "okay send it now",
             "send to him only",
             "send the message",
+            "Or could you send that Messages?",
+            "could you send that message",
+            "uh also send it please",
+            "and then send it",
         ] {
             let p = plan(s);
             assert_eq!(p.steps, vec![Skill::Send { explicit: true }], "{s}");
@@ -981,6 +1357,43 @@ mod tests {
         }
         // Not a deictic send: it has content.
         assert!(!matches!(plan("send hi").steps[0], Skill::Send { .. }));
+    }
+
+    #[test]
+    fn a_spoken_permission_sends_the_draft() {
+        // Demo v3, 2026-12-20.
+        for s in [
+            "I mean I I'm okay with you sending the Messages. Please go on.",
+            "yes you can send it",
+            "go ahead and send the message",
+            "I'm fine with you sending that, go on",
+        ] {
+            let p = plan(s);
+            assert_eq!(p.steps, vec![Skill::Send { explicit: true }], "{s}");
+        }
+        // Not a permission: content, a name or a negation.
+        for s in [
+            "please send hi to Vaibhav",
+            "I'm not okay with you sending that",
+            "send Priya the report, okay",
+            "type okay you can send it",
+        ] {
+            assert!(
+                plan_request(s, None)
+                    .is_none_or(|p| p.steps != vec![Skill::Send { explicit: true }]),
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn also_type_and_type_in_are_compose_frames() {
+        let p = plan("Uh could you also type what the fuck is going on? Uh how could you do this?");
+        let (text, who, _) = compose(&p);
+        assert_eq!(who, Who::Current);
+        assert_eq!(text, "what the fuck is going on? how could you do this?");
+        let p = plan("Okay, uh could you type in, hey how are you? Uh WhatsApp?");
+        assert_eq!(p.decision.intent, "type");
     }
 
     #[test]

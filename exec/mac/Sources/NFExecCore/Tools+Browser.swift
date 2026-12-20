@@ -44,17 +44,24 @@ enum BrowserKit {
         }
     }
 
-    /// A named browser for opening a link: a known one, else any installed web handler whose
-    /// name matches. Families of unknown browsers are guessed for the tab tools.
-    static func pickForOpen(_ name: String) -> Browser? {
-        if let b = try? pick(name, requireRunning: false) { return b }
-        let q = Fuzzy.normalize(name.replacingOccurrences(of: "browser", with: "", options: .caseInsensitive))
-        guard !q.isEmpty else { return nil }
-        let hs = webHandlers()
-        guard let h = hs.first(where: { Fuzzy.normalize($0.name) == q }) ?? hs.first(where: { Fuzzy.normalize($0.name).hasPrefix(q) }) else { return nil }
-        let fam: BrowserFamily = ["zen", "floorp", "librewolf", "waterfox", "mozilla"].contains { h.bundleID.lowercased().contains($0) } ? .firefox : .chromium
-        return Browser(name: h.name, bundleID: h.bundleID, family: fam)
+    static func family(forBundle id: String) -> BrowserFamily {
+        if let b = known.first(where: { $0.bundleID == id }) { return b.family }
+        let gecko = ["zen", "floorp", "librewolf", "waterfox", "mozilla", "firefox"]
+        return gecko.contains { id.lowercased().contains($0) } ? .firefox : .chromium
     }
+
+    /// A named browser: a known one, else any installed web handler whose name matches
+    /// ("Comet Browser", "the Comet", "chrome browser", "Zen"). Nil when nothing matches.
+    static func named(_ name: String, handlers: [(name: String, bundleID: String, url: URL)]? = nil) -> Browser? {
+        let knownPairs = known.map { (name: $0.name, bundleID: $0.bundleID) }
+        let visible = visibleBrowserIDs()
+        if let k = BrowserNames.match(name, in: knownPairs, visible: visible), let b = known.first(where: { $0.bundleID == k.bundleID }) { return b }
+        let hs = handlers ?? webHandlers()
+        guard let h = BrowserNames.match(name, in: hs.map { (name: $0.name, bundleID: $0.bundleID) }, visible: visible) else { return nil }
+        return Browser(name: h.name, bundleID: h.bundleID, family: family(forBundle: h.bundleID))
+    }
+
+    static func pickForOpen(_ name: String) -> Browser? { BrowserNames.isGeneric(name) ? nil : named(name) }
 
     /// The frontmost app when it is a web handler: a link with no browser named opens where
     /// the user already browses, not in the system default (Safari in the 2026-12-20 demo).
@@ -62,33 +69,83 @@ enum BrowserKit {
         guard let front = AppResolver.frontmost(), let id = front.bundleIdentifier else { return nil }
         if let b = known.first(where: { $0.bundleID == id }) { return b }
         guard let h = webHandlers().first(where: { $0.bundleID == id }) else { return nil }
-        return Browser(name: h.name, bundleID: id, family: .chromium)
+        return Browser(name: h.name, bundleID: id, family: family(forBundle: id))
+    }
+
+    /// Bundle ids of the browsers that have a window on screen (not minimised, not hidden).
+    static func visibleBrowserIDs() -> Set<String> {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        let handlerIDs = Set(webHandlers().map(\.bundleID))
+        var ids = Set<String>()
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+            guard let pid = w[kCGWindowOwnerPID as String] as? Int32, let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { continue }
+            if known.contains(where: { $0.bundleID == id }) || handlerIDs.contains(id) { ids.insert(id) }
+        }
+        return ids
+    }
+
+    /// The browser with the front-most visible window, when a non-browser app (a terminal, the
+    /// voice overlay) is the active app. The z-order of on-screen layer 0 windows decides.
+    static func topmostBrowser() -> Browser? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let handlers = webHandlers()
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+            guard let pid = w[kCGWindowOwnerPID as String] as? Int32, let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { continue }
+            if let b = known.first(where: { $0.bundleID == id }) { return b }
+            if let h = handlers.first(where: { $0.bundleID == id }) { return Browser(name: h.name, bundleID: id, family: family(forBundle: id)) }
+        }
+        return nil
+    }
+
+    /// The browser last acted on or seen in front, for when none is on screen.
+    nonisolated(unsafe) static var lastUsed: Browser?
+
+    /// THE browser the user is looking at, never the system default while another is visible:
+    /// the frontmost app if it is a browser, else the browser with the top visible window, else
+    /// the browser used last that still runs. A separate attention module may replace this.
+    static func frontmostVisibleBrowser() -> Browser? {
+        if let b = frontmostWebHandler() ?? topmostBrowser() {
+            lastUsed = b
+            return b
+        }
+        if let b = lastUsed, isRunning(b) { return b }
+        return nil
     }
 
     static func defaultBrowser() -> Browser? {
         guard let url = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!),
               let id = Bundle(url: url)?.bundleIdentifier else { return nil }
-        return known.first { $0.bundleID == id }
+        if let b = known.first(where: { $0.bundleID == id }) { return b }
+        guard let h = webHandlers().first(where: { $0.bundleID == id }) else { return nil }
+        return Browser(name: h.name, bundleID: id, family: family(forBundle: id))
     }
 
-    /// Picks the browser to act on: explicit name, else the frontmost browser, else default if running, else any running.
+    /// Picks the browser to act on. A name ("Comet Browser", "the Comet", "Google Chrome") picks that
+    /// browser among the known ones and every installed web handler; no name, or "the browser",
+    /// means the frontmost browser, else the one with the top window, else the default if running,
+    /// else any running one.
     static func pick(_ name: String?, requireRunning: Bool = true) throws -> Browser {
-        if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty {
-            let q = Fuzzy.normalize(name)
-            let alias = AppAliases.canonical(name).map(Fuzzy.normalize)
-            if let b = known.first(where: { Fuzzy.normalize($0.name) == q || Fuzzy.normalize($0.name) == alias || $0.bundleID.lowercased() == name.lowercased() })
-                ?? known.first(where: { Fuzzy.normalize($0.name).hasPrefix(q) }) {
-                if requireRunning, !isRunning(b) { throw ToolFailure(.notFound, "\(b.name) is not running") }
-                return b
+        if !BrowserNames.isGeneric(name), let name {
+            guard let b = named(name) else {
+                throw ToolFailure(.notFound, "'\(name)' is not an installed browser", extra: ["browsers": .strings(webHandlers().map(\.name))])
             }
-            throw ToolFailure(.notFound, "'\(name)' is not a supported browser", extra: ["browsers": .strings(known.map(\.name))])
+            if requireRunning, !isRunning(b) { throw ToolFailure(.notFound, "\(b.name) is not running") }
+            lastUsed = b
+            return b
         }
-        if let front = AppResolver.frontmost()?.bundleIdentifier, let b = known.first(where: { $0.bundleID == front }) { return b }
+        if let b = frontmostVisibleBrowser() { return b }
         if let d = defaultBrowser(), isRunning(d) { return d }
         if let r = known.first(where: isRunning) { return r }
         if !requireRunning, let d = defaultBrowser() { return d }
         throw ToolFailure(.notFound, "no browser is running")
     }
+
+    /// Apple Events are used only when the user already granted them for this browser. Never asks.
+    nonisolated(unsafe) static var automationGranted: (Browser) -> Bool = { b in
+        b.family != .firefox && PermissionProbe.automationState(bundleID: b.bundleID) == .granted
+    }
+
+    static func canScript(_ b: Browser) -> Bool { automationGranted(b) }
 
     struct Tab { var index: Int; var title: String; var url: String; var active: Bool }
 
@@ -197,114 +254,132 @@ enum BrowserKit {
     static func applescriptString(_ s: String) -> String { Script.quote(s) }
 }
 
+/// Tab control through Accessibility and the keyboard, for when Apple Events are not available.
+enum BrowserAX {
+    struct TabElement { var tab: BrowserKit.Tab; var el: AXUIElement }
+
+    static func isAutomationDenied(_ f: ToolFailure) -> Bool {
+        f.code == .permissionDenied && f.extra["permission"] == .string(Permission.automation.rawValue)
+    }
+
+    /// The tab strip of the browser's front window: the radio buttons of its tab group.
+    static func tabs(pid: pid_t) -> [TabElement] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 2)
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        guard let win = AX.focusedWindow(of: pid) else { return [] }
+        var queue: [(AXUIElement, Int)] = [(win, 0)]
+        var i = 0
+        while i < queue.count, i < 1600 {
+            let (el, depth) = queue[i]; i += 1
+            if AX.string(el, kAXRoleAttribute) == kAXTabGroupRole as String {
+                let radios = AX.children(el).filter { ["AXRadioButton", "AXTab"].contains(AX.string($0, kAXRoleAttribute) ?? "") }
+                if !radios.isEmpty {
+                    return radios.enumerated().map { n, r in
+                        let selected = (AX.attr(r, kAXValueAttribute) as? NSNumber)?.intValue == 1
+                        let title = AX.string(r, kAXTitleAttribute) ?? AX.string(r, kAXDescriptionAttribute) ?? ""
+                        return TabElement(tab: BrowserKit.Tab(index: n + 1, title: title, url: "", active: selected), el: r)
+                    }
+                }
+            }
+            if depth < 9 { for c in AX.children(el) { queue.append((c, depth + 1)) } }
+        }
+        return []
+    }
+
+    /// Whether a page or window title holds the spoken text (also without a domain ending).
+    static func titleMatches(_ title: String, _ spoken: String) -> Bool {
+        (try? select([BrowserKit.Tab(index: 1, title: title, url: "", active: true)], index: nil, match: spoken))?.isEmpty == false
+    }
+
+    /// Tabs whose title holds the spoken text. A spoken address ("instagram dot com") is also
+    /// tried without its domain ending, because the title of that page is "Instagram".
+    static func select(_ tabs: [BrowserKit.Tab], index: Int?, match: String?) throws -> [BrowserKit.Tab] {
+        guard index == nil, let m = match, !m.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return try BrowserKit.select(tabs, index: index, match: match)
+        }
+        var q = m.lowercased().replacingOccurrences(of: " dot ", with: ".")
+        var cands = [Fuzzy.normalize(q)]
+        for tld in [".com", ".org", ".net", ".in", ".io", ".co", ".app"] where q.hasSuffix(tld) {
+            q = String(q.dropLast(tld.count)); cands.append(Fuzzy.normalize(q))
+        }
+        let hits = tabs.filter { t in cands.contains { !$0.isEmpty && Fuzzy.normalize(t.title).contains($0) } }
+        if hits.isEmpty { throw ToolFailure(.notFound, "no tab matches '\(m)'", extra: ["tabs": .strings(tabs.map { "\($0.index): \($0.title)" })]) }
+        return hits
+    }
+}
+
 extension ToolRegistry {
     func registerBrowser() {
         register("browser_tab_list") { args in
             let b = try BrowserKit.pick(args.string("browser"))
-            let tabs = try await BrowserKit.listTabs(b)
-            let active = tabs.first(where: { $0.active })
-            return ToolOutput("\(tabs.count) tabs in \(b.name)\(active.map { "; active: \($0.title)" } ?? "").",
-                              ["browser": .string(b.name), "tabs": .array(tabs.map(BrowserKit.tabValue)), "count": .int(tabs.count)])
+            if BrowserKit.canScript(b) {
+                do {
+                    let tabs = try await BrowserKit.listTabs(b)
+                    let active = tabs.first(where: { $0.active })
+                    return ToolOutput("\(tabs.count) tabs in \(b.name)\(active.map { "; active: \($0.title)" } ?? "").",
+                                      ["browser": .string(b.name), "tabs": .array(tabs.map(BrowserKit.tabValue)), "count": .int(tabs.count), "route": .string("apple_events")])
+                } catch let f as ToolFailure where BrowserKit.fallsBack(f) {}
+            }
+            return try BrowserKit.keyboard(b).list()
         }
 
         register("browser_tab_switch") { args in
             let given = ["index", "match", "relative"].filter { args.has($0) }
             guard !given.isEmpty else { throw ToolFailure(.failed, "give an index, a match or relative (next or previous)") }
             guard given.count == 1 else { throw ToolFailure(.failed, "give only one of index, match and relative") }
+            if let rel = args.string("relative"), rel != "next", rel != "previous" { throw ToolFailure(.failed, "relative must be next or previous") }
             let b = try BrowserKit.pick(args.string("browser"))
-            if b.family == .firefox, let rel = args.string("relative") {
-                let chord = rel == "previous" ? "ctrl+shift+tab" : "ctrl+tab"
-                if args.dry { return args.wouldDo("press \(chord) in Firefox") }
-                try Keyboard.press(chord: chord)
-                return ToolOutput("Switched to the \(rel) tab.", ["browser": .string(b.name), "route": .string(chord)])
+            if args.dry {
+                let how: String
+                if let rel = args.string("relative") { how = BrowserKeys.relative(next: rel == "next", family: b.family)[0] }
+                else if let i = args.int("index") { how = BrowserKeys.index(i, count: nil) ?? "the tab strip" }
+                else { how = "the tab strip or tab search" }
+                return args.wouldDo("switch \(b.name) tabs with \(how)", ["browser": .string(b.name), "keys": .string(how), "route": .string(BrowserKit.canScript(b) ? "apple_events" : "keyboard")])
             }
-            if b.family == .firefox {
-                guard let i = args.int("index"), i >= 1, i <= 8 else { throw ToolFailure(.unsupported, "Firefox tab switching supports index 1 to 8 only") }
-                if args.dry { return args.wouldDo("press cmd+\(i) in Firefox") }
-                try Keyboard.press(chord: "cmd+\(i)")
-                return ToolOutput("Switched to tab \(i).", ["browser": .string(b.name), "route": .string("cmd+\(i)")])
+            if BrowserKit.canScript(b) {
+                do { return try await BrowserKit.scriptedSwitch(b, args) } catch let f as ToolFailure where BrowserKit.fallsBack(f) {}
             }
-            let tabs = try await BrowserKit.listTabs(b)
-            let hits = try args.string("relative").map { [try BrowserKit.relative(tabs, $0)] }
-                ?? BrowserKit.select(tabs, index: args.int("index"), match: args.string("match"))
-            var target = hits[0]
-            if hits.count > 1 {
-                let exact = hits.filter { Fuzzy.normalize($0.title) == Fuzzy.normalize(args.string("match") ?? "") }
-                if exact.count == 1 { target = exact[0] } else if let after = hits.first(where: { !$0.active }) { target = after } else {
-                    throw ToolFailure(.ambiguous, "'\(args.string("match") ?? "")' matches \(hits.count) tabs", extra: ["candidates": .array(hits.map(BrowserKit.tabValue))])
-                }
-            }
-            if args.dry { return args.wouldDo("switch \(b.name) to tab \(target.index): \(target.title)", ["tab": BrowserKit.tabValue(target)]) }
-            let src: String
-            switch b.family {
-            case .safari:
-                src = "tell application id \"\(b.bundleID)\" to tell front window to set current tab to tab \(target.index)"
-            default:
-                src = "tell application id \"\(b.bundleID)\" to tell front window to set active tab index to \(target.index)"
-            }
-            _ = try await Script.run(src, target: b.name, bundleID: b.bundleID)
-            return ToolOutput("Switched to tab \(target.index): \(target.title).", ["browser": .string(b.name), "tab": BrowserKit.tabValue(target), "candidates": .int(hits.count)])
+            let kb = try BrowserKit.keyboard(b)
+            if let rel = args.string("relative") { return try await kb.switchRelative(next: rel == "next") }
+            if let i = args.int("index") { return try await kb.switchIndex(i) }
+            return try await kb.switchMatch(try args.requireString("match"))
         }
 
         register("browser_tab_close") { args in
             let b = try BrowserKit.pick(args.string("browser"))
-            if b.family == .firefox {
-                if args.dry { return args.wouldDo("press cmd+w in Firefox") }
-                guard !args.has("index"), !args.has("match") else { throw ToolFailure(.unsupported, "Firefox can only close the current tab") }
-                try Keyboard.press(chord: "cmd+w")
-                return ToolOutput("Closed the current tab.", ["browser": .string(b.name), "route": .string("cmd+w")])
+            if args.dry {
+                return args.wouldDo("close \(args.int("index").map { "tab \($0)" } ?? args.string("match").map { "the tab matching '\($0)'" } ?? "the current tab") in \(b.name) with \(BrowserKeys.close)",
+                                    ["browser": .string(b.name), "keys": .string(BrowserKeys.close), "route": .string(BrowserKit.canScript(b) ? "apple_events" : "keyboard")])
             }
-            let tabs = try await BrowserKit.listTabs(b)
-            let hits = try BrowserKit.select(tabs, index: args.int("index"), match: args.string("match"))
-            if hits.count > 5 {
-                throw ToolFailure(.ambiguous, "'\(args.string("match") ?? "")' matches \(hits.count) tabs; refusing to close more than 5", extra: ["candidates": .array(hits.map(BrowserKit.tabValue))])
+            if BrowserKit.canScript(b) {
+                do { return try await BrowserKit.scriptedClose(b, args) } catch let f as ToolFailure where BrowserKit.fallsBack(f) {}
             }
-            if args.dry { return args.wouldDo("close \(hits.count) tab(s) in \(b.name): \(hits.map(\.title).joined(separator: ", "))", ["tabs": .array(hits.map(BrowserKit.tabValue))]) }
-            var lines: [String] = ["tell application id \"\(b.bundleID)\"", "tell front window"]
-            for t in hits.sorted(by: { $0.index > $1.index }) { lines.append("close tab \(t.index)") }
-            lines += ["end tell", "end tell"]
-            _ = try await Script.run(lines.joined(separator: "\n"), target: b.name, bundleID: b.bundleID)
-            return ToolOutput("Closed \(hits.count) tab(s): \(hits.map(\.title).joined(separator: ", ")).", ["browser": .string(b.name), "closed": .array(hits.map(BrowserKit.tabValue))])
+            return try await BrowserKit.keyboard(b).close(index: args.int("index"), match: args.string("match"))
         }
 
         register("browser_tab_new") { args in
             let b = try BrowserKit.pick(args.string("browser"), requireRunning: false)
             let url = try args.string("url").map { try BrowserKit.normalizeURL($0) }
-            if args.dry { return args.wouldDo("open a new tab in \(b.name)\(url.map { " at \($0.absoluteString)" } ?? "")", ["browser": .string(b.name)]) }
+            if args.dry { return args.wouldDo("open a new tab in \(b.name)\(url.map { " at \($0.absoluteString)" } ?? "")", ["browser": .string(b.name), "keys": .string(BrowserKeys.newTab)]) }
             if !BrowserKit.isRunning(b) || b.family == .firefox {
                 guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b.bundleID) else { throw ToolFailure(.notFound, "\(b.name) is not installed") }
                 let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
                 _ = try? await NSWorkspace.shared.open([url ?? URL(string: "about:blank")!], withApplicationAt: appURL, configuration: cfg)
+                if b.family == .firefox, url == nil, BrowserKit.isRunning(b) { return try await BrowserKit.keyboard(b).newTab(url: nil) }
                 return ToolOutput("Opened a new tab in \(b.name).", ["browser": .string(b.name), "url": .string(url?.absoluteString ?? "")])
             }
-            let u = url.map { BrowserKit.applescriptString($0.absoluteString) }
-            let src: String
-            switch b.family {
-            case .safari:
-                src = """
-                tell application id "\(b.bundleID)"
-                  if (count of windows) is 0 then make new document
-                  tell front window to set current tab to (make new tab \(u.map { "with properties {URL:\($0)}" } ?? ""))
-                  activate
-                end tell
-                """
-            default:
-                src = """
-                tell application id "\(b.bundleID)"
-                  if (count of windows) is 0 then make new window
-                  tell front window to make new tab \(u.map { "with properties {URL:\($0)}" } ?? "")
-                  activate
-                end tell
-                """
+            if BrowserKit.canScript(b) {
+                do { return try await BrowserKit.scriptedNew(b, url) } catch let f as ToolFailure where BrowserKit.fallsBack(f) {}
             }
-            _ = try await Script.run(src, target: b.name, bundleID: b.bundleID)
-            return ToolOutput("Opened a new tab in \(b.name)\(url.map { " at \($0.host ?? $0.absoluteString)" } ?? "").", ["browser": .string(b.name), "url": .string(url?.absoluteString ?? "")])
+            return try await BrowserKit.keyboard(b).newTab(url: url)
         }
 
         register("browser_open_url") { args in
             let url = try BrowserKit.normalizeURL(try args.requireString("url"))
-            let named = args.string("browser").flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-            let b: Browser? = named.map { BrowserKit.pickForOpen($0) } ?? BrowserKit.frontmostWebHandler()
+            let named = args.string("browser").flatMap { BrowserNames.isGeneric($0) ? nil : $0 }
+            let b: Browser? = named.map { BrowserKit.pickForOpen($0) } ?? BrowserKit.frontmostVisibleBrowser()
             if let name = named, b == nil {
                 throw ToolFailure(.notFound, "'\(name)' is not an installed browser", extra: ["browsers": .strings(BrowserKit.webHandlers().map(\.name))])
             }
@@ -322,16 +397,102 @@ extension ToolRegistry {
         register("browser_reload") { args in
             let b = try BrowserKit.pick(args.string("browser"))
             if args.dry { return args.wouldDo("reload the current tab in \(b.name)") }
-            let src: String
-            switch b.family {
-            case .safari: src = "tell application id \"\(b.bundleID)\" to tell front window to set URL of current tab to (URL of current tab)"
-            case .chromium: src = "tell application id \"\(b.bundleID)\" to tell front window to reload active tab"
-            case .firefox:
-                try Keyboard.press(chord: "cmd+r")
-                return ToolOutput("Reloaded.", ["browser": .string(b.name), "route": .string("cmd+r")])
+            if BrowserKit.canScript(b), b.family != .firefox {
+                let src: String
+                switch b.family {
+                case .safari: src = "tell application id \"\(b.bundleID)\" to tell front window to set URL of current tab to (URL of current tab)"
+                default: src = "tell application id \"\(b.bundleID)\" to tell front window to reload active tab"
+                }
+                do {
+                    _ = try await Script.run(src, target: b.name, bundleID: b.bundleID)
+                    return ToolOutput("Reloaded the current tab in \(b.name).", ["browser": .string(b.name)])
+                } catch let f as ToolFailure where BrowserKit.fallsBack(f) {}
             }
-            _ = try await Script.run(src, target: b.name, bundleID: b.bundleID)
-            return ToolOutput("Reloaded the current tab in \(b.name).", ["browser": .string(b.name)])
+            return try await BrowserKit.keyboard(b).reload()
         }
+    }
+}
+
+extension BrowserKit {
+    /// Failures of the Apple Events route after which the keyboard route is tried.
+    static func fallsBack(_ f: ToolFailure) -> Bool {
+        [.permissionDenied, .timeout, .unsupported].contains(f.code) || f.extra["script"] != nil
+    }
+
+    /// Keyboard and tab-strip control of a running browser.
+    static func keyboard(_ b: Browser) throws -> KeyboardTabs {
+        guard let run = AppResolver.fresh(bundleID: b.bundleID).first else { throw ToolFailure(.notFound, "\(b.name) is not running") }
+        return KeyboardTabs(browser: b, driver: AXTabDriver(browser: b, app: run))
+    }
+
+    private static func script(_ src: String, _ b: Browser) async throws -> String {
+        do { return try await Script.run(src, target: b.name, bundleID: b.bundleID) } catch var f as ToolFailure {
+            f.extra["script"] = .bool(true)
+            throw f
+        }
+    }
+
+    static func scriptedSwitch(_ b: Browser, _ args: Args) async throws -> ToolOutput {
+        let tabs: [Tab]
+        do { tabs = try await listTabs(b) } catch var f as ToolFailure {
+            f.extra["script"] = .bool(true)
+            throw f
+        }
+        let hits = try args.string("relative").map { [try relative(tabs, $0)] }
+            ?? select(tabs, index: args.int("index"), match: args.string("match"))
+        var target = hits[0]
+        if hits.count > 1 {
+            let exact = hits.filter { Fuzzy.normalize($0.title) == Fuzzy.normalize(args.string("match") ?? "") }
+            if exact.count == 1 { target = exact[0] } else if let after = hits.first(where: { !$0.active }) { target = after } else {
+                throw ToolFailure(.ambiguous, "'\(args.string("match") ?? "")' matches \(hits.count) tabs", extra: ["candidates": .array(hits.map(tabValue))])
+            }
+        }
+        let src = b.family == .safari
+            ? "tell application id \"\(b.bundleID)\" to tell front window to set current tab to tab \(target.index)"
+            : "tell application id \"\(b.bundleID)\" to tell front window to set active tab index to \(target.index)"
+        _ = try await script(src, b)
+        return ToolOutput("Switched to tab \(target.index): \(target.title).", ["browser": .string(b.name), "tab": tabValue(target), "candidates": .int(hits.count), "route": .string("apple_events")])
+    }
+
+    static func scriptedClose(_ b: Browser, _ args: Args) async throws -> ToolOutput {
+        let tabs: [Tab]
+        do { tabs = try await listTabs(b) } catch var f as ToolFailure {
+            f.extra["script"] = .bool(true)
+            throw f
+        }
+        let hits = try select(tabs, index: args.int("index"), match: args.string("match"))
+        if hits.count > 5 {
+            throw ToolFailure(.ambiguous, "'\(args.string("match") ?? "")' matches \(hits.count) tabs; refusing to close more than 5", extra: ["candidates": .array(hits.map(tabValue))])
+        }
+        var lines: [String] = ["tell application id \"\(b.bundleID)\"", "tell front window"]
+        for t in hits.sorted(by: { $0.index > $1.index }) { lines.append("close tab \(t.index)") }
+        lines += ["end tell", "end tell"]
+        _ = try await script(lines.joined(separator: "\n"), b)
+        return ToolOutput("Closed \(hits.count) tab(s): \(hits.map(\.title).joined(separator: ", ")).", ["browser": .string(b.name), "closed": .array(hits.map(tabValue)), "route": .string("apple_events")])
+    }
+
+    static func scriptedNew(_ b: Browser, _ url: URL?) async throws -> ToolOutput {
+        let u = url.map { applescriptString($0.absoluteString) }
+        let src: String
+        switch b.family {
+        case .safari:
+            src = """
+            tell application id "\(b.bundleID)"
+              if (count of windows) is 0 then make new document
+              tell front window to set current tab to (make new tab \(u.map { "with properties {URL:\($0)}" } ?? ""))
+              activate
+            end tell
+            """
+        default:
+            src = """
+            tell application id "\(b.bundleID)"
+              if (count of windows) is 0 then make new window
+              tell front window to make new tab \(u.map { "with properties {URL:\($0)}" } ?? "")
+              activate
+            end tell
+            """
+        }
+        _ = try await script(src, b)
+        return ToolOutput("Opened a new tab in \(b.name)\(url.map { " at \($0.host ?? $0.absoluteString)" } ?? "").", ["browser": .string(b.name), "url": .string(url?.absoluteString ?? ""), "route": .string("apple_events")])
     }
 }

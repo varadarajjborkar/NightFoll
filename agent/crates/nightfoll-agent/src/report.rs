@@ -224,6 +224,27 @@ pub struct PointerResolution {
     pub ms: f64,
 }
 
+/// What the attention view decided for one request. Counts and decisions only: never a window
+/// title or a label.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AttentionInfo {
+    /// Windows seen and elements read.
+    pub windows: usize,
+    /// Elements of the attended window.
+    pub elements: usize,
+    /// Whether the front app was the host (the terminal running NightFoll).
+    pub front_is_host: bool,
+    /// What it decided: `click`, `ambiguous`, `ground`, `continue`, `short_video`, `social`,
+    /// `done`.
+    pub decision: String,
+    /// Match score of the visible element, when one was used.
+    pub score: Option<u32>,
+    /// `attention_read` calls made.
+    pub reads: u32,
+    /// Time spent reading, milliseconds.
+    pub ms: f64,
+}
+
 /// What an app skill did for one request. Intent, rule, counts and timings only: never the text
 /// that was typed, a name or a message.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -292,6 +313,8 @@ pub struct RequestReport {
     pub skill: Option<SkillInfo>,
     /// Resolutions of `screen:` refs, one per ref, in call order.
     pub pointer: Vec<PointerResolution>,
+    /// Attention view decisions; `None` when it did nothing for this request.
+    pub attention: Option<AttentionInfo>,
 }
 
 impl RequestReport {
@@ -318,6 +341,7 @@ impl RequestReport {
             history: None,
             skill: None,
             pointer: Vec::new(),
+            attention: None,
         }
     }
 

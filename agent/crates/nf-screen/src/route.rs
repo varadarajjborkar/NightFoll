@@ -149,6 +149,45 @@ pub fn parse_target(request: &str, allow_verbless: bool) -> Option<Target> {
     Some(t)
 }
 
+/// "Open updates" while a control named exactly "Updates" is on the screen: the visible control,
+/// not an app of that name (demo v3: Software Update was offered, then Messages was launched while
+/// the Messages link of the Instagram page was in front). Only a bare "open <name>" qualifies, and
+/// only an enabled control whose whole label is the name, found once. Returns its ref.
+pub fn open_on_screen(request: &str, els: &[Element]) -> Option<String> {
+    const TAIL: &[&str] = &[
+        "right", "now", "please", "for", "me", "there", "again", "app",
+    ];
+    let toks = tokens(request);
+    let at = toks.iter().position(|w| w == "open")?;
+    let mut name: Vec<&str> = toks[at + 1..]
+        .iter()
+        .map(String::as_str)
+        .filter(|w| !DROP.contains(w))
+        .collect();
+    while name.last().is_some_and(|w| TAIL.contains(w)) {
+        name.pop();
+    }
+    if name.is_empty() || name.len() > 4 {
+        return None;
+    }
+    let mut hits = els.iter().filter(|e| {
+        e.is_actionable()
+            && !matches!(
+                e.role.as_str(),
+                "MenuItem" | "TextField" | "TextArea" | "SearchField"
+            )
+            && {
+                let l: Vec<String> = tokens(e.lead())
+                    .into_iter()
+                    .filter(|w| !DROP.contains(&w.as_str()))
+                    .collect();
+                l.iter().map(String::as_str).eq(name.iter().copied())
+            }
+    });
+    let first = hits.next()?;
+    hits.next().is_none().then(|| first.r#ref.clone())
+}
+
 /// Whether the request has a pointing verb (click, press, select, open, go to ...).
 pub fn has_verb(request: &str) -> bool {
     let toks = tokens(request);
@@ -405,6 +444,31 @@ mod tests {
              e6 Row \"Work group | lunch? | Yesterday\" @0,280,300,60\n\
              e7 TextArea \"Type a message\" @310,500,400,40",
         )
+    }
+
+    #[test]
+    fn a_visible_control_named_exactly_is_opened_instead_of_an_app() {
+        let els = parse_tree(
+            "e1 Link \"Messages\" @10,10,60,30\n\
+             e2 Button \"Updates\" @10,50,60,30\n\
+             e3 Button \"Updates available\" @10,90,60,30\n\
+             e4 Link \"Home\" @10,130,60,30\n\
+             e5 Link \"Home\" @10,170,60,30\n\
+             e6 MenuItem \"Safari\" @0,0,60,20",
+        );
+        for (t, want) in [
+            ("Could you open updates?", Some("e2")),
+            ("could you please open the Messages", Some("e1")),
+            ("open Messages right now", Some("e1")),
+            // not exact, two of them, a menu item, a kind of thing, no open
+            ("open update", None),
+            ("open home", None),
+            ("open Safari", None),
+            ("open the Messages link", None),
+            ("what is Messages", None),
+        ] {
+            assert_eq!(open_on_screen(t, &els).as_deref(), want, "{t}");
+        }
     }
 
     fn pick_ref(p: Pick) -> String {

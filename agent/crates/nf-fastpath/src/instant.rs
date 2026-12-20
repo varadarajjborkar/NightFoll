@@ -86,13 +86,17 @@ fn repeat(env: &Env<'_>, half: bool) -> Built {
     Built::Calls(vec![call(&last.call.name, args)])
 }
 
+/// Pixels of one page and of one feed item (a reel, a short) for a scroll with no amount.
+const PAGE_PX: i64 = 600;
+const ITEM_PX: i64 = 500;
+
 pub(crate) fn instant(r: &mut Vec<Rule>) {
     // Scroll. The default step is 5 lines; "N lines" and "N pixels" are taken as said.
     r.push(rule(
         "scroll.dir",
         0,
         View::Numeric,
-        r"(?:scroll|go|move)(?: the)?(?: page| screen| window)?(?: (?:to the|to))? (?P<d>up|down|left|right)(?: (?:a bit|a little bit|a little|a tad|slightly|just a bit|just a little))?",
+        r"(?:scroll|go|move)(?: the)?(?: page| screen| window| it| this| that)?(?: (?:to the|to))? (?P<d>up|down|left|right)(?: (?:a bit|a little bit|a little|a tad|slightly|just a bit|just a little))?",
         |c, _| one("ui_scroll", signed(&c["d"].to_lowercase(), STEP_LINES)),
     ));
     r.push(rule(
@@ -101,6 +105,25 @@ pub(crate) fn instant(r: &mut Vec<Rule>) {
         View::Numeric,
         r"scroll (?:the )?(?:page|screen|window) (?P<d>up|down|left|right)(?: (?:a bit|a little))?",
         |c, _| one("ui_scroll", signed(&c["d"].to_lowercase(), STEP_LINES)),
+    ));
+    // No direction: one page down, in the window in front (the demo asked "scroll for me").
+    r.push(rule(
+        "scroll.default",
+        0,
+        View::Numeric,
+        r"scroll(?: (?:the|a))?(?: (?:instagram|youtube|facebook|twitter|tiktok|web))?(?: (?:page|screen|window|feed|it|this|that|reels?|videos?|shorts?|posts?|stories|story))?(?: for me)?(?: (?:now|please|a little|a bit))?",
+        |_, _| one("ui_scroll", json!({"dy": PAGE_PX})),
+    ));
+    // The next or previous item of a feed: one wheel step of a reel, video, short or post.
+    r.push(rule(
+        "scroll.next_item",
+        0,
+        View::Numeric,
+        r"(?:(?:go|scroll|swipe|skip|move)(?: down| up)?(?: to)? )?(?:the )?(?P<w>next|previous|last|prior) (?:reel|video|short|post|story|clip|photo|one)",
+        |c, _| {
+            let back = matches!(c["w"].to_lowercase().as_str(), "previous" | "last" | "prior");
+            one("ui_scroll", json!({"dy": if back { -ITEM_PX } else { ITEM_PX }}))
+        },
     ));
     r.push(rule(
         "scroll.amount",

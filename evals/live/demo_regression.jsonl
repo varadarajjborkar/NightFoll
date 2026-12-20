@@ -50,3 +50,39 @@
 {"source": "demo2", "text": "Could you increase the brightness by six percent?", "expect": ["display_change_brightness"], "args": {"delta": 6}}
 {"source": "new", "text": "open youtube in chrome", "expect": ["browser_open_url"], "args": {"browser": "*chrome*"}}
 {"source": "new", "text": "yeah open the recycle bin", "expect": ["file_open"], "args": {"path": "~/.Trash"}}
+{"source": "demo3", "text": "I'm out.", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo3", "text": "I never asked it to close. You'll now mate.", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo3", "text": "Oh Helm nan na na na na na.", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo3", "text": "Could you please try again?", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo3", "text": "Could you minimize the terminal?", "expect": ["window_minimize"], "args": {}}
+{"source": "demo3", "text": "Okay, now please uh minimize the window which i is on right now.", "expect": ["window_minimize"], "args": {}}
+{"source": "demo3", "text": "Could you minimize VS Xcode?", "expect": ["window_minimize"], "args": {}}
+{"source": "demo3", "text": "Could you please maximize the um uh VS Xcode that we had minimized earlier?", "expect": ["window_maximize", "app_focus"], "args": {}}
+{"source": "demo3", "text": "Um okay uh could you just shift the terminal towards the right side because I can't see the main window.", "expect": ["app_focus", "ui_key"], "args": {}}
+{"source": "demo3", "text": "Could you scroll for me?", "expect": ["ui_scroll"], "args": {"dy": 600}}
+{"source": "demo3", "text": "Yo none of your actions were registered. Could you please scroll it?", "expect": ["ui_scroll"], "args": {"dy": 600}}
+{"source": "demo3", "text": "Okay, that was reels. Anyways, could you scroll the reels for me?", "expect": ["ui_scroll"], "args": {"dy": 600}}
+{"source": "demo3", "text": "Could you scroll it down? I want to view the next one.", "expect": ["ui_scroll"], "args": {"dy": 5}}
+{"source": "demo3", "text": "next reel", "expect": ["ui_scroll"], "args": {"dy": 500}}
+{"source": "demo3", "text": "Could you please close this tab?", "expect": ["browser_tab_close", "ui_key"], "args": {}}
+{"source": "demo3", "text": "Would you please close Safari Browsers Instagram dot com uh tab?", "expect": ["browser_tab_close"], "args": {"browser": "*safari*"}}
+{"source": "demo3", "text": "Uh I I request you to close the current tab on Safari browser.", "expect": ["browser_tab_close"], "args": {"browser": "*safari*"}}
+{"source": "demo3", "text": "Could you please close the Instagram tab on Comet?", "expect": ["browser_tab_close"], "args": {"browser": "*comet*"}}
+{"source": "demo3", "text": "Oh could you open uh uh Instagram dot com on Safari browser?", "expect": ["browser_open_url"], "args": {"browser": "*safari*"}}
+{"source": "demo3", "text": "Also, could you open Instagram dot com on Comet Browser?", "expect": ["browser_open_url"], "args": {"browser": "*comet*"}}
+{"source": "demo3", "text": "Uh I said could you close WhatsApp?", "expect": ["app_quit"], "args": {}}
+{"source": "demo3", "text": "And also could you please close the Messages app.", "expect": ["app_quit"], "args": {}}
+{"source": "demo4", "text": "switch on to the first tab on Comet Browser", "expect": ["browser_tab_switch"], "args": {"browser": "*comet*", "index": 1}}
+{"source": "demo4", "text": "switch to the first tab", "expect": ["browser_tab_switch"], "args": {"index": 1}}
+{"source": "demo4", "text": "close this tab", "expect": ["browser_tab_close"], "args": {}}
+{"source": "demo4", "text": "close the last tab in Comet", "expect": ["browser_tab_close"], "args": {"browser": "*comet*", "index": -1}}
+{"source": "demo4", "text": "go to the next tab", "expect": ["browser_tab_switch"], "args": {"relative": "next"}}
+{"source": "demo4", "text": "minimize this tab", "expect": ["window_minimize"], "args": {}}
+{"source": "demo5", "text": "Okay, uh could you please switch on to the Phone tab uh in the comment browser?", "expect": ["browser_tab_switch"], "args": {"match": "*phone*"}}
+{"source": "demo5", "text": "Could you open Comment Browser?", "expect": ["app_open"], "args": {"app": "*comet*"}}
+{"source": "demo5", "text": "Okay, open Chrome first.", "expect": ["app_open"], "args": {"app": "*chrome*"}}
+{"source": "demo5", "text": "I asked you to open Chrome first.", "expect": ["app_open"], "args": {"app": "*chrome*"}}
+{"source": "demo5", "text": "Open Chrome.", "expect": ["app_open"], "args": {"app": "*chrome*"}}
+{"source": "demo5", "text": "Open the Messages app.", "expect": ["app_open"], "args": {"app": "*messages*"}}
+{"source": "demo5", "text": "Open Spotify.", "expect": ["app_open"], "args": {"app": "*spotify*"}}
+{"source": "demo5", "text": "Next video.", "expect": ["media_next", "ui_scroll", "ui_key"], "args": {}}

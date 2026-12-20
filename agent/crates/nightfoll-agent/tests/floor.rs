@@ -448,7 +448,11 @@ async fn instant_actions_stay_instant_and_wifi_airplane_still_ask() {
         c.safety.max_calls_per_request = 10;
     })
     .await;
-    let r = say(&a, "tidy things up for the end of the day please").await;
+    let r = say(
+        &a,
+        "quit Slack, close the Safari window and the docs tab, then remove Notes from the dock",
+    )
+    .await;
     assert!(r.succeeded(), "{}", r.render());
     assert!(r.floor.is_empty());
     let names: Vec<String> = mock.calls().into_iter().map(|c| c.name).collect();
@@ -604,7 +608,7 @@ async fn key_chords_quit_and_trash_instant_empty_trash_asks() {
         plan(&model, vec![("ui_key", json!({"chord": chord}))]);
         let mock = MockExecutor::new();
         let a = agent(mock.clone(), &model, Answer::No, |_| {}).await;
-        let r = say(&a, "do that key press for me please").await;
+        let r = say(&a, "quit it with that key press for me please").await;
         if asks {
             assert_eq!(r.route, Route::Refused, "{chord}: {}", r.render());
             assert!(mock.state().gestures.is_empty());

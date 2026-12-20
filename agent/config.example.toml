@@ -15,6 +15,7 @@ connect_timeout_ms = 3000   # fail fast when the laptop is off
 retries = 2                 # connect errors, HTTP 429 and 5xx; not timeouts
 retry_backoff_ms = 250      # doubles per attempt, capped at 2 s
 health_timeout_ms = 3000
+soft_timeout_ms = 8000       # first attempt gives up here and is sent once more (0 = off)
 os_knowledge = true         # add the OS terms section (Dock, Trash, Start, shortcuts) to the system prompt
 
 [grounder]
@@ -99,6 +100,21 @@ verify_fast = true           # after a fast-path launch, watch for a dialog or c
 direct_click = true          # click a named accessibility ref without asking the planner
 vision_fallback = true       # use the grounder when no element matches
 banner_ttl_ms = 10000
+
+# What the user attends to (docs/design/attention.md). The executor extra attention_read lists
+# the visible windows and reads the top ones, so "open shorts" clicks the visible Shorts link even
+# with the terminal in front. planner_block adds a short [attention] summary to the planner
+# context: off until the live regression clears it.
+[attention]
+enabled = true
+planner_block = false
+summary_chars = 500
+trees = 2                    # windows read per request
+max_nodes = 300              # elements per window
+reuse_ms = 1200
+ground = true                # unknown name, nothing visible: find it with the grounder
+short_video = true           # swipe, next video: one item in Shorts, Reels, TikTok
+social = true                # like, comments, save, share on the item in view
 
 # Generic app skills (docs/design/app-skills.md, docs/design/compose-send.md): type into the
 # message or search box, reply to one message, react, send. Typing never sends. An explicit

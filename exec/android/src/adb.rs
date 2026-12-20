@@ -79,7 +79,23 @@ impl RealAdb {
             }
         };
         if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let mut err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if err.is_empty() {
+                // device commands (uiautomator, grep) report on stdout and only set the exit code
+                let so = String::from_utf8_lossy(&out.stdout);
+                err = so
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("")
+                    .trim()
+                    .chars()
+                    .take(300)
+                    .collect();
+                if err.is_empty() {
+                    err = format!("exit status {}", out.status.code().unwrap_or(-1));
+                }
+            }
             return Err(classify_adb_error(&err));
         }
         Ok(out.stdout)

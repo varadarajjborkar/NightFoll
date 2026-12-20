@@ -86,9 +86,12 @@ public enum ExecServer {
             capabilities: .init(tools: .init(listChanged: false))
         )
         await server.withMethodHandler(ListTools.self) { _ in
-            .init(tools: registry.listTools() + PerceptionTools.tools)
+            .init(tools: registry.listTools() + PerceptionTools.tools + AttentionTools.tools)
         }
         await server.withMethodHandler(CallTool.self) { params in
+            if AttentionTools.names.contains(params.name) {
+                return await AttentionTools.call(params)
+            }
             if PerceptionTools.names.contains(params.name) {
                 return await PerceptionTools.call(params)
             }

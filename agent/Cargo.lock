@@ -1384,6 +1384,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-attention"
+version = "0.1.0"
+dependencies = [
+ "nf-core-types",
+ "nf-fuzzy",
+ "nf-screen",
+ "serde_json",
+]
+
+[[package]]
 name = "nf-config"
 version = "0.1.0"
 dependencies = [
@@ -1585,10 +1595,12 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "image",
+ "nf-attention",
  "nf-config",
  "nf-context",
  "nf-core-types",
  "nf-fastpath",
+ "nf-fuzzy",
  "nf-grounder",
  "nf-history",
  "nf-input",

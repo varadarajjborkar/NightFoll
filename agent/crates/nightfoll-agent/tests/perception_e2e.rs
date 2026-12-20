@@ -126,8 +126,13 @@ async fn the_profile_picker_after_open_chrome_is_seen_and_the_planner_asks_which
     picker_hook(&mock);
     let a = agent(mock.clone(), Some(&planner), None, |_| {}).await;
     let r = say(&a, "open chrome").await;
-    // The fast path ran first and untouched.
-    assert_eq!(names(&mock)[0], "app_open", "{:?}", names(&mock));
+    // The fast path ran first and untouched (one read of the page in front for a control of that
+    // name comes before it).
+    let acted: Vec<String> = names(&mock)
+        .into_iter()
+        .filter(|n| n != "ui_tree")
+        .collect();
+    assert_eq!(acted[0], "app_open", "{:?}", names(&mock));
     assert_eq!(r.calls[0].tool, "app_open");
     // Then the planner saw the picker and asked.
     assert_eq!(r.route, Route::Reply, "{}", r.render());

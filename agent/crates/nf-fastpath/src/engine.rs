@@ -157,6 +157,51 @@ impl FastPath {
         self.rules.len()
     }
 
+    /// "Go to Chrome", "switch to Comet", "go to the Comment browser": the app that name is, when
+    /// it is an installed or running app (never snapped to a look-alike). The fast path itself
+    /// leaves "switch to X" to the planner because X may be a tab or a pane; the agent uses this to
+    /// keep such a request away from the screen route, which would click where the word appears.
+    pub fn bare_app_switch(&self, text: &str) -> Option<String> {
+        static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let re = RE.get_or_init(|| {
+            regex::Regex::new(
+                r"(?i)^(?:switch|go|jump|get|move)(?: (?:back|over|on))? to (?:the )?(?P<a>[a-z0-9][a-z0-9 .+#]{1,38}?(?: browser)?)(?: app| application)?(?: first| right away| real quick)?$",
+            )
+            .expect("bare app switch pattern")
+        });
+        let norm = crate::norm::normalize(text);
+        let a = re.captures(&norm)?.name("a")?.as_str().trim().to_string();
+        if a.split_whitespace().any(|w| {
+            matches!(
+                w.to_lowercase().as_str(),
+                "tab"
+                    | "tabs"
+                    | "window"
+                    | "page"
+                    | "next"
+                    | "previous"
+                    | "last"
+                    | "first"
+                    | "second"
+                    | "third"
+                    | "left"
+                    | "right"
+                    | "top"
+                    | "bottom"
+                    | "it"
+                    | "that"
+                    | "this"
+                    | "back"
+            ) || w.chars().all(|c| c.is_ascii_digit())
+        }) {
+            return None;
+        }
+        // Saying the word "browser" lets a sound-alike pick among the installed browsers.
+        let said_browser = a.to_lowercase().ends_with(" browser");
+        let hit = self.resolver().apps().resolve(&a, said_browser)?;
+        Some(hit.name)
+    }
+
     /// Decide whether `text` is an exact fast-path command.
     pub fn decide(&self, text: &str, ctx: &FastContext) -> Decision {
         if !self.enabled {
@@ -172,7 +217,19 @@ impl FastPath {
         }
         let outcome = match self.clause(&plain, text, ctx, &res, true) {
             Clause::Match(h) => Ok(vec![h]),
-            Clause::Defer(DeferReason::NoMatch) => self.compound(text, ctx, &res),
+            Clause::Defer(DeferReason::NoMatch) => {
+                self.compound(text, ctx, &res).or_else(|first| {
+                    // "Yo none of your actions were registered. Could you please scroll it?":
+                    // chatter first, one request last.
+                    match request_sentence(text).map(|one| {
+                        let plain = normalize(&one);
+                        self.clause(&plain, &one, ctx, &res, true)
+                    }) {
+                        Some(Clause::Match(h)) => Ok(vec![h]),
+                        _ => Err(first),
+                    }
+                })
+            }
             Clause::Defer(r) => Err(r),
         };
         match outcome {
@@ -388,4 +445,103 @@ fn same_calls(a: &[ToolCall], b: &[ToolCall]) -> bool {
         && a.iter()
             .zip(b)
             .all(|(x, y)| x.name == y.name && x.arguments == y.arguments)
+}
+
+/// Words that make a sentence a command of its own; a sentence before the last one with any of
+/// them is not chatter and is never dropped.
+const COMMAND_WORDS: &[&str] = &[
+    "open",
+    "close",
+    "quit",
+    "exit",
+    "launch",
+    "start",
+    "play",
+    "pause",
+    "stop",
+    "mute",
+    "unmute",
+    "turn",
+    "set",
+    "increase",
+    "decrease",
+    "raise",
+    "lower",
+    "scroll",
+    "click",
+    "type",
+    "send",
+    "search",
+    "go",
+    "switch",
+    "minimize",
+    "maximize",
+    "hide",
+    "show",
+    "volume",
+    "brightness",
+    "remind",
+    "text",
+    "call",
+    "copy",
+    "paste",
+    "delete",
+    "remove",
+    "press",
+    "save",
+    "undo",
+    "redo",
+    "find",
+    "like",
+    "reply",
+    "tab",
+    "window",
+];
+
+/// Openers of a sentence that only explains the request before it.
+const EXPLAINS: &[&str] = &[
+    "i want", "i wanna", "i need", "i would", "i d like", "id like", "because", "so i", "so that",
+    "i am", "im", "i can", "i think", "i guess", "i mean", "that way", "cause", "since",
+];
+
+/// The sentence of a dictated request that is the command, when the others are chatter before it
+/// (no command word, no digit) or an explanation after it ("Scroll it down. I want to view the
+/// next one."). `None` for one sentence or when no sentence is clearly the command.
+fn request_sentence(text: &str) -> Option<String> {
+    let mut sentences: Vec<&str> = Vec::new();
+    let mut start = 0;
+    let b = text.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
+        if matches!(c, b'.' | b'?' | b'!') && b.get(i + 1).is_none_or(|n| *n == b' ') {
+            sentences.push(text[start..=i].trim());
+            start = i + 1;
+        }
+    }
+    if start < text.len() {
+        sentences.push(text[start..].trim());
+    }
+    sentences.retain(|s| !s.is_empty());
+    if sentences.len() < 2 {
+        return None;
+    }
+    let chatter = |s: &&str| {
+        let plain = normalize(s).to_lowercase();
+        !plain.chars().any(|c| c.is_ascii_digit())
+            && !plain.split(' ').any(|w| COMMAND_WORDS.contains(&w))
+    };
+    let (last, before) = sentences.split_last()?;
+    if before.iter().all(chatter) && last.split_whitespace().count() >= 2 {
+        return Some((*last).to_string());
+    }
+    let (first, after) = sentences.split_first()?;
+    let explains = |s: &&str| {
+        let low: String = s
+            .to_lowercase()
+            .chars()
+            .filter(|c| *c != '\'' && *c != '\u{2019}')
+            .collect();
+        EXPLAINS.iter().any(|e| low.starts_with(e))
+    };
+    (after.iter().all(explains) && first.split_whitespace().count() >= 2)
+        .then(|| (*first).to_string())
 }

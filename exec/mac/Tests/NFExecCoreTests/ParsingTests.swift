@@ -236,3 +236,23 @@ final class ToggleStateTests: XCTestCase {
         XCTAssertNil(ToggleState.airplane(wifi: nil, bluetooth: false, restorePending: false))
     }
 }
+
+final class WindowChoiceTests: XCTestCase {
+    func testSameFrameToleratesAFewPoints() {
+        let a = CGRect(x: 10, y: 20, width: 800, height: 600)
+        XCTAssertTrue(WindowTools.sameFrame(a, CGRect(x: 12, y: 18, width: 803, height: 598)))
+        XCTAssertFalse(WindowTools.sameFrame(a, CGRect(x: 10, y: 20, width: 900, height: 600)))
+        XCTAssertFalse(WindowTools.sameFrame(a, CGRect(x: 50, y: 20, width: 800, height: 600)))
+    }
+
+    func testSpokenAddressMatchesTheTabTitleWithoutItsDomainEnding() throws {
+        let tabs = [
+            BrowserKit.Tab(index: 1, title: "Google", url: "", active: false),
+            BrowserKit.Tab(index: 2, title: "Instagram", url: "", active: true),
+        ]
+        XCTAssertEqual(try BrowserAX.select(tabs, index: nil, match: "instagram dot com").map(\.index), [2])
+        XCTAssertEqual(try BrowserAX.select(tabs, index: nil, match: "Instagram").map(\.index), [2])
+        XCTAssertEqual(try BrowserAX.select(tabs, index: 1, match: nil).map(\.index), [1])
+        XCTAssertThrowsError(try BrowserAX.select(tabs, index: nil, match: "reddit dot com"))
+    }
+}

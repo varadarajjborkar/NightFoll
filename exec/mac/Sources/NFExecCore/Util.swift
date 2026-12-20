@@ -157,13 +157,31 @@ public enum PermissionProbe {
         }
     }
 
+    /// Automation consent for every installed browser, read without a prompt. A browser that is not
+    /// running cannot be asked, so its state is "not_running" (unknown).
+    public static func browserAutomation() -> [Value] {
+        BrowserKit.known.compactMap { b in
+            guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: b.bundleID) != nil else { return nil }
+            let state: String
+            switch automationState(bundleID: b.bundleID) {
+            case .granted: state = "granted"
+            case .denied: state = "denied"
+            case .notAsked: state = "not_asked"
+            case .notRunning: state = "not_running"
+            }
+            return .object(["name": .string(b.name), "bundle_id": .string(b.bundleID), "state": .string(state)])
+        }
+    }
+
     /// User-initiated only (the --request-permissions flag): raises the system consent prompts.
     public static func requestAll() {
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
         _ = CGRequestScreenCaptureAccess()
         _ = CGRequestPostEventAccess()
-        for id in ["com.apple.systemevents", "com.apple.finder", "com.apple.Safari", "com.google.Chrome", "com.apple.Music"] {
+        // Every browser that is running now (Comet, Brave, Arc ... too, not only Safari and Chrome).
+        let browsers = BrowserKit.known.map(\.bundleID)
+        for id in ["com.apple.systemevents", "com.apple.finder", "com.apple.Music"] + browsers {
             _ = automationState(bundleID: id, ask: true)
         }
     }
@@ -179,6 +197,7 @@ public enum PermissionProbe {
             if let ok = automation(bundleID: id) { auto[id] = .bool(ok) } else { auto[id] = .null }
         }
         o["automation"] = .object(auto)
+        o["browser_automation"] = .array(browserAutomation())
         return jsonString(.object(o))
     }
 }

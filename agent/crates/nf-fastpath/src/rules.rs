@@ -98,6 +98,10 @@ fn expand(p: &str) -> String {
         .replace("{MOVE}", MOVE_VERBS)
         .replace("{NAME}", NAME)
         .replace("{PCT}", r"(?: ?percent)?")
+        .replace(
+            "{BR}",
+            r"(?: (?:in|on|of|from|within|inside) (?:the |my )?(?P<br>[a-z]{3,16}(?: [a-z]{3,10})?))?",
+        )
 }
 
 pub(crate) fn rule(
@@ -262,18 +266,11 @@ pub(crate) fn valid_app_name(name: &str) -> bool {
     true
 }
 
-pub(crate) fn browser_in_front(ctx: &FastContext) -> bool {
-    ctx.browser_in_front()
-}
-
-/// Relative tab move (`next` or `previous`, wrapping). Only when a browser is
-/// in front: the tool would otherwise act on a background browser.
-fn tab_relative(c: &FastContext, direction: &str) -> Built {
-    if browser_in_front(c) {
-        one("browser_tab_switch", json!({"relative": direction}))
-    } else {
-        Built::Defer(DeferReason::NeedsContext)
-    }
+/// Relative tab move (`next` or `previous`, wrapping).
+fn tab_relative(caps: &Captures<'_>, _c: &FastContext, direction: &str) -> Built {
+    // The executor picks the browser the user is looking at (frontmost, else the top visible
+    // browser window), so a terminal in front does not matter.
+    tab_call(caps, "browser_tab_switch", json!({"relative": direction}))
 }
 
 /// Every fast-path rule. Tier 0 are specific commands, tier 1 the generic
@@ -825,9 +822,47 @@ fn settings(r: &mut Vec<Rule>) {
     ));
 }
 
+/// The browser named at the end of a tab command ("... on Comet Browser", "... in Chrome"):
+/// `Ok(None)` when none was said, `Err` when the words are not a browser ("in the other window").
+fn browser_slot(c: &Captures<'_>) -> Result<Option<String>, ()> {
+    let Some(m) = c.name("br") else {
+        return Ok(None);
+    };
+    let spoken = m.as_str().trim();
+    if let Some(b) = crate::webrules::browser_of_app(spoken) {
+        return Ok(Some(b.to_string()));
+    }
+    let lower = spoken.to_lowercase();
+    match lower.strip_suffix(" browser") {
+        Some(name) if !name.is_empty() && !name.contains(' ') => {
+            Ok(Some(crate::webrules::browser_of_app(name).map_or_else(
+                || {
+                    let mut n = name.to_string();
+                    n[..1].make_ascii_uppercase();
+                    n
+                },
+                str::to_string,
+            )))
+        }
+        _ => Err(()),
+    }
+}
+
+/// A tab tool call with the browser the user named, if any.
+fn tab_call(c: &Captures<'_>, tool: &str, mut args: Value) -> Built {
+    match browser_slot(c) {
+        Ok(Some(b)) => {
+            args["browser"] = Value::String(b);
+            one(tool, args)
+        }
+        Ok(None) => one(tool, args),
+        Err(()) => Built::Skip,
+    }
+}
+
 fn tab_idx(c: &Captures<'_>, _: &Env<'_>) -> Built {
     match num(c) {
-        Some(n) if (1..=99).contains(&n) => one("browser_tab_switch", json!({"index": n})),
+        Some(n) if (1..=99).contains(&n) => tab_call(c, "browser_tab_switch", json!({"index": n})),
         Some(_) => Built::Defer(DeferReason::OutOfRange),
         None => Built::Skip,
     }
@@ -838,16 +873,32 @@ fn browser(r: &mut Vec<Rule>) {
         "tab.close_current",
         0,
         View::Numeric,
-        r"close (?:(?:this|the|that|current|my|active|open|browser) )*tab",
-        |_, _| one("browser_tab_close", json!({})),
+        r"close (?:(?:this|the|that|current|my|active|open|browser) )*tab{BR}",
+        |c, _| tab_call(c, "browser_tab_close", json!({})),
+    ));
+    r.push(rule(
+        "tab.minimize",
+        0,
+        View::Numeric,
+        r"minimi[sz]e (?:(?:this|the|that|current|my|active|open|browser) )*tab",
+        |_, _| one("window_minimize", json!({})),
+    ));
+    r.push(rule(
+        "tab.close_last",
+        0,
+        View::Numeric,
+        r"close (?:the )?last tab{BR}",
+        |c, _| tab_call(c, "browser_tab_close", json!({"index": -1})),
     ));
     r.push(rule(
         "tab.close_index",
         0,
         View::Numeric,
-        r"close (?:the )?(?:tab (?:number |no |num )?{N}|{N} tab)",
+        r"close (?:the )?(?:tab (?:number |no |num )?{N}|{N} tab){BR}",
         |c, _| match num(c) {
-            Some(n) if (1..=99).contains(&n) => one("browser_tab_close", json!({"index": n})),
+            Some(n) if (1..=99).contains(&n) => {
+                tab_call(c, "browser_tab_close", json!({"index": n}))
+            }
             Some(_) => Built::Defer(DeferReason::OutOfRange),
             None => Built::Skip,
         },
@@ -856,17 +907,17 @@ fn browser(r: &mut Vec<Rule>) {
         "tab.new_bare",
         0,
         View::Numeric,
-        r"new (?:browser )?tab",
-        |_, _| one("browser_tab_new", json!({})),
+        r"new (?:browser )?tab{BR}",
+        |c, _| tab_call(c, "browser_tab_new", json!({})),
     ));
     r.push(rule("tab.new", 0, View::Numeric,
-        r"(?:open|create|make|start|add)(?: up)? (?:(?:a|an|another|one) (?:new )?|new )(?:browser )?tab",
-        |_, _| one("browser_tab_new", json!({}))));
+        r"(?:open|create|make|start|add)(?: up)? (?:(?:a|an|another|one) (?:new )?|new )(?:browser )?tab{BR}",
+        |c, _| tab_call(c, "browser_tab_new", json!({}))));
     r.push(rule("tab.reload", 0, View::Numeric,
         r"(?:reload|refresh)(?: (?:this|the|current|that))?(?: (?:current|open))?(?: page| tab| website| site| webpage)?",
         |_, _| one("browser_reload", json!({}))));
     r.push(rule("tab.switch_to_index", 0, View::Numeric,
-        r"(?:go|switch|change|move|jump|navigate|flip) to (?:the )?(?:(?:browser )?tab (?:number |no |num )?{N}|{N} (?:browser )?tab)",
+        r"(?:go|switch|change|move|jump|navigate|flip)(?: (?:on|over|back))? to (?:the )?(?:(?:browser )?tab (?:number |no |num )?{N}|{N} (?:browser )?tab){BR}",
         tab_idx));
     r.push(rule(
         "tab.change_tab_to",
@@ -876,7 +927,7 @@ fn browser(r: &mut Vec<Rule>) {
         tab_idx,
     ));
     r.push(rule("tab.open_index", 0, View::Numeric,
-        r"(?:open|show|select|focus|activate|show me) (?:the )?(?:tab (?:number |no |num )?{N}|{N} tab)", tab_idx));
+        r"(?:open|show|select|focus|activate|show me) (?:the )?(?:tab (?:number |no |num )?{N}|{N} tab){BR}", tab_idx));
     r.push(rule(
         "tab.bare_index",
         0,
@@ -888,14 +939,14 @@ fn browser(r: &mut Vec<Rule>) {
         "tab.last",
         0,
         View::Numeric,
-        r"(?:(?:go|switch|change|move|jump|navigate) to|select|show|open|focus) (?:the )?last tab",
-        |_, _| one("browser_tab_switch", json!({"index": -1})),
+        r"(?:(?:go|switch|change|move|jump|navigate)(?: (?:on|over))? to|select|show|open|focus) (?:the )?last tab{BR}",
+        |c, _| tab_call(c, "browser_tab_switch", json!({"index": -1})),
     ));
     r.push(rule(
         "tab.switch_by_title",
         0,
         View::Plain,
-        r"(?:go|switch|change|move) to (?:the )?(?P<t>[A-Za-z0-9 .]{1,40}?) tab",
+        r"(?:go|switch|change|move)(?: (?:on|over))? to (?:the )?(?P<t>[A-Za-z0-9 .]{1,40}?) tab{BR}",
         |c, _| {
             let t = c["t"].trim().to_string();
             const RESERVED: &[&str] = &[
@@ -914,7 +965,7 @@ fn browser(r: &mut Vec<Rule>) {
             {
                 Built::Skip
             } else {
-                one("browser_tab_switch", json!({"match": t}))
+                tab_call(c, "browser_tab_switch", json!({"match": t}))
             }
         },
     ));
@@ -922,7 +973,7 @@ fn browser(r: &mut Vec<Rule>) {
         "tab.close_by_title",
         0,
         View::Plain,
-        r"(?:close|shut|kill|get rid of) (?:my |the )?(?P<t>[A-Za-z0-9 .]{1,30}?) tab",
+        r"(?:close|shut|kill|get rid of) (?:my |the )?(?P<t>[A-Za-z0-9 .]{1,30}?) tab{BR}",
         |c, _| {
             const RESERVED: &[&str] = &[
                 "this", "that", "current", "my", "the", "a", "an", "one", "browser", "open",
@@ -939,7 +990,7 @@ fn browser(r: &mut Vec<Rule>) {
             {
                 Built::Skip
             } else {
-                one("browser_tab_close", json!({"match": t}))
+                tab_call(c, "browser_tab_close", json!({"match": t}))
             }
         },
     ));
@@ -947,8 +998,8 @@ fn browser(r: &mut Vec<Rule>) {
         "tab.close_current_verbs",
         0,
         View::Numeric,
-        r"(?:close|shut|kill|get rid of) (?:(?:this|the|that|current|my|active|open|browser) )*tab",
-        |_, _| one("browser_tab_close", json!({})),
+        r"(?:close|shut|kill|get rid of) (?:(?:this|the|that|current|my|active|open|browser) )*tab{BR}",
+        |c, _| tab_call(c, "browser_tab_close", json!({})),
     ));
     r.push(rule(
         "tab.list",
@@ -969,19 +1020,19 @@ fn browser(r: &mut Vec<Rule>) {
                 } else {
                     "previous"
                 };
-            tab_relative(e.ctx, rel)
+            tab_relative(c, e.ctx, rel)
         },
     ));
     r.push(rule(
         "tab.next",
         0,
         View::Numeric,
-        r"(?:(?:go|switch|move|change|jump) to (?:the )?)?next (?:browser )?tab",
-        |_, e| tab_relative(e.ctx, "next"),
+        r"(?:(?:go|switch|move|change|jump)(?: (?:on|over))? to (?:the )?)?next (?:browser )?tab{BR}",
+        |c, e| tab_relative(c, e.ctx, "next"),
     ));
     r.push(rule("tab.previous", 0, View::Numeric,
-        r"(?:(?:go|switch|move|change|jump) (?:back )?to (?:the )?)?(?:previous|prev) (?:browser )?tab",
-        |_, e| tab_relative(e.ctx, "previous")));
+        r"(?:(?:go|switch|move|change|jump)(?: (?:on|over))? (?:back )?to (?:the )?)?(?:previous|prev) (?:browser )?tab{BR}",
+        |c, e| tab_relative(c, e.ctx, "previous")));
 }
 
 fn windows(r: &mut Vec<Rule>) {
@@ -995,6 +1046,35 @@ fn windows(r: &mut Vec<Rule>) {
             "maximize" => one("window_maximize", json!({})),
             "close" => one("window_close", json!({})),
             _ => Built::Skip,
+        },
+    ));
+    // Move a window to one side of the screen with the system tiling keys (Fn+Ctrl+arrow on the
+    // Mac): "shift the terminal towards the right side" was a ui_move with shift held in demo v3.
+    r.push(rule(
+        "window.tile",
+        0,
+        View::Numeric,
+        r"(?:move|shift|snap|push|slide|put|send|tile|dock|pin)(?: (?:this|the|current|front|active|my))* (?:(?P<a>[a-z0-9 ]+?)(?: window| app)? |(?:window |it |this |that )?)(?:over )?(?:to|towards|toward|on|at|into)(?: the)? (?P<d>left|right|top|bottom)(?: half| side| edge| part| corner)?(?: of (?:the )?(?:screen|display|monitor))?",
+        |c, e| {
+            if e.platform != Platform::MacOs {
+                return Built::Skip;
+            }
+            let key = format!("ctrl+fn+{}", c["d"].to_lowercase());
+            let mut calls = Vec::new();
+            let mut res = Vec::new();
+            if c.name("a").is_some_and(|m| {
+                !matches!(m.as_str().trim(), "" | "window" | "it" | "this" | "that" | "the window")
+            }) {
+                match app_slot(c, e, Refs::FrontAndLast) {
+                    Ok((name, r)) => {
+                        calls.push(call("app_focus", json!({"app": name})));
+                        res = r;
+                    }
+                    Err(b) => return b,
+                }
+            }
+            calls.push(call("ui_key", json!({"chord": key})));
+            Built::Rich(calls, res, None)
         },
     ));
     r.push(rule("window.move_named", 0, View::Numeric,
@@ -1221,7 +1301,7 @@ fn apps(r: &mut Vec<Rule>) {
         "app.open",
         1,
         View::Plain,
-        r"(?:open|launch|start|run|fire up|bring up|open up)(?: up)? (?:the )?(?P<a>{NAME})(?: app| application| program)?",
+        r"(?:open|launch|start|run|fire up|bring up|open up)(?: up)? (?:the )?(?P<a>{NAME}(?: browser)?)(?: app| application| program)?(?: first| right away| real quick)?",
         |c, env| {
             match app_slot(c, env, Refs::None) {
                 Ok((name, res)) => Built::Rich(vec![call("app_open", json!({"app": name}))], res, None),

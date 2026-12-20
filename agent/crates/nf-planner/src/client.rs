@@ -85,6 +85,7 @@ pub struct ChatClient {
     model: String,
     api_key: Option<String>,
     timeout: Duration,
+    soft_timeout: Duration,
     health_timeout: Duration,
     retries: u32,
     backoff: Duration,
@@ -118,6 +119,7 @@ impl ChatClient {
             model: cfg.host.model.clone(),
             api_key,
             timeout,
+            soft_timeout: Duration::from_millis(cfg.host.soft_timeout_ms),
             health_timeout: Duration::from_millis(cfg.host.health_timeout_ms),
             retries: cfg.host.retries,
             backoff: Duration::from_millis(cfg.host.retry_backoff_ms),
@@ -185,7 +187,7 @@ impl ChatClient {
         if let Some(k) = &self.api_key {
             rb = rb.bearer_auth(k);
         }
-        let resp = rb.send().await.map_err(|e| self.map_err(e))?;
+        let resp = rb.send().await.map_err(|e| self.map_err(e, self.timeout))?;
         if !resp.status().is_success() {
             return Err(PlannerError::Http {
                 status: resp.status().as_u16(),
@@ -212,9 +214,9 @@ impl ChatClient {
         Ok(HostHealth { latency, models })
     }
 
-    fn map_err(&self, e: reqwest::Error) -> PlannerError {
+    fn map_err(&self, e: reqwest::Error, limit: Duration) -> PlannerError {
         if e.is_timeout() {
-            PlannerError::Timeout(self.timeout)
+            PlannerError::Timeout(limit)
         } else {
             PlannerError::Connect {
                 url: self.base_url.clone(),
@@ -233,12 +235,29 @@ impl ChatClient {
     ) -> Result<ChatResult, PlannerError> {
         let started = std::time::Instant::now();
         let mut attempt = 0u32;
+        // The first attempt may be cut short; its timeout is retried once with what is left.
+        let soft = !self.soft_timeout.is_zero() && self.soft_timeout < self.timeout;
+        let mut limit = if soft {
+            self.soft_timeout
+        } else {
+            self.timeout
+        };
+        let mut soft_left = soft;
         loop {
-            match self.complete_once(messages, tools).await {
+            match self.complete_once(messages, tools, limit).await {
                 Ok(mut r) => {
                     r.retries = attempt;
                     r.elapsed = started.elapsed();
                     return Ok(r);
+                }
+                Err(PlannerError::Timeout(_)) if soft_left => {
+                    soft_left = false;
+                    limit = self
+                        .timeout
+                        .saturating_sub(started.elapsed())
+                        .max(Duration::from_secs(2));
+                    tracing::warn!(?limit, "model request timed out, sending it once more");
+                    attempt += 1;
                 }
                 Err(e) if attempt < self.retries && is_retryable(&e) => {
                     let delay = self
@@ -258,18 +277,19 @@ impl ChatClient {
         &self,
         messages: &[Value],
         tools: &[Value],
+        limit: Duration,
     ) -> Result<ChatResult, PlannerError> {
         let started = std::time::Instant::now();
         let body = self.build_request(messages, tools);
         let mut rb = self
             .http
             .post(self.url("chat/completions"))
-            .timeout(self.timeout)
+            .timeout(limit)
             .json(&body);
         if let Some(k) = &self.api_key {
             rb = rb.bearer_auth(k);
         }
-        let resp = rb.send().await.map_err(|e| self.map_err(e))?;
+        let resp = rb.send().await.map_err(|e| self.map_err(e, limit))?;
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
@@ -288,7 +308,7 @@ impl ChatClient {
             let mut acc = StreamAccumulator::new();
             let mut stream = resp.bytes_stream();
             'outer: while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|e| self.map_err(e))?;
+                let chunk = chunk.map_err(|e| self.map_err(e, limit))?;
                 for payload in dec.push(&chunk) {
                     acc.feed(&payload).map_err(PlannerError::BadReply)?;
                     if acc.is_done() {
@@ -298,7 +318,7 @@ impl ChatClient {
             }
             acc.finish()
         } else {
-            let text = resp.text().await.map_err(|e| self.map_err(e))?;
+            let text = resp.text().await.map_err(|e| self.map_err(e, limit))?;
             let v: Value = serde_json::from_str(&text)
                 .map_err(|e| PlannerError::BadReply(format!("not JSON: {e}")))?;
             parse_full_response(&v)?
@@ -442,6 +462,83 @@ mod tests {
             url: String::new(),
             message: String::new()
         }));
+    }
+
+    /// A host that never answers the first request and answers the second at once.
+    async fn stalling_host() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", l.local_addr().unwrap());
+        let n = std::sync::Arc::new(AtomicUsize::new(0));
+        let seen = n.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = l.accept().await.unwrap();
+                let i = seen.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 65536];
+                    let _ = sock.read(&mut buf).await;
+                    if i == 0 {
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        return;
+                    }
+                    let body =
+                        r#"{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        (url, n)
+    }
+
+    #[tokio::test]
+    async fn a_stalled_first_attempt_is_sent_once_more() {
+        let (url, n) = stalling_host().await;
+        let mut c = PlannerConfig::default();
+        c.host.base_url = url;
+        c.host.timeout_ms = 4_000;
+        c.host.soft_timeout_ms = 300;
+        c.host.retries = 0;
+        let cl = ChatClient::new(&c).unwrap();
+        let r = cl
+            .complete(&[json!({"role": "user", "content": "x"})], &[])
+            .await
+            .unwrap();
+        assert_eq!(r.content, "ok");
+        assert_eq!(r.retries, 1);
+        assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_host_that_stalls_twice_times_out_after_two_attempts() {
+        use tokio::io::AsyncReadExt;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut b = vec![0u8; 65536];
+                    let _ = s.read(&mut b).await;
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                });
+            }
+        });
+        let mut c = PlannerConfig::default();
+        c.host.base_url = url;
+        c.host.timeout_ms = 1_500;
+        c.host.soft_timeout_ms = 300;
+        c.host.retries = 0;
+        let cl = ChatClient::new(&c).unwrap();
+        let t = std::time::Instant::now();
+        let e = cl.complete(&[], &[]).await.unwrap_err();
+        assert!(matches!(e, PlannerError::Timeout(_)), "{e}");
+        assert!(t.elapsed() < Duration::from_secs(4));
     }
 
     #[test]

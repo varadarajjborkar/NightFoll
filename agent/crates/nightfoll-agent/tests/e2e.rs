@@ -223,15 +223,14 @@ async fn crash_during_non_idempotent_call_is_reported_not_repeated() {
 }
 
 #[tokio::test]
-async fn next_tab_uses_the_frontmost_browser_or_defers() {
-    let model = MockOpenAi::start().await;
-    model.push(MockReply::Text("Which browser?".into()));
+async fn next_tab_goes_to_the_executor_which_picks_the_visible_browser() {
     let mock = MockExecutor::new();
-    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
-    // Frontmost is Finder in the default mock state: deferred to the planner.
+    let a = agent_with(mock.clone(), None, Answer::No).await;
+    // Frontmost is Finder in the default mock state: the move still runs fast, and the executor
+    // picks the browser on screen (a terminal in front of Comet is the demo case).
     let r = say(&a, "next tab").await;
-    assert_eq!(r.route, Route::Reply);
-    // Bring a browser to the front, then the fast path emits a relative move.
+    assert_eq!(r.route, Route::Fast, "{}", r.render());
+    assert_eq!(mock.calls().last().unwrap().name, "browser_tab_switch");
     say(&a, "open Safari").await;
     let r = say(&a, "next tab").await;
     assert_eq!(r.route, Route::Fast, "{}", r.render());
@@ -240,7 +239,8 @@ async fn next_tab_uses_the_frontmost_browser_or_defers() {
         mock.calls().last().unwrap().arguments,
         json!({"relative": "next"})
     );
-    assert_eq!(mock.state().current_tab, 1);
+    assert_eq!(mock.state().current_tab, 2);
+    say(&a, "previous tab").await;
     say(&a, "previous tab").await;
     say(&a, "previous tab").await;
     assert_eq!(
@@ -594,7 +594,7 @@ fn acting_calls(mock: &MockExecutor) -> Vec<nf_core_types::ToolCall> {
         .filter(|c| {
             !matches!(
                 c.name.as_str(),
-                "app_list_running" | "window_list" | "browser_tab_list"
+                "app_list_running" | "window_list" | "browser_tab_list" | "ui_tree"
             )
         })
         .collect()

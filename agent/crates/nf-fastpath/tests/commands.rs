@@ -922,7 +922,7 @@ fn state_getters_answer_questions_without_acting() {
 }
 
 #[test]
-fn next_and_previous_tab_need_a_browser_in_front() {
+fn next_and_previous_tab_do_not_need_a_browser_in_front() {
     assert_eq!(
         calls_in("next tab", &ctx_browser()).unwrap(),
         vec![(
@@ -937,17 +937,17 @@ fn next_and_previous_tab_need_a_browser_in_front() {
             json!({"relative": "previous"})
         )]
     );
-    assert_eq!(
-        reason("next tab", &FastContext::default()),
-        DeferReason::NeedsContext
-    );
+    // No browser in front: the executor picks the browser the user is looking at.
     let terminal = FastContext {
         frontmost_app: Some("Terminal".into()),
         ..Default::default()
     };
     assert_eq!(
-        reason("switch to the next tab", &terminal),
-        DeferReason::NeedsContext
+        calls_in("switch to the next tab", &terminal).unwrap(),
+        vec![(
+            "browser_tab_switch".to_string(),
+            json!({"relative": "next"})
+        )]
     );
     let safari = FastContext {
         frontmost_app: Some("Safari".into()),

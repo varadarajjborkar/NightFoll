@@ -9,8 +9,41 @@ use nf_core_types::ToolCall;
 use nf_fastpath::{browser_of_app, browsers_named};
 use serde_json::Value;
 
-/// Tools whose `browser` argument picks where a page opens.
-const BROWSER_SLOT: &[&str] = &["browser_open_url", "browser_tab_new"];
+/// Tools whose `browser` argument picks the browser they act on. Without it the executor takes
+/// the frontmost browser, which is how "close Safari's Instagram tab" closed a Comet tab.
+const BROWSER_SLOT: &[&str] = &[
+    "browser_open_url",
+    "browser_tab_new",
+    "browser_tab_close",
+    "browser_tab_switch",
+    "browser_tab_list",
+    "browser_reload",
+];
+
+/// A spoken address in a tab `match` ("instagram dot com") as the page's own text.
+pub(super) fn clean_tab_match(calls: &mut [ToolCall]) -> usize {
+    let mut n = 0;
+    for c in calls
+        .iter_mut()
+        .filter(|c| matches!(c.name.as_str(), "browser_tab_close" | "browser_tab_switch"))
+    {
+        let Some(m) = c.arguments.get("match").and_then(Value::as_str) else {
+            continue;
+        };
+        let fixed = m
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace(" dot ", ".");
+        if fixed != m {
+            if let Some(o) = c.arguments.as_object_mut() {
+                o.insert("match".into(), Value::String(fixed));
+                n += 1;
+            }
+        }
+    }
+    n
+}
 
 /// Tools that send an app away; a browser they target is not where the page should open.
 const SENDS_AWAY: &[&str] = &["app_quit", "app_hide", "app_close", "window_close"];
@@ -121,6 +154,30 @@ mod tests {
         ];
         assert_eq!(fill_browser("could you get reddit up", &mut d), 1);
         assert_eq!(browser_of(&d, 1), Some("Google Chrome"));
+    }
+
+    #[test]
+    fn every_browser_tool_gets_the_named_browser() {
+        // Demo v3: "close Safari's instagram dot com tab" went to Comet.
+        for t in [
+            "browser_tab_close",
+            "browser_tab_switch",
+            "browser_tab_list",
+            "browser_reload",
+        ] {
+            let mut a = vec![c(t, json!({}))];
+            let said = "Would you please close Safari Browsers Instagram dot com uh tab?";
+            assert_eq!(fill_browser(said, &mut a), 1, "{t}");
+            assert_eq!(browser_of(&a, 0), Some("Safari"), "{t}");
+        }
+        let mut a = vec![c(
+            "browser_tab_close",
+            json!({"match": "instagram dot com"}),
+        )];
+        assert_eq!(clean_tab_match(&mut a), 1);
+        assert_eq!(a[0].arguments["match"], "instagram.com");
+        let mut a = vec![c("browser_tab_close", json!({"browser": "Comet"}))];
+        assert_eq!(fill_browser("close the tab in safari", &mut a), 0);
     }
 
     #[test]

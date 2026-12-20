@@ -64,7 +64,11 @@ fn parse_density(text: &str) -> Option<i64> {
 
 fn parse_orientation(text: &str) -> Option<i64> {
     text.lines()
-        .find(|l| l.contains("SurfaceOrientation"))
+        .find(|l| {
+            // Android 13 and older: `SurfaceOrientation: N`; Android 14: viewport `Orientation: N`
+            let t = l.trim_start();
+            t.starts_with("SurfaceOrientation") || t.starts_with("Orientation:")
+        })
         .and_then(|l| l.rsplit(':').next())
         .and_then(|v| v.trim().parse::<i64>().ok())
         .filter(|r| (0..4).contains(r))
@@ -142,6 +146,17 @@ mod tests {
         let d = parse_display("Physical size: 1080x2400\nPhysical density: 420\n").unwrap();
         assert_eq!((d.w, d.h, d.dpi, d.rotation), (1080, 2400, 420, 0));
         assert!(parse_display("garbage").is_none());
+    }
+
+    #[test]
+    fn display_reads_android_14_viewport_orientation() {
+        // Android 14 has no SurfaceOrientation line; the viewport prints `Orientation: N`
+        let t = "Physical size: 1080x2408\nPhysical density: 450\n      Orientation: 1\n";
+        let d = parse_display(t).unwrap();
+        assert_eq!((d.w, d.h, d.dpi, d.rotation), (2408, 1080, 450, 1));
+        let t =
+            "Physical size: 1080x2408\nPhysical density: 450\n        OrientationAware: false\n";
+        assert_eq!(parse_display(t).unwrap().rotation, 0);
     }
 
     #[test]

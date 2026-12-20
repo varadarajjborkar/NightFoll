@@ -126,7 +126,9 @@ impl Executor {
     pub fn display(&self) -> Result<Display, ToolError> {
         let text = self
             .adb
-            .shell("wm size; wm density; dumpsys input | grep -m1 SurfaceOrientation")?;
+            .shell(
+                "wm size; wm density; dumpsys input | grep -m1 -E 'SurfaceOrientation|^ *Orientation:'; true",
+            )?;
         let d = device::parse_display(&text).ok_or_else(|| {
             ToolError::failed(format!("cannot read the screen size from: {}", text.trim()))
         })?;
@@ -172,34 +174,43 @@ impl Executor {
     // ---- reading -------------------------------------------------------------------------
 
     fn dump(&self) -> Result<uitree::Hierarchy, ToolError> {
-        let primary = self
+        // Dump to a file first: Android 14 (Samsung One UI 6) accepts `dump /dev/tty` but
+        // prints only the "dumped to" line, which cost 2.8 s for nothing on every call.
+        // uiautomator exits non-zero when the screen never settles; keep its stdout as the reason.
+        let file = self
             .adb
-            .shell("uiautomator dump /dev/tty")
-            .unwrap_or_default();
-        let text = if primary.contains("<hierarchy") {
-            primary
-        } else {
-            // some builds refuse /dev/tty: dump to a file the shell can write, then read it
-            let f = self.adb.shell(
-                "uiautomator dump /data/local/tmp/nf_ui.xml; cat /data/local/tmp/nf_ui.xml",
-            )?;
-            if !f.contains("<hierarchy") {
-                let why = f
-                    .lines()
-                    .chain(primary.lines())
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("no output");
-                let hint = if why.contains("idle state") {
-                    " (the screen keeps animating; uiautomator waits for it to settle. The phone app reads the tree without waiting)"
+            .shell("uiautomator dump /data/local/tmp/nf_ui.xml; cat /data/local/tmp/nf_ui.xml");
+        let text = match file {
+            Ok(f) if f.contains("<hierarchy") => f,
+            first => {
+                let primary = self
+                    .adb
+                    .shell("uiautomator dump /dev/tty")
+                    .unwrap_or_default();
+                if primary.contains("<hierarchy") {
+                    primary
                 } else {
-                    ""
-                };
-                return Err(ToolError::failed(format!(
-                    "uiautomator gave no tree: {}{hint}",
-                    why.trim()
-                )));
+                    let first = match first {
+                        Ok(f) => f,
+                        Err(e) => e.message.clone(),
+                    };
+                    let why = first
+                        .lines()
+                        .chain(primary.lines())
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("no output")
+                        .to_string();
+                    let hint = if why.contains("idle state") {
+                        " (the screen keeps animating; uiautomator waits for it to settle. The phone app reads the tree without waiting)"
+                    } else {
+                        ""
+                    };
+                    return Err(ToolError::failed(format!(
+                        "uiautomator gave no tree: {}{hint}",
+                        why.trim()
+                    )));
+                }
             }
-            f
         };
         uitree::parse_hierarchy(&text)
             .map_err(|e| ToolError::failed(format!("cannot read the UI dump: {e}")))
@@ -651,7 +662,7 @@ impl Executor {
 echo release=$(getprop ro.build.version.release); echo sdk=$(getprop ro.build.version.sdk); \
 echo patch=$(getprop ro.build.version.security_patch); echo locale=$(getprop persist.sys.locale); \
 echo locale_default=$(getprop ro.product.locale); echo device=$(getprop ro.product.device); \
-wm size; wm density; dumpsys input | grep -m1 SurfaceOrientation; dumpsys battery | grep level; \
+wm size; wm density; dumpsys input | grep -m1 -E 'SurfaceOrientation|^ *Orientation:'; dumpsys battery | grep level; \
 dumpsys power | grep -m1 mWakefulness=; dumpsys window | grep -m1 mCurrentFocus";
         let text = self.adb.shell(script)?;
         let m = device::kv(&text);

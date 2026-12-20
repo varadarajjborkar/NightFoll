@@ -80,6 +80,9 @@ pub struct MockState {
     /// A scripted perception stream. `Some` makes the mock list and serve the executor extras
     /// `perception_poll` and `perception_status` (outside the spec, like the real executor).
     pub perception: Option<MockPerception>,
+    /// What `attention_read` returns (the executor extra): `front`, `windows` and `trees` exactly
+    /// as the real executor sends them. `Some` makes the mock list and serve the extra.
+    pub attention: Option<Value>,
 }
 
 impl Default for MockState {
@@ -114,6 +117,7 @@ impl Default for MockState {
             typed: Vec::new(),
             ui_tree: None,
             perception: None,
+            attention: None,
         }
     }
 }
@@ -399,10 +403,15 @@ impl MockExecutor {
 
     /// Executor extras outside the spec: only when a perception stream is scripted.
     fn extra_tools(&self) -> Vec<Value> {
-        if self.state().perception.is_none() {
-            return Vec::new();
+        let st = self.state();
+        let mut names: Vec<&str> = Vec::new();
+        if st.perception.is_some() {
+            names.extend(["perception_poll", "perception_status"]);
         }
-        ["perception_poll", "perception_status"]
+        if st.attention.is_some() {
+            names.push("attention_read");
+        }
+        names
             .iter()
             .map(|n| {
                 json!({
@@ -424,7 +433,8 @@ impl MockExecutor {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let extra = name.starts_with("perception_") && self.state().perception.is_some();
+        let extra = (name.starts_with("perception_") && self.state().perception.is_some())
+            || (name == "attention_read" && self.state().attention.is_some());
         if self.cfg.hide_tools.contains(&name) || (self.catalog.get(&name).is_none() && !extra) {
             return Err((-32602, format!("unknown tool: {name}")));
         }
@@ -929,6 +939,17 @@ impl MockExecutor {
                 );
                 o
             }
+            "attention_read" => match s.attention.clone() {
+                Some(v) => {
+                    let mut o = ToolOutcome::success("windows read");
+                    for k in ["front", "windows", "trees"] {
+                        o.data
+                            .insert(k.into(), v.get(k).cloned().unwrap_or(json!([])));
+                    }
+                    o
+                }
+                None => ToolOutcome::failure(ErrorCode::Unsupported, "no attention"),
+            },
             "perception_status" => {
                 let mut o = ToolOutcome::success("perception ready");
                 o.data.insert("streaming".into(), json!(true));
