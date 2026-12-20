@@ -1,0 +1,25 @@
+# Smoke test on g6.xlarge (L4 24 GB): Holo-3.1-4B, rows streamed from the Hub (scripts/make_smoke_hf.py), a few LoRA SFT steps.
+task: ground
+base_model: Hcompany/Holo-3.1-4B
+output_dir: ~/nightfoll-data/runs/smoke_ground
+data:
+  root: ~/nightfoll-data/datasets/smoke_hf
+  train: [~/nightfoll-data/datasets/smoke_hf/ground.jsonl]
+  val: [~/nightfoll-data/datasets/smoke_hf/ground_val.jsonl]
+  max_val: 24
+  max_samples: 400
+  max_pixels: 1003520
+  max_len: 3072
+  scale_jitter: 0.2
+lora: {r: 32, alpha: 64}
+train:
+  lr: 2.0e-4
+  max_steps: 12
+  per_device_batch: 1
+  grad_accum: 8
+  eval_steps: 12
+  save_steps: 100
+  logging_steps: 2
+  workers: 2
+  max_runtime_s: 1500
+preflight: {params_b: 5.2, seq_len: 1500, min_free_disk_gb: 20, min_free_ram_gb: 4, require_cuda: true, vram_check: false}

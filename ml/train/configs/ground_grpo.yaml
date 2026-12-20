@@ -1,0 +1,32 @@
+# Stage B: GRPO with a click-in-box reward, starting from the SFT adapter.
+task: ground
+base_model: Hcompany/Holo-3.1-4B
+init_adapter: ~/nightfoll-data/runs/ground_sft/adapter
+output_dir: ~/nightfoll-data/runs/ground_grpo
+data:
+  root: ~/nightfoll-data/datasets/ground
+  train:
+    - ~/nightfoll-data/datasets/ground/train.jsonl
+  keep_ids: ~/nightfoll-data/runs/ground_grpo/keep_ids.txt   # from nf_train.difficulty (pass rate strictly between 0 and 1)
+  val_frac: 0.05
+  max_samples: 6000
+  max_pixels: 1003520
+train:
+  lr: 1.0e-5
+  per_device_batch: 8        # = num_generations: one prompt group per micro-batch
+  grad_accum: 4
+  num_generations: 8
+  max_completion_length: 32
+  temperature: 1.0
+  beta: 0.0
+  loss_type: dapo
+  scale_rewards: group
+  reward_weights: [1.0, 0.0]   # click-in-box, format (logged only)
+  max_steps: 250
+  vllm_gpu_memory_utilization: 0.3
+  vllm_sleep: true
+  vllm_max_model_length: 3072
+  save_steps: 50
+  max_runtime_s: 14400
+  seed: 0
+preflight: {min_free_disk_gb: 40, min_free_ram_gb: 6, require_cuda: true}

@@ -1,0 +1,13 @@
+transformers==5.25.1
+peft==0.22.0
+accelerate==1.16.0
+datasets==5.2.0
+flash-linear-attention==0.6.2
+kernels==0.19.3
+pillow
+pyyaml
+psutil
+jsonschema
+huggingface_hub
+safetensors
+sentencepiece

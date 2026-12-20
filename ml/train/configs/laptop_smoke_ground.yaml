@@ -1,0 +1,25 @@
+# Free pipeline smoke on the RTX 4060 laptop (8 GB VRAM, WSL2 about 7.8 GB RAM): Holo-3.1-0.8B, small images, a few steps.
+# Rows come from scripts/make_smoke_hf.py or make_smoke_data.py written to ~/nightfoll-data/datasets/smoke_hf.
+task: ground
+base_model: Hcompany/Holo-3.1-0.8B
+output_dir: ~/nightfoll-data/runs/laptop_smoke_ground
+data:
+  root: ~/nightfoll-data/datasets/smoke_hf
+  train: [~/nightfoll-data/datasets/smoke_hf/ground.jsonl]
+  val: [~/nightfoll-data/datasets/smoke_hf/ground_val.jsonl]
+  max_val: 8
+  max_samples: 64
+  max_pixels: 401408
+  max_len: 1536
+lora: {r: 16, alpha: 32}
+train:
+  lr: 2.0e-4
+  max_steps: 6
+  per_device_batch: 1
+  grad_accum: 4
+  eval_steps: 6
+  save_steps: 100
+  logging_steps: 1
+  workers: 0
+  max_runtime_s: 900
+preflight: {params_b: 0.9, seq_len: 700, min_free_disk_gb: 10, min_free_ram_gb: 2, require_cuda: true}

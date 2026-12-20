@@ -1,0 +1,33 @@
+# Stage A: LoRA SFT of the planner on NightFoll command data plus open tool-calling sets.
+task: plan
+base_model: LoyalAI/Underdog-Poodle-4B        # CC BY-NC 4.0, Qwen3.5-4B post-trained for tool calling; identical chat template and tokenizer to Qwen3.5-4B
+output_dir: ~/nightfoll-data/runs/plan_sft
+data:
+  sources:
+    nightfoll: ~/nightfoll-data/datasets/planner/nightfoll.jsonl
+    nightfoll_paraphrase: ~/nightfoll-data/datasets/planner/nightfoll_paraphrase.jsonl
+    toolace: ~/nightfoll-data/datasets/planner/toolace.jsonl
+    hermes: ~/nightfoll-data/datasets/planner/hermes.jsonl
+    when2call: ~/nightfoll-data/datasets/planner/when2call.jsonl
+    glaive: ~/nightfoll-data/datasets/planner/glaive.jsonl
+  weights: {nightfoll: 0.50, nightfoll_paraphrase: 0.15, toolace: 0.10, hermes: 0.07, when2call: 0.10, glaive: 0.08}
+  total: 8000
+  max_val: 600
+  full_tools_prob: 0.25        # 25 percent of NightFoll rows carry all 50 tools (about 4.1k tokens), the rest a subset
+  exclude_hashes_file: ~/nightfoll-data/datasets/ab/exclude_hashes.txt   # sealed suite test + held-out phrasing; made by nf_train.ab_data on the Mac
+lora: {r: 32, alpha: 64, dropout: 0.05}
+train:
+  lr: 2.0e-4
+  epochs: 2
+  per_device_batch: 4
+  grad_accum: 4
+  warmup: 0.03
+  scheduler: cosine
+  eval_steps: 100
+  save_steps: 100
+  dtype: bfloat16
+  attn: sdpa
+  workers: 2
+  max_runtime_s: 12600
+  seed: 0
+preflight: {params_b: 4.7, seq_len: 3000, min_free_disk_gb: 40, min_free_ram_gb: 6, require_cuda: true}

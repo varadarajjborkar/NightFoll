@@ -1,0 +1,33 @@
+# Stage A: LoRA SFT of the grounder on the unified grounding JSONL (data workstream output).
+task: ground
+base_model: Hcompany/Holo-3.1-4B
+output_dir: ~/nightfoll-data/runs/ground_sft
+data:
+  root: ~/nightfoll-data/datasets/ground
+  train:
+    - ~/nightfoll-data/datasets/ground/train.jsonl
+  val: []            # empty: hold out whole apps from train (val_frac)
+  val_frac: 0.05
+  max_val: 600
+  max_samples: 30000
+  max_pixels: 1003520   # about 980x1024; must match serving
+  max_len: 3072
+  scale_jitter: 0.3     # random extra downscale up to 30 percent, coordinates are normalized so labels stay valid
+  point_jitter: 0.0
+  platform_weights: {macos: 0.45, windows: 0.35, web: 0.1, linux: 0.05, android: 0.05}
+lora: {r: 64, alpha: 128, dropout: 0.05, train_merger: false}
+train:
+  lr: 1.0e-4
+  epochs: 1
+  per_device_batch: 2
+  grad_accum: 16
+  warmup: 0.03
+  scheduler: cosine
+  eval_steps: 100
+  save_steps: 100
+  dtype: bfloat16
+  attn: sdpa
+  workers: 4
+  max_runtime_s: 14400
+  seed: 0
+preflight: {params_b: 5.2, seq_len: 1500, min_free_disk_gb: 40, min_free_ram_gb: 6, require_cuda: true}

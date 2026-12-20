@@ -1,0 +1,23 @@
+# GRPO plumbing on the laptop: HF generate (no vLLM, it does not fit next to training in 8 GB), 2 generations per prompt.
+task: ground
+base_model: Hcompany/Holo-3.1-0.8B
+init_adapter: ~/nightfoll-data/runs/laptop_smoke_ground/adapter
+output_dir: ~/nightfoll-data/runs/laptop_smoke_ground_grpo
+data:
+  root: ~/nightfoll-data/datasets/smoke_hf
+  train: [~/nightfoll-data/datasets/smoke_hf/ground.jsonl]
+  val_frac: 0.0
+  max_samples: 16
+  max_pixels: 401408
+train:
+  lr: 1.0e-5
+  per_device_batch: 2
+  grad_accum: 1
+  num_generations: 2
+  max_completion_length: 24
+  max_steps: 3
+  use_vllm: false
+  logging_steps: 1
+  save_steps: 100
+  max_runtime_s: 900
+preflight: {min_free_disk_gb: 10, min_free_ram_gb: 2, require_cuda: true}

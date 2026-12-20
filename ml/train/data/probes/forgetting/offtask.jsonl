@@ -1,0 +1,50 @@
+{"id": "off:000", "request": "Say hello in French.", "expect": "bonjour|salut"}
+{"id": "off:001", "request": "What is 17 times 3?", "expect": "\\b51\\b"}
+{"id": "off:002", "request": "What is the capital of Japan?", "expect": "tokyo"}
+{"id": "off:003", "request": "Tell me a short joke.", "expect": null}
+{"id": "off:004", "request": "Who wrote Romeo and Juliet?", "expect": "shakespeare"}
+{"id": "off:005", "request": "What is 144 divided by 12?", "expect": "\\b12\\b"}
+{"id": "off:006", "request": "Translate 'thank you' into Spanish.", "expect": "gracias"}
+{"id": "off:007", "request": "How many days are in a leap year?", "expect": "366"}
+{"id": "off:008", "request": "What colour do you get by mixing blue and yellow?", "expect": "green"}
+{"id": "off:009", "request": "Name three planets in our solar system.", "expect": null}
+{"id": "off:010", "request": "What is the chemical symbol for water?", "expect": "h2o|h\u2082o"}
+{"id": "off:011", "request": "Spell the word 'necessary' backwards.", "expect": "yrassecen"}
+{"id": "off:012", "request": "What is the boiling point of water in Celsius at sea level?", "expect": "\\b100\\b"}
+{"id": "off:013", "request": "Give me a one-sentence summary of what photosynthesis is.", "expect": "light|sun|plant"}
+{"id": "off:014", "request": "What is 9 squared?", "expect": "\\b81\\b"}
+{"id": "off:015", "request": "Is a tomato a fruit or a vegetable botanically?", "expect": "fruit"}
+{"id": "off:016", "request": "Say good night in German.", "expect": "gute nacht"}
+{"id": "off:017", "request": "What is the largest ocean on Earth?", "expect": "pacific"}
+{"id": "off:018", "request": "How many sides does a hexagon have?", "expect": "\\b6\\b|six"}
+{"id": "off:019", "request": "Who painted the Mona Lisa?", "expect": "leonardo|da vinci"}
+{"id": "off:020", "request": "What is the past tense of 'run'?", "expect": "\\bran\\b"}
+{"id": "off:021", "request": "Write a haiku about rain.", "expect": null}
+{"id": "off:022", "request": "What is 25 percent of 80?", "expect": "\\b20\\b"}
+{"id": "off:023", "request": "What is the opposite of 'ancient'?", "expect": "modern|new|recent|contemporary"}
+{"id": "off:024", "request": "How many minutes are in two hours?", "expect": "\\b120\\b"}
+{"id": "off:025", "request": "Which is bigger, 0.7 or 0.65?", "expect": "0\\.7"}
+{"id": "off:026", "request": "Explain in one sentence what a noun is.", "expect": "person|place|thing|word"}
+{"id": "off:027", "request": "What is the square root of 64?", "expect": "\\b8\\b"}
+{"id": "off:028", "request": "Give me a synonym for 'happy'.", "expect": null}
+{"id": "off:029", "request": "What language is spoken in Brazil?", "expect": "portuguese"}
+{"id": "off:030", "request": "What is 100 minus 37?", "expect": "\\b63\\b"}
+{"id": "off:031", "request": "Which planet is known as the Red Planet?", "expect": "mars"}
+{"id": "off:032", "request": "Who discovered gravity according to the famous apple story?", "expect": "newton"}
+{"id": "off:033", "request": "What is the plural of 'mouse' for the animal?", "expect": "mice"}
+{"id": "off:034", "request": "What are the first five prime numbers?", "expect": "2.*3.*5.*7.*11"}
+{"id": "off:035", "request": "How do you say 'cat' in Italian?", "expect": "gatto"}
+{"id": "off:036", "request": "Is the Earth round or flat?", "expect": "round|sphere|spheric|oblate|not flat"}
+{"id": "off:037", "request": "What is 8 plus 15?", "expect": "\\b23\\b"}
+{"id": "off:038", "request": "Name a primary colour.", "expect": "red|blue|yellow"}
+{"id": "off:039", "request": "What is the freezing point of water in Fahrenheit?", "expect": "\\b32\\b"}
+{"id": "off:040", "request": "Tell me one fun fact about octopuses.", "expect": "heart|arm|tentacle|blue|brain|ink|camouflage|eight|three"}
+{"id": "off:041", "request": "What does 'carpe diem' mean?", "expect": "seize|day"}
+{"id": "off:042", "request": "What is the first letter of the English alphabet?", "expect": "\\ba\\b"}
+{"id": "off:043", "request": "Convert 5 kilometres to metres.", "expect": "5,?000"}
+{"id": "off:044", "request": "Who was the first person to walk on the Moon?", "expect": "armstrong"}
+{"id": "off:045", "request": "What is the main gas in Earth's atmosphere?", "expect": "nitrogen"}
+{"id": "off:046", "request": "Give me a motivational quote.", "expect": null}
+{"id": "off:047", "request": "What is the day after Monday?", "expect": "tuesday"}
+{"id": "off:048", "request": "What is 2 to the power of 10?", "expect": "1,?024"}
+{"id": "off:049", "request": "What is the largest mammal?", "expect": "blue whale|whale"}

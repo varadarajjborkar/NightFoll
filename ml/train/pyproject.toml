@@ -1,0 +1,63 @@
+[project]
+name = "nf-train"
+version = "0.1.0"
+description = "NightFoll training: nf-ground (grounder) and nf-plan (planner) SFT and GRPO, evals, exports"
+requires-python = ">=3.11,<3.15"
+license = { text = "Apache-2.0" }
+# Core is what the CPU unit tests need (also installable on the Mac).
+dependencies = [
+  "numpy>=1.26",
+  "pillow>=10",
+  "pyyaml>=6",
+  "psutil>=5.9",
+  "jsonschema>=4",
+]
+
+[project.optional-dependencies]
+# The pinned training stack. Versions verified against PyPI metadata on 2026-12-18:
+#   vllm 0.35.0 requires torch==2.14.0 and transformers>=5.16.1,<5.26.0 (CI on 5.25.1)
+#   trl 1.20.0 accepts transformers>=4.56.2 except 5.25.0 (so 5.25.1 is allowed)
+#   fla 0.6.2: needs grouped value heads (fla >= 0.5), which transformers 5.25.1 relies on; 0.4.2 breaks HF generate and its Holo-4B training numerics are unverified; 0.5.0 emitted garbage (fla issue 792, fixed later)
+train = [
+  "torch==2.14.0",
+  "torchvision==0.29.2",
+  "transformers==5.25.1",
+  "trl==1.20.0",
+  "peft==0.22.0",
+  "accelerate==1.16.0",
+  "datasets==5.2.0",
+  "flash-linear-attention==0.6.2",
+  "liger-kernel==0.8.7",
+  "kernels==0.19.3",         # hub kernels (causal-conv1d) used by transformers 5 when the wheel is not installed
+  "huggingface_hub>=0.34",
+  "safetensors",
+  "tensorboard",
+]
+# vLLM for GRPO rollouts and for serving the paraphrase model. Installed in the same env as train.
+vllm = ["vllm==0.35.0"]
+# Export tools (run on the GPU host or the Mac, not both).
+export-gpu = ["llmcompressor==0.16.0", "gguf==0.19.0", "sentencepiece", "protobuf"]
+export-mac = ["mlx-vlm==0.8.5"]
+# Open datasets download and conversion.
+data = ["datasets==5.2.0", "huggingface_hub>=0.34"]
+# CPU unit tests (Mac or CI): tiny dummy models only.
+test = [
+  "pytest>=8",
+  "torch==2.14.0",
+  "transformers==5.25.1",
+  "trl==1.20.0",
+  "peft==0.22.0",
+  "accelerate==1.16.0",
+  "datasets==5.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.setuptools.packages.find]
+include = ["nf_train*"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

@@ -1,0 +1,21 @@
+task: plan
+base_model: LoyalAI/Underdog-Poodle-4B        # CC BY-NC 4.0, Qwen3.5-4B post-trained for tool calling; identical chat template and tokenizer to Qwen3.5-4B
+output_dir: ~/nightfoll-data/runs/smoke_plan
+data:
+  sources: {nightfoll: ~/nightfoll-data/datasets/smoke_hf/nightfoll.jsonl}
+  weights: {nightfoll: 1}
+  total: 300
+  max_val: 24
+  full_tools_prob: 0.25
+lora: {r: 16, alpha: 32}
+train:
+  lr: 2.0e-4
+  max_steps: 12
+  per_device_batch: 1
+  grad_accum: 4
+  eval_steps: 6
+  save_steps: 100
+  logging_steps: 2
+  workers: 2
+  max_runtime_s: 900
+preflight: {params_b: 4.7, seq_len: 3000, min_free_disk_gb: 20, min_free_ram_gb: 4, require_cuda: true, vram_check: false}

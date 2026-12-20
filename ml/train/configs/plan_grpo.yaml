@@ -1,0 +1,33 @@
+# Stage B: GRPO with the exact tool-call reward, starting from the SFT adapter.
+task: plan
+base_model: LoyalAI/Underdog-Poodle-4B        # CC BY-NC 4.0, Qwen3.5-4B post-trained for tool calling; identical chat template and tokenizer to Qwen3.5-4B
+init_adapter: ~/nightfoll-data/runs/plan_sft/adapter
+output_dir: ~/nightfoll-data/runs/plan_grpo
+data:
+  sources:
+    nightfoll: ~/nightfoll-data/datasets/planner/nightfoll.jsonl
+    when2call: ~/nightfoll-data/datasets/planner/when2call.jsonl
+    toolace: ~/nightfoll-data/datasets/planner/toolace.jsonl
+  weights: {nightfoll: 0.7, when2call: 0.15, toolace: 0.15}
+  total: 4000
+  full_tools_prob: 0.15
+  keep_ids: ~/nightfoll-data/runs/plan_grpo/keep_ids.txt
+  exclude_hashes_file: ~/nightfoll-data/datasets/ab/exclude_hashes.txt   # sealed suite test + held-out phrasing; made by nf_train.ab_data on the Mac
+train:
+  lr: 5.0e-6
+  per_device_batch: 8
+  grad_accum: 2
+  num_generations: 8
+  max_completion_length: 160
+  temperature: 1.0
+  beta: 0.0
+  loss_type: dapo
+  scale_rewards: group
+  reward_weights: [1.0, 0.1]
+  max_steps: 200
+  vllm_gpu_memory_utilization: 0.3
+  vllm_max_model_length: 4608
+  save_steps: 50
+  max_runtime_s: 10800
+  seed: 0
+preflight: {min_free_disk_gb: 40, min_free_ram_gb: 6, require_cuda: true}

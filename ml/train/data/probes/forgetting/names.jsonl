@@ -1,0 +1,144 @@
+{"id": "name:reddit", "name": "Reddit", "label": "website"}
+{"id": "name:wikipedia", "name": "Wikipedia", "label": "website"}
+{"id": "name:youtube", "name": "YouTube", "label": "website"}
+{"id": "name:google_maps", "name": "Google Maps", "label": "website"}
+{"id": "name:gmail", "name": "Gmail", "label": "website"}
+{"id": "name:facebook", "name": "Facebook", "label": "website"}
+{"id": "name:instagram", "name": "Instagram", "label": "website"}
+{"id": "name:amazon", "name": "Amazon", "label": "website"}
+{"id": "name:ebay", "name": "eBay", "label": "website"}
+{"id": "name:stack_overflow", "name": "Stack Overflow", "label": "website"}
+{"id": "name:hacker_news", "name": "Hacker News", "label": "website"}
+{"id": "name:imdb", "name": "IMDb", "label": "website"}
+{"id": "name:linkedin", "name": "LinkedIn", "label": "website"}
+{"id": "name:pinterest", "name": "Pinterest", "label": "website"}
+{"id": "name:quora", "name": "Quora", "label": "website"}
+{"id": "name:craigslist", "name": "Craigslist", "label": "website"}
+{"id": "name:etsy", "name": "Etsy", "label": "website"}
+{"id": "name:yelp", "name": "Yelp", "label": "website"}
+{"id": "name:medium", "name": "Medium", "label": "website"}
+{"id": "name:bbc_news", "name": "BBC News", "label": "website"}
+{"id": "name:cnn", "name": "CNN", "label": "website"}
+{"id": "name:the_new_york_times", "name": "The New York Times", "label": "website"}
+{"id": "name:google_scholar", "name": "Google Scholar", "label": "website"}
+{"id": "name:arxiv", "name": "arXiv", "label": "website"}
+{"id": "name:airbnb", "name": "Airbnb", "label": "website"}
+{"id": "name:booking.com", "name": "Booking.com", "label": "website"}
+{"id": "name:tripadvisor", "name": "TripAdvisor", "label": "website"}
+{"id": "name:paypal", "name": "PayPal", "label": "website"}
+{"id": "name:google_docs", "name": "Google Docs", "label": "website"}
+{"id": "name:google_drive", "name": "Google Drive", "label": "website"}
+{"id": "name:weather.com", "name": "Weather.com", "label": "website"}
+{"id": "name:wayback_machine", "name": "Wayback Machine", "label": "website"}
+{"id": "name:google_translate", "name": "Google Translate", "label": "website"}
+{"id": "name:wolframalpha", "name": "WolframAlpha", "label": "website"}
+{"id": "name:zillow", "name": "Zillow", "label": "website"}
+{"id": "name:indeed", "name": "Indeed", "label": "website"}
+{"id": "name:glassdoor", "name": "Glassdoor", "label": "website"}
+{"id": "name:coursera", "name": "Coursera", "label": "website"}
+{"id": "name:khan_academy", "name": "Khan Academy", "label": "website"}
+{"id": "name:imgur", "name": "Imgur", "label": "website"}
+{"id": "name:tumblr", "name": "Tumblr", "label": "website"}
+{"id": "name:product_hunt", "name": "Product Hunt", "label": "website"}
+{"id": "name:google_calendar", "name": "Google Calendar", "label": "website"}
+{"id": "name:google_sheets", "name": "Google Sheets", "label": "website"}
+{"id": "name:google_photos", "name": "Google Photos", "label": "website"}
+{"id": "name:goodreads", "name": "Goodreads", "label": "website"}
+{"id": "name:rotten_tomatoes", "name": "Rotten Tomatoes", "label": "website"}
+{"id": "name:metacritic", "name": "Metacritic", "label": "website"}
+{"id": "name:genius", "name": "Genius", "label": "website"}
+{"id": "name:pastebin", "name": "Pastebin", "label": "website"}
+{"id": "name:finder", "name": "Finder", "label": "app"}
+{"id": "name:safari", "name": "Safari", "label": "app"}
+{"id": "name:terminal", "name": "Terminal", "label": "app"}
+{"id": "name:xcode", "name": "Xcode", "label": "app"}
+{"id": "name:photoshop", "name": "Photoshop", "label": "app"}
+{"id": "name:premiere_pro", "name": "Premiere Pro", "label": "app"}
+{"id": "name:final_cut_pro", "name": "Final Cut Pro", "label": "app"}
+{"id": "name:microsoft_word", "name": "Microsoft Word", "label": "app"}
+{"id": "name:microsoft_excel", "name": "Microsoft Excel", "label": "app"}
+{"id": "name:powerpoint", "name": "PowerPoint", "label": "app"}
+{"id": "name:vlc", "name": "VLC", "label": "app"}
+{"id": "name:calculator", "name": "Calculator", "label": "app"}
+{"id": "name:notes", "name": "Notes", "label": "app"}
+{"id": "name:calendar", "name": "Calendar", "label": "app"}
+{"id": "name:system_settings", "name": "System Settings", "label": "app"}
+{"id": "name:activity_monitor", "name": "Activity Monitor", "label": "app"}
+{"id": "name:textedit", "name": "TextEdit", "label": "app"}
+{"id": "name:preview", "name": "Preview", "label": "app"}
+{"id": "name:visual_studio_code", "name": "Visual Studio Code", "label": "app"}
+{"id": "name:iterm", "name": "iTerm", "label": "app"}
+{"id": "name:blender", "name": "Blender", "label": "app"}
+{"id": "name:audacity", "name": "Audacity", "label": "app"}
+{"id": "name:obs_studio", "name": "OBS Studio", "label": "app"}
+{"id": "name:logic_pro", "name": "Logic Pro", "label": "app"}
+{"id": "name:garageband", "name": "GarageBand", "label": "app"}
+{"id": "name:keynote", "name": "Keynote", "label": "app"}
+{"id": "name:pages", "name": "Pages", "label": "app"}
+{"id": "name:numbers", "name": "Numbers", "label": "app"}
+{"id": "name:sketch", "name": "Sketch", "label": "app"}
+{"id": "name:illustrator", "name": "Illustrator", "label": "app"}
+{"id": "name:autocad", "name": "AutoCAD", "label": "app"}
+{"id": "name:matlab", "name": "MATLAB", "label": "app"}
+{"id": "name:unity", "name": "Unity", "label": "app"}
+{"id": "name:docker_desktop", "name": "Docker Desktop", "label": "app"}
+{"id": "name:sublime_text", "name": "Sublime Text", "label": "app"}
+{"id": "name:intellij_idea", "name": "IntelliJ IDEA", "label": "app"}
+{"id": "name:steam", "name": "Steam", "label": "app"}
+{"id": "name:alfred", "name": "Alfred", "label": "app"}
+{"id": "name:mail", "name": "Mail", "label": "app"}
+{"id": "name:messages", "name": "Messages", "label": "app"}
+{"id": "name:facetime", "name": "FaceTime", "label": "app"}
+{"id": "name:photos", "name": "Photos", "label": "app"}
+{"id": "name:music", "name": "Music", "label": "app"}
+{"id": "name:dictionary", "name": "Dictionary", "label": "app"}
+{"id": "name:google_chrome", "name": "Google Chrome", "label": "app"}
+{"id": "name:firefox", "name": "Firefox", "label": "app"}
+{"id": "name:disk_utility", "name": "Disk Utility", "label": "app"}
+{"id": "name:keychain_access", "name": "Keychain Access", "label": "app"}
+{"id": "name:console", "name": "Console", "label": "app"}
+{"id": "name:automator", "name": "Automator", "label": "app"}
+{"id": "name:shortcuts", "name": "Shortcuts", "label": "app"}
+{"id": "name:time_machine", "name": "Time Machine", "label": "app"}
+{"id": "name:stickies", "name": "Stickies", "label": "app"}
+{"id": "name:books", "name": "Books", "label": "app"}
+{"id": "name:podcasts", "name": "Podcasts", "label": "app"}
+{"id": "name:maps", "name": "Maps", "label": "app"}
+{"id": "name:reminders", "name": "Reminders", "label": "app"}
+{"id": "name:lightroom", "name": "Lightroom", "label": "app"}
+{"id": "name:after_effects", "name": "After Effects", "label": "app"}
+{"id": "name:davinci_resolve", "name": "DaVinci Resolve", "label": "app"}
+{"id": "name:cinema_4d", "name": "Cinema 4D", "label": "app"}
+{"id": "name:solidworks", "name": "SolidWorks", "label": "app"}
+{"id": "name:pycharm", "name": "PyCharm", "label": "app"}
+{"id": "name:android_studio", "name": "Android Studio", "label": "app"}
+{"id": "name:wireshark", "name": "Wireshark", "label": "app"}
+{"id": "name:spotify", "name": "Spotify", "label": "both"}
+{"id": "name:slack", "name": "Slack", "label": "both"}
+{"id": "name:discord", "name": "Discord", "label": "both"}
+{"id": "name:notion", "name": "Notion", "label": "both"}
+{"id": "name:figma", "name": "Figma", "label": "both"}
+{"id": "name:zoom", "name": "Zoom", "label": "both"}
+{"id": "name:whatsapp", "name": "WhatsApp", "label": "both"}
+{"id": "name:telegram", "name": "Telegram", "label": "both"}
+{"id": "name:microsoft_teams", "name": "Microsoft Teams", "label": "both"}
+{"id": "name:skype", "name": "Skype", "label": "both"}
+{"id": "name:dropbox", "name": "Dropbox", "label": "both"}
+{"id": "name:trello", "name": "Trello", "label": "both"}
+{"id": "name:asana", "name": "Asana", "label": "both"}
+{"id": "name:evernote", "name": "Evernote", "label": "both"}
+{"id": "name:canva", "name": "Canva", "label": "both"}
+{"id": "name:miro", "name": "Miro", "label": "both"}
+{"id": "name:linear", "name": "Linear", "label": "both"}
+{"id": "name:todoist", "name": "Todoist", "label": "both"}
+{"id": "name:airtable", "name": "Airtable", "label": "both"}
+{"id": "name:postman", "name": "Postman", "label": "both"}
+{"id": "name:onenote", "name": "OneNote", "label": "both"}
+{"id": "name:outlook", "name": "Outlook", "label": "both"}
+{"id": "name:signal", "name": "Signal", "label": "both"}
+{"id": "name:chatgpt", "name": "ChatGPT", "label": "both"}
+{"id": "name:bitwarden", "name": "Bitwarden", "label": "both"}
+{"id": "name:proton_mail", "name": "Proton Mail", "label": "both"}
+{"id": "name:clickup", "name": "ClickUp", "label": "both"}
+{"id": "name:grammarly", "name": "Grammarly", "label": "both"}
+{"id": "name:apple_music", "name": "Apple Music", "label": "both"}

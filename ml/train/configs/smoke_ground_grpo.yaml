@@ -1,0 +1,24 @@
+# Smoke GRPO on the smoke grounder adapter: TRL + vLLM colocate + click-in-box reward on a 24 GB L4.
+task: ground
+base_model: Hcompany/Holo-3.1-4B
+init_adapter: ~/nightfoll-data/runs/smoke_ground/adapter
+output_dir: ~/nightfoll-data/runs/smoke_ground_grpo
+data:
+  root: ~/nightfoll-data/datasets/smoke_hf
+  train: [~/nightfoll-data/datasets/smoke_hf/ground.jsonl]
+  val_frac: 0.0
+  max_samples: 48
+  max_pixels: 1003520
+train:
+  lr: 1.0e-5
+  per_device_batch: 4
+  grad_accum: 1
+  num_generations: 4
+  max_completion_length: 32
+  max_steps: 5
+  logging_steps: 1
+  vllm_gpu_memory_utilization: 0.5   # L4: policy about 10 GB, vLLM copy of the weights about 8.5 GB plus cache
+  vllm_max_model_length: 2560
+  save_steps: 100
+  max_runtime_s: 1200
+preflight: {min_free_disk_gb: 20, min_free_ram_gb: 4, require_cuda: true}
