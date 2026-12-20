@@ -371,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn os_knowledge_is_off_by_default_and_adds_a_cacheable_section() {
+    fn os_knowledge_section_is_added_only_when_asked_and_is_cacheable() {
         let p = planner(PlannerConfig::default());
         let ctx = PlanContext::new(Platform::MacOs);
         let req = PlanRequest {

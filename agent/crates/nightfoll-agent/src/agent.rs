@@ -1,5 +1,6 @@
 mod history;
 mod perception;
+mod pointer;
 mod repair;
 mod skills;
 use history::HistoryState;
@@ -51,6 +52,25 @@ use std::time::{Duration, Instant};
 /// Longest side of the screenshot the vision click asks the executor for. Larger than the grounder's
 /// pixel budget on purpose: the zoom pass crops from this image, so the extra pixels are what it adds.
 const CAPTURE_MAX_SIDE: u32 = 2048;
+
+/// A decoded screen capture and where it sits on the screen: the screen point of a screenshot
+/// pixel is `origin + pixel * per_pixel` (the `screen_capture` result fields).
+struct Shot {
+    bytes: Vec<u8>,
+    origin_x: f64,
+    origin_y: f64,
+    per_pixel: f64,
+}
+
+impl Shot {
+    /// Screen coordinates (whole numbers) of a point in the screenshot's pixels.
+    fn to_screen(&self, p: nf_grounder::Point) -> (f64, f64) {
+        (
+            (self.origin_x + p.x * self.per_pixel).round(),
+            (self.origin_y + p.y * self.per_pixel).round(),
+        )
+    }
+}
 
 /// Where the executor comes from.
 pub enum ExecutorChoice {
@@ -391,18 +411,9 @@ impl Agent {
         (rep, grounded)
     }
 
-    async fn vision_click(
-        &self,
-        instruction: &str,
-        trace: &Trace,
-        cancel: &CancelToken,
-        rep: &mut RequestReport,
-        started: Instant,
-    ) -> Option<Grounded> {
-        let fail = |rep: &mut RequestReport, msg: String| {
-            rep.route = Route::Error;
-            rep.message = msg;
-        };
+    /// One `screen_capture` of the whole screen, decoded, with the fields that place it on the
+    /// screen. Shared by the vision click and the `screen:` ref resolver.
+    async fn capture_shot(&self, trace: &Trace, cancel: &CancelToken) -> Result<Shot, String> {
         let g = trace.stage("capture");
         let shot = self
             .mcp
@@ -415,49 +426,69 @@ impl Agent {
         g.finish();
         let shot = match shot {
             Ok(o) if o.ok => o,
-            Ok(o) => {
-                fail(rep, format!("Could not capture the screen: {}", o.summary));
-                return None;
-            }
-            Err(e) => {
-                fail(rep, format!("Could not capture the screen: {e}"));
-                return None;
-            }
+            Ok(o) => return Err(format!("Could not capture the screen: {}", o.summary)),
+            Err(e) => return Err(format!("Could not capture the screen: {e}")),
         };
         let Some(b64) = shot.data["images"][0]["data"].as_str() else {
-            fail(rep, "The screen capture returned no image.".into());
-            return None;
+            return Err("The screen capture returned no image.".into());
         };
-        let bytes = match base64::engine::general_purpose::STANDARD.decode(b64) {
-            Ok(b) => b,
-            Err(e) => {
-                fail(rep, format!("The screen capture image is not base64: {e}"));
-                return None;
-            }
-        };
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| format!("The screen capture image is not base64: {e}"))?;
         let num = |k: &str, d: f64| shot.data.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
-        let (ox, oy, spp) = (
-            num("origin_x", 0.0),
-            num("origin_y", 0.0),
-            num("screen_per_pixel", 1.0),
-        );
+        Ok(Shot {
+            bytes,
+            origin_x: num("origin_x", 0.0),
+            origin_y: num("origin_y", 0.0),
+            per_pixel: num("screen_per_pixel", 1.0),
+        })
+    }
+
+    /// Ask the grounder for `instruction` on `shot`. Returns the grounding and the pixel size of
+    /// the image it saw.
+    async fn ground_in(
+        &self,
+        shot: &Shot,
+        trace: &Trace,
+        instruction: &str,
+    ) -> Result<(Grounded, u32, u32), String> {
         let g = trace.stage("grounder");
-        let res = self.grounder.ground_encoded(&bytes, instruction).await;
+        let res = self.grounder.ground_encoded(&shot.bytes, instruction).await;
         g.finish();
-        let grounded = match res {
-            Ok((gr, _, _)) => gr,
-            Err(e) => {
-                fail(rep, format!("The grounder failed: {e}"));
+        res.map_err(|e| format!("The grounder failed: {e}"))
+    }
+
+    async fn vision_click(
+        &self,
+        instruction: &str,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> Option<Grounded> {
+        let fail = |rep: &mut RequestReport, msg: String| {
+            rep.route = Route::Error;
+            rep.message = msg;
+        };
+        let shot = match self.capture_shot(trace, cancel).await {
+            Ok(s) => s,
+            Err(msg) => {
+                fail(rep, msg);
                 return None;
             }
         };
+        let grounded = match self.ground_in(&shot, trace, instruction).await {
+            Ok((gr, _, _)) => gr,
+            Err(msg) => {
+                fail(rep, msg);
+                return None;
+            }
+        };
+        let (x, y) = shot.to_screen(grounded.point);
         let call = ToolCall {
             id: String::new(),
             name: "ui_click".into(),
-            arguments: json!({
-                "x": (ox + grounded.point.x * spp).round(),
-                "y": (oy + grounded.point.y * spp).round(),
-            }),
+            arguments: json!({ "x": x, "y": y }),
         };
         rep.route = Route::Planner;
         let steps = self
@@ -1181,6 +1212,25 @@ impl Agent {
         rep: &mut RequestReport,
         started: Instant,
     ) -> Vec<PriorStep> {
+        // `screen:` refs are resolved before the gate sees the plan; one that cannot be found
+        // is a question, never a call.
+        let mut calls = calls;
+        let notes = match self
+            .resolve_screen_refs(&mut calls, trace, cancel, rep)
+            .await
+        {
+            Ok(n) => n,
+            Err(q) if q.is_empty() => {
+                rep.route = Route::Cancelled;
+                return Vec::new();
+            }
+            Err(q) => {
+                rep.route = Route::Reply;
+                rep.message = q.clone();
+                rep.reply = Some(q);
+                return Vec::new();
+            }
+        };
         let risk_of = |n: &str| {
             self.planner.tools().risk(n).or_else(|| {
                 // Fast-path tools may not be offered to the planner (for example
@@ -1200,7 +1250,7 @@ impl Agent {
         for r in &refused {
             rep.refusals.push(format!(
                 "{}: {}",
-                nf_safety::describe_call(&r.call),
+                pointer::said(&notes, &r.call).unwrap_or_else(|| nf_safety::describe_call(&r.call)),
                 r.reason
             ));
         }
@@ -1253,7 +1303,8 @@ impl Agent {
                 Gate::Refuse(why) => {
                     rep.refusals.push(format!(
                         "{}: {} ({})",
-                        Self::describe_logged(&guard, &call),
+                        pointer::said(&notes, &call)
+                            .unwrap_or_else(|| Self::describe_logged(&guard, &call)),
                         why.message,
                         why.code
                     ));
@@ -1613,7 +1664,7 @@ impl Agent {
         if rep.route == Route::Cancelled || rep.route == Route::Error && !rep.message.is_empty() {
             return;
         }
-        if !rep.message.is_empty() && rep.route == Route::Refused {
+        if !rep.message.is_empty() && matches!(rep.route, Route::Refused | Route::Reply) {
             return;
         }
         let only_reads = rep

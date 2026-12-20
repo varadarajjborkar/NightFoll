@@ -1,0 +1,58 @@
+# Grounder run ground_na_v3: the rest of the v2 mix plus the new-action grounding rows, one serial GPU run (box paths, Vast A100 layout under /workspace).
+# Plan and costs: the project notes. Data: ml/data/mix/build_na_ground_train.py (unseen v2 rows + build_newaction_mix.py rows) uploaded to /workspace/gdata_na.
+#  - warm start from the v2-new adapter (supervisor step 240 of ground_v2: ScreenSpot-v2 94.7, ScreenSpot-Pro 52.6 at 2 MP, dev slice 67.7), same rank 64, lr 4e-5
+#    (a continuation stays at or below 5e-5). The osatlas_macos-heavy dev slice lost 9.4 points in v2, which more macOS rows (AgentNet, OS-Atlas) are meant to repair.
+#  - selection and early stopping use held-out sets of OUR distribution only: the 520-row dev slice, 120 rows of the v2 val set (split by screenshot group) and 150 rows of the
+#    new-action val set (split by screenshot unit and app). ScreenSpot-v2 and ScreenSpot-Pro are NOT in the metric any more (v2 chose its checkpoint on subsets of them), and
+#    UI-Vision and OSWorld-G are not touched at all until the final evals (chain_na_v3_ground.sh), where the new adapter and the v2-new adapter are scored once each.
+#  - new-action rows teach WHERE for the pointer tools: instruction prefixes "Start point of the drag: ", "End point of the drag: ", "Scroll area: ", "Hover target: "
+#    (docs/design/pointer-grounding.md); the answer format is the unchanged {"x": int, "y": int} in 0..1000.
+#  - 2 MP training and evaluation as in v2. Evaluations every 375 steps (16 samples a step) so they stay near 10 percent of the run.
+task: ground
+base_model: Hcompany/Holo-3.1-4B
+init_adapter: /workspace/train/work_ground_v2/runs/ground_v2/best_metric/adapter
+output_dir: /workspace/train/work_ground_na/runs/ground_na_v3
+data:
+  root: /workspace/gdata_na
+  train:
+    - /workspace/gdata_na/train.jsonl
+  val:
+    - /workspace/train/work_ground/dev_ground.jsonl
+  max_val: 300
+  max_pixels: 2073600
+  max_len: 4608
+  scale_jitter: 0.3
+  point_jitter: 0.0
+  skip_log: /workspace/train/work_ground_na/skipped_over_length.tsv
+lora: {r: 64, alpha: 128, dropout: 0.05, train_merger: false}
+train:
+  lr: 4.0e-5
+  epochs: 1
+  per_device_batch: 2
+  grad_accum: 8
+  warmup: 0.03
+  scheduler: cosine
+  eval_steps: 100000
+  save_steps: 375
+  logging_steps: 5
+  dtype: bfloat16
+  attn: sdpa
+  workers: 4
+  max_runtime_s: 35000      # plan A about 8.1 h at 0.81 s a sample; override per plan (see the cost table), the run always writes its final adapter
+  seed: 0
+  resume: true
+  load_best: false
+  gradient_checkpointing: true
+supervisor:
+  enabled: true
+  eval_every: 375
+  eval_at_start: true
+  dev_n: 120
+  patience: 3
+  min_delta: 0.01
+  dev_weight: 1.0
+  extra_in_metric: true
+  extra_sets:
+    - {name: v2val, data: /workspace/gdata_na/val_v2.jsonl, root: /workspace/gdata_na, n: 120, weight: 1.0}
+    - {name: naval, data: /workspace/gdata_na/val_na.jsonl, root: /workspace/gdata_na, n: 150, weight: 1.0}
+preflight: {params_b: 5.2, seq_len: 2800, min_free_disk_gb: 20, min_free_ram_gb: 6, require_cuda: true, vram_check: false}

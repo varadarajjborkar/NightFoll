@@ -23,7 +23,7 @@ from .rewards import parse_point, point_in_box
 
 def evaluate(model, proc, rows: list[GroundRow], max_pixels: int, batch_size: int = 8) -> dict:
     t0 = time.time()
-    hits, fails, ids = [], 0, []
+    hits, fails, ids, pts = [], 0, [], []
     by = {"platform": defaultdict(list), "source": defaultdict(list), "app": defaultdict(list)}
     for i in range(0, len(rows), batch_size):
         chunk = rows[i : i + batch_size]
@@ -36,6 +36,7 @@ def evaluate(model, proc, rows: list[GroundRow], max_pixels: int, batch_size: in
             ok = point_in_box(pt, r.bbox1000)
             hits.append(ok)
             ids.append(r.id)
+            pts.append(list(pt) if pt else None)
             by["platform"][r.platform].append(ok)
             by["source"][r.source].append(ok)
             by["app"][r.app or "?"].append(ok)
@@ -46,7 +47,7 @@ def evaluate(model, proc, rows: list[GroundRow], max_pixels: int, batch_size: in
         "by_platform": {k: {"acc": sum(v) / len(v), "n": len(v)} for k, v in by["platform"].items()},
         "by_source": {k: {"acc": sum(v) / len(v), "n": len(v)} for k, v in by["source"].items()},
         "worst_apps": [{"app": k, "acc": a, "n": c} for a, k, c in worst],
-        "per_row": [{"id": i, "hit": bool(h)} for i, h in zip(ids, hits)],
+        "per_row": [{"id": i, "hit": bool(h), "pt": p} for i, h, p in zip(ids, hits, pts)],
     }
 
 

@@ -1,0 +1,63 @@
+# Planner run plan_v3 (box config; paths are the Vast A100 layout under /workspace/train). Continues the V2 adapter (context block, 30 percent general data, no loss on names or ARC)
+# on a mix that adds: new-action tool choices (ui_drag, ui_move, ui_scroll at a target, modifier and hold clicks, key holds, the `screen:<description>` ref convention of
+# docs/design/pointer-grounding.md, with control rows that must keep their old form), the demo patterns (made-up apps, "close my Chrome tab", disfluent speech), the send and type
+# frames of docs/design/compose-send.md and the OS terms of ml/data/os_knowledge_v3.md. Rows of a source that is not built yet are left out by preflight (an empty file is written
+# and the run log says so); the mix then simply has fewer rows, so check `train examples` in the log against the plan.
+#  - V2 pointer rows were only 13 percent of its mix and pointer exact fell 5.7 points against W (p 0.09); newaction + pointer + negatives are 29 percent here.
+#  - the general text-answer share stays at 30 percent; the forgetting probe is a standing eval on the final adapter (chain_na_v3.sh), compared with arm 0, W and V2.
+#  - lr 5e-5 (continuation), LoRA rank 16 as V2 (needed for init_adapter).
+task: plan
+base_model: LoyalAI/Underdog-Poodle-4B
+init_adapter: /workspace/train/work_plan_v2/runs/plan_v2/best_metric/adapter
+output_dir: /workspace/train/work_plan_v3/runs/plan_v3
+data:
+  sources:
+    general: /workspace/train/input/planner_v2/general.jsonl
+    newaction: /workspace/train/input/planner_na/newaction_train.jsonl
+    demo_patterns: /workspace/train/input/planner_v3/demo_patterns.jsonl
+    compose_send: /workspace/train/input/planner_v3/compose_send.jsonl
+    os_terms: /workspace/train/input/planner_v3/os_terms.jsonl
+    nightfoll: /workspace/train/input/planner/nightfoll.jsonl
+    pointer: /workspace/train/input/planner03/pointer.jsonl
+    negatives: /workspace/train/input/planner03/negatives.jsonl
+    context_block: /workspace/train/input/planner_v2/context_block_all.jsonl
+    when2call: /workspace/train/input/planner/when2call.jsonl
+    toolace: /workspace/train/input/planner/toolace.jsonl
+    hermes: /workspace/train/input/planner/hermes.jsonl
+    glaive: /workspace/train/input/planner/glaive.jsonl
+  weights: {general: 0.30, newaction: 0.20, demo_patterns: 0.08, compose_send: 0.07, os_terms: 0.07, nightfoll: 0.07, pointer: 0.05, context_block: 0.06, negatives: 0.04,
+            when2call: 0.03, toolace: 0.01, hermes: 0.01, glaive: 0.01}
+  total: 7500
+  max_val: 600
+  max_len: 6144
+  full_tools_prob: 0.2
+  distractors: [6, 12]
+  exclude_hashes_file: /workspace/train/work_plan03/cfg/exclude_all.txt
+lora: {r: 16, alpha: 32, dropout: 0.05}
+train:
+  lr: 5.0e-5
+  epochs: 1
+  per_device_batch: 2
+  grad_accum: 4
+  warmup: 0.03
+  scheduler: cosine
+  eval_steps: 100000
+  save_steps: 150
+  logging_steps: 5
+  dtype: bfloat16
+  attn: sdpa
+  workers: 4
+  max_runtime_s: 11000      # plan A: 7,500 rows, about 2.6 h at 1.25 s a row; override per plan
+  seed: 0
+  resume: true
+  load_best: false
+supervisor:
+  enabled: true
+  eval_every: 150
+  eval_at_start: true
+  dev_n: 240
+  dev_sources: [nightfoll-templates, nightfoll-context, nightfoll-pointer, nightfoll-negatives, nightfoll-newaction]
+  wrong_action_weight: 1.0
+  patience: 3
+  min_delta: 0.01
+preflight: {params_b: 4.7, seq_len: 3000, min_free_disk_gb: 20, min_free_ram_gb: 6, require_cuda: true, vram_check: false}

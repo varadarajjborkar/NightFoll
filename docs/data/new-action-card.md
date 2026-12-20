@@ -1,6 +1,6 @@
 # Dataset card: new-action set, phase 1 (real data)
 
-Status: phase 1 collected and counted, 215,555 rows in 10 sources (2026-12-19, final counts after GUI-Drag). Every rows file passed the 0.3.0 validator and the eval-leak filter. Rows per file are in the Counts section; the images stay in the Kaggle kernel outputs named by `image_job` (and on the Vast box for T2T). Phase 2 (synthetic hold, modifier click, path drag) is designed separately and is not part of this card.
+Status: phase 1 collected and counted, 215,555 rows in 10 sources (2026-12-19, final counts after GUI-Drag). Every rows file passed the 0.3.0 validator and the eval-leak filter. Rows per file are in the Counts section; the images stay in the Kaggle kernel outputs named by `image_job` (and on the Vast box for T2T). Phase 2 (synthetic hold, modifier click, path drag) is designed separately and is not part of this card. The training mix cut from these rows (caps, splits, leak results) is in `docs/data/new-action-mix.md`.
 
 ## What it is
 

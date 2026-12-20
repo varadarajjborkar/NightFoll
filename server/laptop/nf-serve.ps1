@@ -29,6 +29,7 @@ $MinFreeVramFrac = 0.15
 $MinFreeRamGB = 1.8        # available RAM (includes reclaimable cache) required at start; steady working set is 1.3 to 1.8 GB, see BENCHMARKS.md
 $RamWaitSec = 600          # at logon other jobs may hold RAM: wait this long for it before giving up
 $Threads = 6               # CPU threads; the GPU does the work, keep cores free for other jobs
+$PlannerLoraAlt = $null    # optional second planner LoRA (config trained): loaded at scale 0, W stays active; switch with POST /lora-adapters
 if (Test-Path "$Root\serve.local.ps1") { . "$Root\serve.local.ps1" }
 
 function Get-Gpu {
@@ -46,13 +47,14 @@ function Stop-Servers {
   }
 }
 
-function Start-One($name, $port, $model, $mmproj, $ctx, $extraEnv, $lora) {
+function Start-One($name, $port, $model, $mmproj, $ctx, $extraEnv, $lora, $loraAlt) {
   $a = @("-m", "`"$Models\$model`"", "--host", "0.0.0.0", "--port", $port, "-ngl", "999",
     "-c", $ctx, "-np", "1", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--jinja",
     "--cache-reuse", "256", "--cache-ram", $CacheRamMiB, "--no-webui", "--metrics",
     "-t", $Threads, "--load-mode", "none", "--slot-save-path", "`"$Run\slots-$name`"", "--alias", $name)
   if ($mmproj) { $a += @("--mmproj", "`"$Models\$mmproj`"") }
-  if ($lora) { $a += @("--lora", "`"$Models\$lora`"") }
+  if ($lora -and $loraAlt) { $a += @("--lora", "`"$Models\$lora,$Models\$loraAlt`"", "--lora-init-without-apply") }
+  elseif ($lora) { $a += @("--lora", "`"$Models\$lora`"") }
   if ($mmproj -and $ImageMinTokens -gt 0) { $a += @("--image-min-tokens", $ImageMinTokens) }
   if ($mmproj -and $ImageMaxTokens -gt 0) { $a += @("--image-max-tokens", $ImageMaxTokens) }
   New-Item -ItemType Directory -Force "$Run\slots-$name" | Out-Null
@@ -125,8 +127,15 @@ switch ($Action) {
       Start-One "holo" 8081 "Holo-3.1-4B.Q4_K_M.gguf" "Holo-3.1-4B.mmproj-f16.gguf" $CtxHolo $noThink
       if (-not (Wait-Healthy 8081)) { throw "holo did not become healthy, see $Logs\holo.err.log" }
     } elseif ($Config -eq "trained") {
-      Start-One "poodle" 8080 "Underdog-Poodle-4B.i1-Q4_K_M.gguf" $null $CtxPoodle $noThink "W-plan03-lora-f16.gguf"
+      $alt = $null
+      if ($PlannerLoraAlt -and (Test-Path "$Models\$PlannerLoraAlt")) { $alt = $PlannerLoraAlt }
+      Start-One "poodle" 8080 "Underdog-Poodle-4B.i1-Q4_K_M.gguf" $null $CtxPoodle $noThink "W-plan03-lora-f16.gguf" $alt
       if (-not (Wait-Healthy 8080)) { throw "poodle did not become healthy, see $Logs\poodle.err.log" }
+      if ($alt) {
+        # both adapters start unapplied: make W (id 0) active and the alternative (id 1) idle
+        Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8080/lora-adapters" -ContentType "application/json" `
+          -Body '[{"id":0,"scale":1.0},{"id":1,"scale":0.0}]' | Out-Null
+      }
       Start-One "holo" 8081 "Holo-3.1-4B.Q4_K_M.gguf" "Holo-3.1-4B.mmproj-f16.gguf" $CtxHolo $noThink "ground-v2-lora-f16.gguf"
       if (-not (Wait-Healthy 8081)) { throw "holo did not become healthy, see $Logs\holo.err.log" }
       Warm-Vision 8081

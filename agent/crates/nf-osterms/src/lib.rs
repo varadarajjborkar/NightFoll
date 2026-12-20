@@ -230,7 +230,7 @@ impl OsTerms {
         };
         out.push_str(&format!(
             "[os] {os}. The user says these everyday words for parts of the screen; the name before the brackets is what the system calls it. \
-Speech-to-text may garble them, so match sound-alikes. An os terms: line in the context adds more. For a name not listed here, read the screen first.\n"
+Speech-to-text may garble them, so match sound-alikes. An os terms: line in the context adds more. Panels, overlays and screen parts are not apps: open them with their key (ui_key) or a click, and use app_open only for apps. Tool calls use the name before the brackets, never a word in brackets or another platform's name. For a name not listed here, read the screen first.\n"
         ));
         for t in self.terms.iter().filter(|t| t.core) {
             out.push_str(&line(t, SHOWN_SYNONYMS, true));

@@ -1,0 +1,1149 @@
+{
+ "schema": 1,
+ "platform": "android",
+ "versions": "Android 11 through Android 16 (stock Android and Pixel behaviour; Samsung, Xiaomi and other skins move some items)",
+ "status": "starter set for review, 44 terms; the 80-term floor of spec/tests/test_os_terms.py applies when this is promoted to spec/os_terms/android.json",
+ "sources": [
+  "Android Developers documentation (developer.android.com)",
+  "Google Pixel Help (support.google.com/pixelphone)",
+  "terms written from public documentation in our own words"
+ ],
+ "notes": "Chords are ui_key chords, navigation is device_nav (spec 0.4.0 draft). Example calls only use tools listed for android in spec/proposals/tools.0.4.0-android.json.",
+ "terms": [
+  {
+   "id": "home_screen",
+   "name": "Home screen",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "homescreen",
+    "launcher",
+    "main screen",
+    "desktop",
+    "home page"
+   ],
+   "what": "The first screen after unlock: app icons, folders and widgets on pages you swipe between.",
+   "where": "what you see after pressing Home",
+   "tools": [
+    {
+     "say": "go home",
+     "tool": "device_nav",
+     "args": {
+      "target": "home"
+     }
+    }
+   ],
+   "brief": "App icons, folders and widgets on swipeable pages. device_nav home returns to it from any app; swipe left or right (ui_swipe) for other pages."
+  },
+  {
+   "id": "status_bar",
+   "name": "Status bar",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "top bar",
+    "system bar",
+    "notification bar",
+    "battery bar"
+   ],
+   "what": "Thin strip at the top with the clock, signal, battery and notification icons.",
+   "where": "top edge of the screen",
+   "tools": [
+    {
+     "say": "show my notifications",
+     "tool": "device_nav",
+     "args": {
+      "target": "notifications"
+     }
+    }
+   ],
+   "brief": "Strip at the top: clock, signal, battery, notification icons. Pull it down (device_nav notifications) for the shade; a second pull opens quick settings."
+  },
+  {
+   "id": "notification_shade",
+   "name": "Notification shade",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "notifications",
+    "notification panel",
+    "notification drawer",
+    "notification tray",
+    "pull down panel"
+   ],
+   "what": "Panel pulled down from the top that lists notifications you can open, reply to or clear.",
+   "where": "swipe down from the top edge",
+   "tools": [
+    {
+     "say": "open notifications",
+     "tool": "device_nav",
+     "args": {
+      "target": "notifications"
+     }
+    },
+    {
+     "say": "close the notifications",
+     "tool": "device_nav",
+     "args": {
+      "target": "close_shade"
+     }
+    }
+   ],
+   "brief": "List of notifications pulled down from the top. device_nav notifications opens it, close_shade shuts it. Tap a row to open its app, swipe a row sideways to dismiss it."
+  },
+  {
+   "id": "quick_settings",
+   "name": "Quick settings",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "quick panel",
+    "quick toggles",
+    "settings tiles",
+    "toggle panel",
+    "control panel",
+    "quick tiles"
+   ],
+   "what": "Grid of tiles (Wi-Fi, Bluetooth, flashlight, rotation, do not disturb, battery saver) under the shade.",
+   "where": "swipe down twice from the top edge",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ],
+   "brief": "Tile grid for Wi-Fi, Bluetooth, flashlight, rotation, do not disturb, battery saver. device_nav quick_settings opens it; then ui_click the tile by its label."
+  },
+  {
+   "id": "navigation",
+   "name": "Navigation (back, home, recents)",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "nav bar",
+    "navigation bar",
+    "gesture navigation",
+    "back button",
+    "home button",
+    "three button navigation",
+    "navigation keys"
+   ],
+   "what": "The way you go back, home and to recent apps: three buttons or edge swipes.",
+   "where": "bottom edge of the screen",
+   "tools": [
+    {
+     "say": "go back",
+     "tool": "device_nav",
+     "args": {
+      "target": "back"
+     }
+    },
+    {
+     "say": "go home",
+     "tool": "device_nav",
+     "args": {
+      "target": "home"
+     }
+    },
+    {
+     "say": "show recent apps",
+     "tool": "device_nav",
+     "args": {
+      "target": "recents"
+     }
+    }
+   ],
+   "brief": "Back, Home and Recents are system actions, not buttons to find: device_nav back, home, recents. Edge swipes are the same actions."
+  },
+  {
+   "id": "recents",
+   "name": "Recent apps",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "overview",
+    "app switcher",
+    "recent screen",
+    "multitasking screen",
+    "task switcher",
+    "recent tasks"
+   ],
+   "what": "Cards of apps you used lately; tap one to return, swipe it away to close it.",
+   "where": "Recents key, or swipe up and hold",
+   "tools": [
+    {
+     "say": "show recent apps",
+     "tool": "device_nav",
+     "args": {
+      "target": "recents"
+     }
+    }
+   ],
+   "brief": "Cards of recent apps. device_nav recents opens it; tap a card to switch, swipe a card up to close that app."
+  },
+  {
+   "id": "app_drawer",
+   "name": "App drawer",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "all apps",
+    "apps list",
+    "app list",
+    "app tray",
+    "app menu",
+    "drawer"
+   ],
+   "what": "Alphabetical list of every installed app, opened by swiping up on the home screen.",
+   "where": "swipe up on the home screen",
+   "tools": [
+    {
+     "say": "open Instagram",
+     "tool": "app_open",
+     "args": {
+      "app": "Instagram"
+     }
+    },
+    {
+     "say": "what apps do I have",
+     "tool": "app_list_installed",
+     "args": {}
+    }
+   ],
+   "brief": "List of all installed apps. Do not scroll it: app_open with the name, app_list_installed to search by word."
+  },
+  {
+   "id": "share_sheet",
+   "name": "Share sheet",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "share menu",
+    "share dialog",
+    "share option",
+    "send to menu",
+    "share panel",
+    "share popup"
+   ],
+   "what": "Bottom sheet that appears after Share: a row of recent contacts and a row of apps to send the item to.",
+   "where": "bottom of the screen after tapping Share",
+   "tools": [
+    {
+     "say": "tap the Share button",
+     "tool": "ui_click",
+     "args": {
+      "ref": "e1"
+     }
+    }
+   ],
+   "brief": "Bottom sheet listing contacts and apps after the Share button. Pick the target by its label with ui_click; sending to a person asks first."
+  },
+  {
+   "id": "keyboard",
+   "name": "On-screen keyboard",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "keypad",
+    "gboard",
+    "virtual keyboard",
+    "typing panel",
+    "soft keyboard"
+   ],
+   "what": "Keyboard that slides up when a text box is focused; it covers the lower half of the screen.",
+   "where": "bottom half of the screen when typing",
+   "tools": [
+    {
+     "say": "press enter",
+     "tool": "ui_key",
+     "args": {
+      "chord": "enter"
+     }
+    },
+    {
+     "say": "go back",
+     "tool": "device_nav",
+     "args": {
+      "target": "back"
+     }
+    }
+   ],
+   "brief": "Slides up on a focused text field. ui_type types into it; ui_key enter submits; device_nav back hides it."
+  },
+  {
+   "id": "lock_screen",
+   "name": "Lock screen",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "lockscreen",
+    "locked screen",
+    "unlock screen",
+    "screen lock"
+   ],
+   "what": "Clock and notifications shown while the phone is locked; needs a PIN, pattern, fingerprint or face to continue.",
+   "where": "what you see when the screen turns on",
+   "tools": [
+    {
+     "say": "what is on the screen",
+     "tool": "device_info",
+     "args": {}
+    }
+   ],
+   "brief": "Shown while locked. The agent cannot enter a PIN or biometrics: ask the user to unlock; device_info says whether the screen is awake."
+  },
+  {
+   "id": "assistant",
+   "name": "Voice assistant",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "google assistant",
+    "gemini",
+    "hey google",
+    "ok google",
+    "voice search",
+    "assistant button"
+   ],
+   "what": "The system voice assistant, started by holding the power or home key; a different app from NightFoll.",
+   "where": "hold the power button or say its wake phrase",
+   "tools": [
+    {
+     "say": "hold the home button",
+     "tool": "ui_key",
+     "args": {
+      "chord": "home",
+      "hold_ms": 800
+     }
+    }
+   ],
+   "brief": "System assistant (not NightFoll). Avoid it: speech goes to NightFoll. A long press of Home or Power may open it by accident."
+  },
+  {
+   "id": "settings_app",
+   "name": "Settings",
+   "kind": "app",
+   "core": true,
+   "synonyms": [
+    "phone settings",
+    "system settings",
+    "device settings",
+    "settings app",
+    "settings page",
+    "setting"
+   ],
+   "what": "The system app for Wi-Fi, display, sound, apps, accounts, battery, privacy and updates.",
+   "where": "gear icon in the app drawer and quick settings",
+   "tools": [
+    {
+     "say": "open settings",
+     "tool": "app_open",
+     "args": {
+      "app": "Settings"
+     }
+    }
+   ],
+   "brief": "System app: network, display, sound, apps, battery, privacy, updates. app_open Settings, then search at the top for the item (ui_type)."
+  },
+  {
+   "id": "volume_keys",
+   "name": "Volume keys",
+   "kind": "key",
+   "core": true,
+   "synonyms": [
+    "volume buttons",
+    "volume rocker",
+    "volume up",
+    "volume down",
+    "loudness"
+   ],
+   "what": "Side keys that change the media volume, or ringer volume when no media is playing.",
+   "where": "right or left edge of the phone",
+   "tools": [
+    {
+     "say": "turn the volume up",
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": 14
+     }
+    },
+    {
+     "say": "turn the volume down",
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": -14
+     }
+    }
+   ],
+   "brief": "Each key press is about 7 percent on the media stream. audio_change_volume delta converts a percent to presses."
+  },
+  {
+   "id": "power_button",
+   "name": "Power button",
+   "kind": "key",
+   "core": true,
+   "synonyms": [
+    "side key",
+    "lock button",
+    "power key",
+    "sleep button",
+    "wake button"
+   ],
+   "what": "Side key: one press locks or wakes the screen, a long press opens the assistant or the power menu.",
+   "where": "right edge of the phone",
+   "tools": [
+    {
+     "say": "what is on the screen",
+     "tool": "device_info",
+     "args": {}
+    }
+   ],
+   "brief": "Locks or wakes the phone; long press opens the power menu. Not sent through ui_key (it would end the session); ask the user."
+  },
+  {
+   "id": "feed",
+   "name": "Short-video feed",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "reels",
+    "shorts",
+    "tiktok feed",
+    "video feed",
+    "for you page",
+    "fyp",
+    "explore feed",
+    "scroll feed",
+    "doomscroll",
+    "doom scroll"
+   ],
+   "what": "Full-screen vertical videos (Reels, Shorts, TikTok): swipe up for the next one, a heart, comment and share column sits at the right edge.",
+   "where": "Instagram Reels, YouTube Shorts, TikTok For You",
+   "tools": [
+    {
+     "say": "next video",
+     "tool": "ui_swipe",
+     "args": {
+      "direction": "up"
+     }
+    },
+    {
+     "say": "previous video",
+     "tool": "ui_swipe",
+     "args": {
+      "direction": "down"
+     }
+    }
+   ],
+   "brief": "Full-screen videos. Swipe up (ui_swipe up) for the next video, down for the previous. Like, comment, share, save and follow are buttons at the right edge and below the caption."
+  },
+  {
+   "id": "wifi",
+   "name": "Wi-Fi",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "wi-fi",
+    "wifi network",
+    "internet connection",
+    "wireless network",
+    "wlan"
+   ],
+   "what": "Connect to a wireless network and see its status.",
+   "where": "Settings, Network and internet; quick settings tile",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "bluetooth",
+   "name": "Bluetooth",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "blue tooth",
+    "bluetooth devices",
+    "pair a device",
+    "earbuds pairing",
+    "headphones connection"
+   ],
+   "what": "Pair and connect headphones, watches and speakers.",
+   "where": "Settings, Connected devices; quick settings tile",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "airplane_mode",
+   "name": "Airplane mode",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "flight mode",
+    "aeroplane mode",
+    "offline mode",
+    "plane mode"
+   ],
+   "what": "Turns off every radio. It also cuts a Wi-Fi link to the computer that runs the models.",
+   "where": "quick settings tile",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "mobile_data",
+   "name": "Mobile data",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "cellular data",
+    "mobile network",
+    "data connection",
+    "4g",
+    "5g",
+    "sim data",
+    "internet data"
+   ],
+   "what": "Internet over the phone network.",
+   "where": "Settings, Network and internet, SIMs",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "hotspot",
+   "name": "Hotspot",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "tethering",
+    "wifi hotspot",
+    "portable hotspot",
+    "share internet",
+    "mobile hotspot"
+   ],
+   "what": "Shares the phone's data connection over Wi-Fi.",
+   "where": "Settings, Network and internet, Hotspot",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "flashlight",
+   "name": "Flashlight",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "torch",
+    "light",
+    "phone light",
+    "led",
+    "flash light"
+   ],
+   "what": "Turns the camera flash on as a torch.",
+   "where": "quick settings tile",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "auto_rotate",
+   "name": "Auto-rotate",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "screen rotation",
+    "rotation lock",
+    "rotate screen",
+    "portrait lock",
+    "landscape mode"
+   ],
+   "what": "Lets the screen turn sideways with the phone. Coordinates change when it does.",
+   "where": "quick settings tile",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "do_not_disturb",
+   "name": "Do Not Disturb",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "dnd",
+    "silent mode",
+    "mute notifications",
+    "focus mode",
+    "quiet mode",
+    "priority mode"
+   ],
+   "what": "Silences calls and notifications except the ones you allow.",
+   "where": "quick settings tile, Settings, Sound",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "battery_saver",
+   "name": "Battery saver",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "power saving",
+    "power saver",
+    "low power mode",
+    "battery mode",
+    "save battery"
+   ],
+   "what": "Reduces background work to make the battery last longer; it can slow animations and background apps.",
+   "where": "quick settings tile, Settings, Battery",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "brightness",
+   "name": "Brightness",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "screen brightness",
+    "display brightness",
+    "dim the screen",
+    "make it brighter",
+    "screen light"
+   ],
+   "what": "Backlight level of the screen.",
+   "where": "slider at the top of quick settings",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "dark_theme",
+   "name": "Dark theme",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "dark mode",
+    "night mode",
+    "light theme",
+    "dark appearance",
+    "black theme"
+   ],
+   "what": "System colour mode, light or dark.",
+   "where": "Settings, Display",
+   "tools": [
+    {
+     "say": "open settings",
+     "tool": "app_open",
+     "args": {
+      "app": "Settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "split_screen",
+   "name": "Split screen",
+   "kind": "action",
+   "core": false,
+   "synonyms": [
+    "multi window",
+    "two apps at once",
+    "side by side",
+    "multi-window",
+    "dual apps"
+   ],
+   "what": "Two apps on screen at the same time, one above the other.",
+   "where": "Recents, tap an app icon, Split screen",
+   "tools": [
+    {
+     "say": "show recent apps",
+     "tool": "device_nav",
+     "args": {
+      "target": "recents"
+     }
+    }
+   ]
+  },
+  {
+   "id": "widgets",
+   "name": "Widgets",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "home widgets",
+    "clock widget",
+    "weather widget",
+    "widget panel",
+    "app widgets"
+   ],
+   "what": "Small live panels on the home screen, like weather or a clock.",
+   "where": "long press an empty spot on the home screen",
+   "tools": [
+    {
+     "say": "go home",
+     "tool": "device_nav",
+     "args": {
+      "target": "home"
+     }
+    }
+   ]
+  },
+  {
+   "id": "app_info",
+   "name": "App info",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "application info",
+    "app details",
+    "app settings",
+    "app permissions",
+    "manage app",
+    "app page"
+   ],
+   "what": "Settings page of one app: storage, permissions, battery, notifications, Force stop and Uninstall.",
+   "where": "long press the app icon, App info",
+   "tools": [
+    {
+     "say": "open settings",
+     "tool": "app_open",
+     "args": {
+      "app": "Settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "force_stop",
+   "name": "Force stop",
+   "kind": "action",
+   "core": false,
+   "synonyms": [
+    "kill app",
+    "end app",
+    "stop the app",
+    "close app completely",
+    "quit app"
+   ],
+   "what": "Ends an app and everything it runs in the background.",
+   "where": "App info, Force stop",
+   "tools": [
+    {
+     "say": "close Instagram",
+     "tool": "app_quit",
+     "args": {
+      "app": "Instagram"
+     }
+    }
+   ]
+  },
+  {
+   "id": "permissions",
+   "name": "Permissions",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "app permissions",
+    "allow access",
+    "microphone permission",
+    "camera permission",
+    "privacy permissions",
+    "permission manager"
+   ],
+   "what": "Which apps may use the camera, microphone, location, contacts and other private data.",
+   "where": "Settings, Privacy, Permission manager",
+   "tools": [
+    {
+     "say": "open settings",
+     "tool": "app_open",
+     "args": {
+      "app": "Settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "accessibility_settings",
+   "name": "Accessibility settings",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "accessibility service",
+    "accessibility permission",
+    "a11y settings",
+    "installed services",
+    "accessibility shortcut"
+   ],
+   "what": "Where an accessibility service such as NightFoll is turned on.",
+   "where": "Settings, Accessibility, Installed apps",
+   "tools": [
+    {
+     "say": "open settings",
+     "tool": "app_open",
+     "args": {
+      "app": "Settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "developer_options",
+   "name": "Developer options",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "developer mode",
+    "dev options",
+    "usb debugging",
+    "adb debugging",
+    "wireless debugging",
+    "debugging"
+   ],
+   "what": "Hidden settings for USB and wireless debugging, turned on by tapping Build number seven times.",
+   "where": "Settings, System, Developer options",
+   "tools": [
+    {
+     "say": "open settings",
+     "tool": "app_open",
+     "args": {
+      "app": "Settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "location",
+   "name": "Location",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "gps",
+    "location services",
+    "where am i",
+    "find my phone location",
+    "location access"
+   ],
+   "what": "Lets apps know where the phone is.",
+   "where": "quick settings tile, Settings, Location",
+   "tools": [
+    {
+     "say": "open quick settings",
+     "tool": "device_nav",
+     "args": {
+      "target": "quick_settings"
+     }
+    }
+   ]
+  },
+  {
+   "id": "play_store",
+   "name": "Play Store",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "google play",
+    "app store",
+    "playstore",
+    "play",
+    "install apps"
+   ],
+   "what": "Store for installing and updating apps.",
+   "where": "Play Store icon",
+   "tools": [
+    {
+     "say": "open the Play Store",
+     "tool": "app_open",
+     "args": {
+      "app": "Play Store"
+     }
+    }
+   ]
+  },
+  {
+   "id": "camera",
+   "name": "Camera",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "camera app",
+    "take a photo",
+    "take a picture",
+    "selfie",
+    "video recording",
+    "click a photo"
+   ],
+   "what": "Takes photos and video.",
+   "where": "Camera icon, double press Power on many phones",
+   "tools": [
+    {
+     "say": "open the camera",
+     "tool": "app_open",
+     "args": {
+      "app": "Camera"
+     }
+    }
+   ]
+  },
+  {
+   "id": "photos",
+   "name": "Photos",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "gallery",
+    "pictures",
+    "photo gallery",
+    "google photos",
+    "my photos",
+    "images"
+   ],
+   "what": "Your photos and videos.",
+   "where": "Photos or Gallery icon",
+   "tools": [
+    {
+     "say": "open Photos",
+     "tool": "app_open",
+     "args": {
+      "app": "Photos"
+     }
+    }
+   ]
+  },
+  {
+   "id": "clock",
+   "name": "Clock",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "alarm",
+    "timer",
+    "stopwatch",
+    "world clock",
+    "alarm clock"
+   ],
+   "what": "Alarms, timers and stopwatch.",
+   "where": "Clock icon",
+   "tools": [
+    {
+     "say": "open the clock",
+     "tool": "app_open",
+     "args": {
+      "app": "Clock"
+     }
+    }
+   ]
+  },
+  {
+   "id": "messages",
+   "name": "Messages",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "sms",
+    "text messages",
+    "texts",
+    "messaging app",
+    "rcs chat"
+   ],
+   "what": "The phone's text message app.",
+   "where": "Messages icon",
+   "tools": [
+    {
+     "say": "open messages",
+     "tool": "app_open",
+     "args": {
+      "app": "Messages"
+     }
+    }
+   ]
+  },
+  {
+   "id": "phone_app",
+   "name": "Phone",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "dialer",
+    "calls",
+    "call log",
+    "make a call",
+    "keypad dialer"
+   ],
+   "what": "Dial numbers and see recent calls. Calling is a spoken-yes action.",
+   "where": "Phone icon",
+   "tools": [
+    {
+     "say": "open the phone app",
+     "tool": "app_open",
+     "args": {
+      "app": "Phone"
+     }
+    }
+   ]
+  },
+  {
+   "id": "contacts",
+   "name": "Contacts",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "address book",
+    "people",
+    "phonebook",
+    "phone book",
+    "saved numbers"
+   ],
+   "what": "Saved people and numbers.",
+   "where": "Contacts icon",
+   "tools": [
+    {
+     "say": "open contacts",
+     "tool": "app_open",
+     "args": {
+      "app": "Contacts"
+     }
+    }
+   ]
+  },
+  {
+   "id": "files",
+   "name": "Files",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "file manager",
+    "downloads",
+    "my files",
+    "documents folder",
+    "storage browser"
+   ],
+   "what": "Browse downloads, documents and storage.",
+   "where": "Files icon",
+   "tools": [
+    {
+     "say": "open files",
+     "tool": "app_open",
+     "args": {
+      "app": "Files"
+     }
+    }
+   ]
+  },
+  {
+   "id": "copy_paste",
+   "name": "Copy and paste",
+   "kind": "action",
+   "core": false,
+   "synonyms": [
+    "clipboard",
+    "paste text",
+    "copy text",
+    "select text",
+    "long press text"
+   ],
+   "what": "Long press text to select it, then Copy or Paste from the small bar above it.",
+   "where": "long press a word",
+   "tools": [
+    {
+     "say": "long press at a spot",
+     "tool": "ui_click",
+     "args": {
+      "x": 540,
+      "y": 900,
+      "hold_ms": 800
+     }
+    }
+   ]
+  },
+  {
+   "id": "screen_timeout",
+   "name": "Screen timeout",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "sleep timer",
+    "display timeout",
+    "screen off time",
+    "keep screen on",
+    "auto lock"
+   ],
+   "what": "How long the screen stays on without touch; short values interrupt a long feed session.",
+   "where": "Settings, Display, Screen timeout",
+   "tools": [
+    {
+     "say": "open settings",
+     "tool": "app_open",
+     "args": {
+      "app": "Settings"
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -150,7 +150,7 @@ impl Default for PlannerConfig {
             exclude_tools: Vec::new(),
             recent_actions: 5,
             prompt_version: 3,
-            os_knowledge: false,
+            os_knowledge: true,
         }
     }
 }
@@ -1191,6 +1191,13 @@ mod tests {
     #[test]
     fn defaults_validate() {
         Config::default().validate().unwrap();
+    }
+
+    #[test]
+    fn os_knowledge_is_on_by_default_and_can_be_turned_off() {
+        assert!(Config::default().planner.os_knowledge);
+        let c = Config::from_toml("[planner]\nos_knowledge = false\n", "t").unwrap();
+        assert!(!c.planner.os_knowledge);
     }
 
     #[test]

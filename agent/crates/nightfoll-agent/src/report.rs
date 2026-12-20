@@ -204,6 +204,26 @@ pub struct PerceptionInfo {
     pub reads: u32,
 }
 
+/// How one `screen:` ref of a pointer call was resolved (see `docs/design/pointer-grounding.md`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PointerResolution {
+    /// Tool the ref was on (`ui_drag`, `ui_scroll`, `ui_move`, `ui_click`).
+    pub tool: String,
+    /// The ref as the planner wrote it, `screen:` plus the description.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// What the point is for: `drag_start`, `drag_end`, `scroll_area`, `hover_target`, `click`.
+    pub role: String,
+    /// The screen point it resolved to, when it did.
+    pub point: Option<(i64, i64)>,
+    /// `grounder`, `ax` (an accessibility ref from the screen) or `unresolved`.
+    pub source: String,
+    /// Why it was not resolved, when it was not.
+    pub why: Option<String>,
+    /// Time spent on this ref (the grounder call or the element match), milliseconds.
+    pub ms: f64,
+}
+
 /// What an app skill did for one request. Intent, rule, counts and timings only: never the text
 /// that was typed, a name or a message.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -270,6 +290,8 @@ pub struct RequestReport {
     pub history: Option<HistoryInfo>,
     /// App skill details; `None` when no skill ran.
     pub skill: Option<SkillInfo>,
+    /// Resolutions of `screen:` refs, one per ref, in call order.
+    pub pointer: Vec<PointerResolution>,
 }
 
 impl RequestReport {
@@ -295,6 +317,7 @@ impl RequestReport {
             perception: None,
             history: None,
             skill: None,
+            pointer: Vec::new(),
         }
     }
 
@@ -336,6 +359,12 @@ impl RequestReport {
                 if c.dry_run { " (dry run)" } else { "" },
                 c.summary,
                 c.ms
+            ));
+        }
+        for p in &self.pointer {
+            out.push_str(&format!(
+                "  pointer {} {} {:?} via {} {:?}  ({:.1} ms)\n",
+                p.tool, p.role, p.point, p.source, p.reference, p.ms
             ));
         }
         for r in &self.refusals {

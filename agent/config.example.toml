@@ -15,6 +15,7 @@ connect_timeout_ms = 3000   # fail fast when the laptop is off
 retries = 2                 # connect errors, HTTP 429 and 5xx; not timeouts
 retry_backoff_ms = 250      # doubles per attempt, capped at 2 s
 health_timeout_ms = 3000
+os_knowledge = true         # add the OS terms section (Dock, Trash, Start, shortcuts) to the system prompt
 
 [grounder]
 base_url = "http://192.168.1.20:8081"   # llama.cpp: Holo-3.1-4B

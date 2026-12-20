@@ -1,0 +1,224 @@
+{
+ "processed": "~/nightfoll-data/processed/newaction",
+ "t2t_root": "~/nightfoll-data/nat2t_mac",
+ "seed": 0,
+ "leak_bits": 6,
+ "near_group_bits": 2,
+ "eval_hash_files": [
+  "~/nightfoll-data/eval_hashes_ext.jsonl",
+  "~/nightfoll-data/eval_hashes.jsonl",
+  "~/nightfoll-data/guirilla_test_hashes.jsonl",
+  "~/nightfoll-data/eval_hashes_zoom.jsonl"
+ ],
+ "v2_train": "~/nightfoll-data/mixes/ground_v2/train.jsonl",
+ "v2_val": "~/nightfoll-data/mixes/ground_v2/val.jsonl",
+ "min_drag_px": 20,
+ "max_cjk_frac": 0.2,
+ "max_instruction_chars": 260,
+ "max_per_image": {
+  "dragon": 2,
+  "guidrag": 2,
+  "default": 3
+ },
+ "tol": {
+  "drag": [
+   8,
+   0.01
+  ],
+  "hover": [
+   10,
+   0.015
+  ],
+  "scroll": [
+   20,
+   0.08
+  ]
+ },
+ "roles": {
+  "drag_start": "Start point of the drag: ",
+  "drag_end": "End point of the drag: ",
+  "scroll": "Scroll area: ",
+  "hover": "Hover target: "
+ },
+ "sources": {
+  "dragon": {
+   "file": "dragon_na.jsonl",
+   "tools": [
+    "ui_drag"
+   ]
+  },
+  "guidrag": {
+   "file": "guidrag_na.jsonl",
+   "tools": [
+    "ui_drag"
+   ]
+  },
+  "agentnet": {
+   "file": "agentnet_na.jsonl",
+   "tools": [
+    "ui_drag",
+    "ui_scroll",
+    "ui_move"
+   ],
+   "split_platform": true
+  },
+  "t2t": {
+   "file": "@t2t",
+   "tools": [
+    "ui_drag",
+    "ui_scroll",
+    "ui_move"
+   ],
+   "restricted": true
+  },
+  "webchain": {
+   "file": "webchain_na.jsonl",
+   "tools": [
+    "ui_move",
+    "ui_drag"
+   ],
+   "drag_start_only": true
+  },
+  "molmoweb": {
+   "file": "molmoweb_na.jsonl",
+   "tools": [
+    "ui_scroll"
+   ],
+   "generated_instruction": true
+  },
+  "guiact": {
+   "file": "guiact_na.jsonl",
+   "tools": [],
+   "why_out": "instruction is the web task question, not a description of the hover or selection target"
+  },
+  "videocua": {
+   "file": "videocua_na.jsonl",
+   "tools": [],
+   "why_out": "instruction is the whole task; moves are cursor transits, drags have no target text"
+  },
+  "odyssey": {
+   "file": "odyssey_na.jsonl",
+   "tools": [],
+   "why_out": "android swipes and long presses, reserved for the android workstream"
+  },
+  "screendrag": {
+   "file": "screendrag_na.jsonl",
+   "tools": [],
+   "eval_only": true,
+   "why_out": "licence unstated, path-shape calibration only"
+  }
+ },
+ "drag_fit": "drag|select|highlight|slid|slider|resize|reorder|drop|move the|pull|swipe|rotate|crop|scrub",
+ "scroll_fit": "scroll|swipe|wheel|move the mouse|pane|list|panel|page|content|section",
+ "hover_fit": "hover|move the (mouse|cursor|pointer)|mouse over|point at|slide in|tooltip|menu|cursor|over the",
+ "quota_tasks": {
+  "comment": "tasks per (source or source_platform) and action; tier 1 is the fallback run, tier 2 is added on top for the main run. A drag task gives 2 grounding samples (start, end), scroll and hover 1.",
+  "ui_drag": {
+   "agentnet_macos": [
+    400,
+    250
+   ],
+   "agentnet_windows": [
+    200,
+    150
+   ],
+   "t2t": [
+    200,
+    150
+   ],
+   "dragon": [
+    300,
+    250
+   ],
+   "guidrag": [
+    250,
+    200
+   ],
+   "webchain": [
+    50,
+    40
+   ]
+  },
+  "ui_scroll": {
+   "agentnet_macos": [
+    500,
+    350
+   ],
+   "agentnet_windows": [
+    250,
+    250
+   ],
+   "t2t": [
+    250,
+    200
+   ],
+   "molmoweb": [
+    0,
+    250
+   ]
+  },
+  "ui_move": {
+   "t2t": [
+    150,
+    100
+   ],
+   "agentnet_windows": [
+    120,
+    100
+   ],
+   "agentnet_macos": [
+    7,
+    0
+   ],
+   "webchain": [
+    100,
+    100
+   ]
+  }
+ },
+ "eval_tasks": {
+  "comment": "tasks per split, action and source_platform for the held-out sets (never trained, never used for selection): test is the final report, val is the supervisor's selection set",
+  "test": {
+   "ui_drag": {
+    "dragon": 70,
+    "guidrag": 50,
+    "agentnet_macos": 50,
+    "agentnet_windows": 30,
+    "t2t": 30,
+    "webchain": 10
+   },
+   "ui_scroll": {
+    "agentnet_macos": 60,
+    "agentnet_windows": 40,
+    "t2t": 40,
+    "molmoweb": 30
+   },
+   "ui_move": {
+    "t2t": 40,
+    "agentnet_windows": 25,
+    "webchain": 30
+   }
+  },
+  "val": {
+   "ui_drag": {
+    "dragon": 25,
+    "guidrag": 15,
+    "agentnet_macos": 25,
+    "agentnet_windows": 15,
+    "t2t": 15,
+    "webchain": 5
+   },
+   "ui_scroll": {
+    "agentnet_macos": 25,
+    "agentnet_windows": 15,
+    "t2t": 15,
+    "molmoweb": 15
+   },
+   "ui_move": {
+    "t2t": 15,
+    "agentnet_windows": 10,
+    "webchain": 15
+   }
+  }
+ }
+}

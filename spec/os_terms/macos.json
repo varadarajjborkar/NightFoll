@@ -59,7 +59,7 @@
     "the dog",
     "doc"
    ],
-   "brief": "App-icon strip at a screen edge (bottom by default); folders and the Trash sit at its end. dock_list, dock_add or dock_remove app. Its icons are plain apps: app_open."
+   "brief": "App-icon strip at a screen edge (bottom by default); folders and the Trash sit at its end. dock_list, dock_add or dock_remove app. To hide or show it: ui_key cmd+option+d (not app_hide). Its icons are plain apps: app_open."
   },
   {
    "id": "trash",
@@ -233,7 +233,7 @@
     ],
     "defer": true
    },
-   "brief": "Two-toggle icon at the right of the menu bar: Wi-Fi, Bluetooth, AirDrop, Focus, Display, Sound. system_toggle (wifi, bluetooth, do_not_disturb), audio_ and display_ tools."
+   "brief": "Not an app: click the two-toggle icon at the right of the menu bar: Wi-Fi, Bluetooth, AirDrop, Focus, Display, Sound. system_toggle (wifi, bluetooth, do_not_disturb), audio_ and display_ tools."
   },
   {
    "id": "notification_center",
@@ -329,7 +329,7 @@
      }
     ]
    },
-   "brief": "cmd+space opens search for apps, files, the web and sums; then ui_type and return. file_search finds files."
+   "brief": "Not an app: ui_key cmd+space opens search for apps, files, the web and sums; then ui_type and return. file_search finds files."
   },
   {
    "id": "finder",
@@ -499,7 +499,7 @@
    "id": "window_buttons",
    "name": "Window buttons",
    "kind": "part",
-   "core": true,
+   "core": false,
    "synonyms": [
     "traffic lights",
     "red yellow green",
@@ -554,7 +554,7 @@
      "does": "full screen"
     }
    ],
-   "brief": "Red closes the window and the app keeps running (window_close), yellow minimizes (window_minimize), green full screen or zoom (window_maximize). app_quit or cmd+q quits."
+   "brief": "Only for a request about the window itself: red closes it (window_close), yellow minimizes (window_minimize), green full screen or zoom (window_maximize). If the request says tab, it is browser_tab_close; closing an app by name is app_quit."
   },
   {
    "id": "system_settings",
@@ -594,7 +594,7 @@
     }
    ],
    "app": "System Settings",
-   "brief": "The settings app, once System Preferences: settings_open pane=<id>."
+   "brief": "The settings app, once System Preferences. Asking for the app alone is app_open System Settings, never a question; use settings_open pane=<id> when a setting is named."
   },
   {
    "id": "app_switcher",
@@ -677,7 +677,7 @@
      "does": "toggle full screen"
     }
    ],
-   "brief": "Own Space with the menu bar hidden: ctrl+cmd+f toggles. window_maximize only zooms."
+   "brief": "Own Space with the menu bar hidden: ui_key ctrl+cmd+f toggles it; window_maximize only zooms."
   },
   {
    "id": "desktop",

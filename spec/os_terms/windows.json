@@ -314,7 +314,7 @@
      }
     ]
    },
-   "brief": "Panel from the network, volume and battery icons (win+a): Wi-Fi, Bluetooth, Airplane, Night light, sliders. system_toggle (wifi, bluetooth, airplane_mode, do_not_disturb)."
+   "brief": "Not an app: ui_key win+a opens this panel from the network, volume and battery icons: Wi-Fi, Bluetooth, Airplane, Night light, sliders. system_toggle (wifi, bluetooth, airplane_mode, do_not_disturb)."
   },
   {
    "id": "notification_center",
@@ -357,7 +357,7 @@
      "does": "notifications and calendar (Windows 11)"
     }
    ],
-   "brief": "Clock at the right of the taskbar (win+n): notifications and calendar. Windows 10: the Action Center icon (win+a)."
+   "brief": "Not an app: ui_key win+n opens it (the clock at the right of the taskbar): notifications and calendar. Windows 10: the Action Center icon (win+a)."
   },
   {
    "id": "system_tray",
@@ -449,7 +449,7 @@
      }
     ]
    },
-   "brief": "Overview of windows and virtual desktops: win+tab. win+ctrl+d adds a desktop, win+ctrl+left and right switch."
+   "brief": "Not an app: ui_key win+tab shows all windows and virtual desktops. win+ctrl+d adds a desktop, win+ctrl+left and right switch."
   },
   {
    "id": "settings_app",
@@ -498,7 +498,7 @@
     }
    ],
    "app": "Settings",
-   "brief": "The Settings app (win+i): settings_open pane=<id>."
+   "brief": "The Settings app (win+i). Asking for the app alone is app_open Settings, never a question; use settings_open pane=<id> when a setting is named."
   },
   {
    "id": "task_manager",
@@ -565,7 +565,7 @@
    "id": "window_buttons",
    "name": "Window buttons",
    "kind": "part",
-   "core": true,
+   "core": false,
    "synonyms": [
     "title bar buttons",
     "minimize maximize close",
@@ -613,7 +613,7 @@
      "does": "minimize all"
     }
    ],
-   "brief": "Minimize, maximize (hover for Snap layouts) and close at a window's top right. alt+f4 closes; window_close, window_minimize, window_maximize."
+   "brief": "Only for a request about the window itself: minimize, maximize (hover for Snap layouts) and close at its top right (window_close, window_minimize, window_maximize). If the request says tab, it is browser_tab_close; closing an app by name is app_quit."
   },
   {
    "id": "snap_layouts",
@@ -686,7 +686,7 @@
      "does": "move to the monitor on the left"
     }
    ],
-   "brief": "Windows side by side: win+left, win+right, win+z (layouts). window_move_to_display moves to another monitor."
+   "brief": "Windows side by side with ui_key: win+left, win+right, win+z (layouts). window_move_to_display moves to another monitor."
   },
   {
    "id": "alt_tab",

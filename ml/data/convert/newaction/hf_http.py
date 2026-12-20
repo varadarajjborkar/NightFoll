@@ -22,6 +22,8 @@ def _headers(extra: dict | None = None) -> dict:
     p = os.environ.get("HF_TOKEN_FILE")
     if p and os.path.exists(p):
         h["Authorization"] = "Bearer " + open(p).read().strip()
+    elif os.environ.get("HF_TOKEN"):
+        h["Authorization"] = "Bearer " + os.environ["HF_TOKEN"].strip()
     return h
 
 
