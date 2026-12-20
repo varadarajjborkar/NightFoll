@@ -9,7 +9,10 @@
 
 use super::*;
 use crate::report::PointerResolution;
-use nf_screen::{match_target, parse_target, Element, Pick};
+use nf_screen::{
+    centre, check_grounded, describe as describe_request, describe_area, is_vague, label_fit,
+    match_target, off_capture, parse_target, vet_point, Check, Element, Pick, Vet,
+};
 use serde_json::Value;
 
 const PREFIX: &str = "screen:";
@@ -206,6 +209,186 @@ fn find_slots(calls: &[ToolCall]) -> Result<Vec<Slot>, String> {
     Ok(out)
 }
 
+/// Replace a `screen:` description that names nothing (`screen:#1`, `screen:ok`, `screen:it`)
+/// by the target taken from the request, or drop it (a scroll then uses the window in front)
+/// or ask. The grounder is never sent a description it cannot use.
+fn fix_vague(calls: &mut [ToolCall], request: &str) -> Result<usize, String> {
+    let mut n = 0;
+    for c in calls.iter_mut() {
+        let tool = c.name.clone();
+        for key in REF_KEYS {
+            if role_of(&tool, key).is_none() {
+                continue;
+            }
+            let Some(raw) = c.arguments.get(key).and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(d) = description(raw) else {
+                continue;
+            };
+            if !is_vague(d) {
+                continue;
+            }
+            let better = if tool == "ui_scroll" {
+                describe_area(request)
+            } else {
+                describe_request(request)
+            };
+            let Some(args) = c.arguments.as_object_mut() else {
+                continue;
+            };
+            match better {
+                Some(b) => {
+                    args.insert(key.to_string(), Value::String(format!("{PREFIX}{b}")));
+                }
+                None if tool == "ui_scroll" => {
+                    args.remove(key);
+                }
+                None => return Err("I am not sure what to point at. What is it called?".into()),
+            }
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// The coordinate pairs a pointer call can carry, with the ref key that would replace each.
+fn coord_slots(tool: &str) -> &'static [(&'static str, &'static str, &'static str, Role)] {
+    match tool {
+        "ui_click" => &[("ref", "x", "y", Role::Click)],
+        "ui_move" => &[("ref", "x", "y", Role::HoverTarget)],
+        "ui_scroll" => &[("ref", "x", "y", Role::ScrollArea)],
+        "ui_drag" => &[
+            ("from_ref", "from_x", "from_y", Role::DragStart),
+            ("to_ref", "to_x", "to_y", Role::DragEnd),
+        ],
+        _ => &[],
+    }
+}
+
+/// The planner never sees frames, so raw `x`,`y` in its pointer calls are guesses (demo logs of
+/// 2026-12-20). Each pair is kept only when the user said the numbers, snapped to the element it
+/// falls in when the planner was shown that element and its label fits the request, and
+/// otherwise replaced by `screen:<what the user named>` for the resolver (or dropped for a scroll
+/// that named nothing). With nothing to look for the answer is a question, never a click.
+pub(super) fn vet_planner_points(
+    calls: &mut [ToolCall],
+    request: &str,
+    shown: &[Element],
+    rep: &mut RequestReport,
+) -> Result<usize, String> {
+    let mut n = 0;
+    for c in calls.iter_mut() {
+        let tool = c.name.clone();
+        for &(ref_key, xk, yk, role) in coord_slots(&tool) {
+            let Some(args) = c.arguments.as_object_mut() else {
+                continue;
+            };
+            let (Some(x), Some(y)) = (
+                args.get(xk).and_then(Value::as_f64),
+                args.get(yk).and_then(Value::as_f64),
+            ) else {
+                continue;
+            };
+            if args.get(ref_key).is_some_and(|r| r.is_string()) {
+                continue;
+            }
+            let verdict = vet_point(&tool, request, x, y, shown);
+            let (check, desc) = match &verdict {
+                Vet::Keep => ("kept", String::new()),
+                Vet::Snap(r) => ("snap", r.clone()),
+                Vet::Describe(d) => ("describe", d.clone()),
+                Vet::Drop => ("drop", String::new()),
+                Vet::Ask => ("ask", String::new()),
+            };
+            rep.pointer.push(PointerResolution {
+                tool: tool.clone(),
+                reference: desc,
+                role: role.name().to_string(),
+                point: Some((x.round() as i64, y.round() as i64)),
+                source: "planner_guard".into(),
+                why: None,
+                ms: 0.0,
+                check: Some(check.into()),
+                distance: None,
+                verify_ms: 0.0,
+            });
+            tracing::info!(target: "nf_pointer", tool = %tool, check, "planner coordinates vetted");
+            match verdict {
+                Vet::Keep => {}
+                Vet::Snap(r) => {
+                    args.remove(xk);
+                    args.remove(yk);
+                    args.insert(ref_key.to_string(), Value::String(r));
+                    n += 1;
+                }
+                Vet::Describe(d) => {
+                    args.remove(xk);
+                    args.remove(yk);
+                    args.insert(ref_key.to_string(), Value::String(format!("{PREFIX}{d}")));
+                    n += 1;
+                }
+                Vet::Drop => {
+                    args.remove(xk);
+                    args.remove(yk);
+                    n += 1;
+                }
+                Vet::Ask => {
+                    return Err(
+                        "I am not sure where to point. Which one do you mean? Say its name.".into(),
+                    );
+                }
+            }
+        }
+    }
+    Ok(n)
+}
+
+/// What the grounder was asked and what it is for.
+pub(super) struct Query<'a> {
+    pub request: &'a str,
+    pub tool: &'a str,
+    pub role: Role,
+    pub desc: &'a str,
+    pub instruction: &'a str,
+}
+
+/// A grounded and checked point.
+pub(super) struct Located {
+    pub grounded: Grounded,
+    pub screen: (f64, f64),
+    /// `ax`, `zoom` or `off`.
+    pub check: &'static str,
+    pub distance: Option<f64>,
+    pub verify_ms: f64,
+}
+
+/// Why no point came out: `Unsure` carries the question for the user (nothing is clicked),
+/// `Failed` the reason a model or the capture did not answer.
+pub(super) enum Miss {
+    Unsure(String),
+    Failed(String),
+}
+
+#[derive(Default)]
+struct Trail {
+    first_px: Option<(f64, f64)>,
+    first_screen: Option<(f64, f64)>,
+    second_screen: Option<(f64, f64)>,
+    distance: Option<f64>,
+    confirmed: Option<String>,
+    chosen: Option<(f64, f64)>,
+    reason: String,
+    ground_ms: f64,
+    verify_ms: f64,
+    image_px: (u32, u32),
+    conf: Option<f64>,
+}
+
+fn unsure(desc: &str) -> String {
+    format!("I am not sure which one is \"{desc}\". Can you tell me more, or where it is?")
+}
+
 /// What a ref became.
 enum Found {
     /// An accessibility ref of the window.
@@ -256,12 +439,192 @@ pub(super) fn said(notes: &[Note], call: &ToolCall) -> Option<String> {
         .map(|(_, d)| d.clone())
 }
 
-fn center(e: &Element) -> Option<(f64, f64)> {
-    e.frame
-        .map(|(x, y, w, h)| (x as f64 + w as f64 / 2.0, y as f64 + h as f64 / 2.0))
-}
-
 impl Agent {
+    /// Ground `q` on `shot` and check the point before anything clicks it. Order of trust: an
+    /// accessibility element under the point whose label fits the description confirms it (no
+    /// extra model call, and the click moves to the element centre); otherwise a second grounder
+    /// pass on a crop must land within `[pointer] agree` of the first, else the answer is a
+    /// question. A window on another display than the capture is a question too. Writes a debug
+    /// record when `[pointer] record` is on.
+    pub(super) async fn locate(
+        &self,
+        shot: &Shot,
+        trace: &Trace,
+        q: &Query<'_>,
+        els: &[Element],
+    ) -> Result<Located, Miss> {
+        let mut trail = Trail::default();
+        let res = self.locate_inner(shot, trace, q, els, &mut trail).await;
+        if self.cfg.pointer.record {
+            self.record_pointing(shot, trace, q, els, &trail, &res);
+        }
+        res
+    }
+
+    async fn locate_inner(
+        &self,
+        shot: &Shot,
+        trace: &Trace,
+        q: &Query<'_>,
+        els: &[Element],
+        trail: &mut Trail,
+    ) -> Result<Located, Miss> {
+        let pc = &self.cfg.pointer;
+        if let Some(region) = shot.region() {
+            if !els.is_empty() && off_capture(els, region) {
+                trail.reason = "the attended window is on another display".into();
+                return Err(Miss::Unsure(
+                    "That window is on another display than the one I can see. Can you bring it to the main screen?".into(),
+                ));
+            }
+        }
+        let t = Instant::now();
+        let (g, w, h) = self
+            .ground_in(shot, trace, q.instruction)
+            .await
+            .map_err(|e| {
+                trail.reason = e.clone();
+                Miss::Failed(e)
+            })?;
+        let ground_ms = t.elapsed().as_secs_f64() * 1000.0;
+        trail.ground_ms = ground_ms;
+        trail.image_px = (w, h);
+        let (px, py) = (g.point.x, g.point.y);
+        trail.first_px = Some((px, py));
+        let inside = px.is_finite()
+            && py.is_finite()
+            && (0.0..=f64::from(w)).contains(&px)
+            && (0.0..=f64::from(h)).contains(&py);
+        if !inside {
+            trail.reason = format!("the point {px:.0},{py:.0} is outside the {w}x{h} capture");
+            return Err(Miss::Failed(trail.reason.clone()));
+        }
+        let (x, y) = shot.to_screen(g.point);
+        trail.first_screen = Some((x, y));
+        trail.conf = g.confidence;
+        let mut out = Located {
+            grounded: g,
+            screen: (x, y),
+            check: "off",
+            distance: None,
+            verify_ms: 0.0,
+        };
+        if !pc.verify {
+            trail.chosen = Some(out.screen);
+            return Ok(out);
+        }
+        if let Check::Confirmed(r) = check_grounded(q.desc, x, y, els) {
+            trail.confirmed = Some(r.clone());
+            out.check = "ax";
+            let at = els.iter().find(|e| e.r#ref == r).and_then(centre);
+            if let (true, Some((cx, cy))) = (q.role.may_use_element(), at) {
+                out.screen = (cx.round(), cy.round());
+            }
+            trail.chosen = Some(out.screen);
+            return Ok(out);
+        }
+        // Second pass or not, a first pass the model itself was not sure of is not a click.
+        if let Some(c) = out.grounded.confidence {
+            if pc.min_conf > 0.0 && c < f64::from(pc.min_conf) {
+                trail.reason = format!(
+                    "the grounder was not sure of the point (confidence {c:.2}, minimum {:.2})",
+                    pc.min_conf
+                );
+                return Err(Miss::Unsure(unsure(q.desc)));
+            }
+        }
+        let t = Instant::now();
+        let first = out.grounded.point;
+        let v = self
+            .grounder
+            .verify_encoded(&shot.bytes, q.instruction, first, pc.agree)
+            .await
+            .map_err(|e| {
+                trail.reason = format!("the second pass failed: {e}");
+                Miss::Failed(format!("The grounder check failed: {e}"))
+            })?;
+        out.verify_ms = t.elapsed().as_secs_f64() * 1000.0;
+        trail.verify_ms = out.verify_ms;
+        trail.distance = Some(v.distance);
+        trail.second_screen = Some(shot.to_screen(v.second));
+        out.distance = Some(v.distance);
+        if !v.agree {
+            trail.reason = format!(
+                "the two passes are {:.1} percent of the diagonal apart",
+                v.distance * 100.0
+            );
+            return Err(Miss::Unsure(unsure(q.desc)));
+        }
+        out.check = "zoom";
+        trail.chosen = Some(out.screen);
+        Ok(out)
+    }
+
+    fn record_pointing(
+        &self,
+        shot: &Shot,
+        trace: &Trace,
+        q: &Query<'_>,
+        els: &[Element],
+        t: &Trail,
+        res: &Result<Located, Miss>,
+    ) {
+        let Some(root) = pointrec::dir(&self.cfg.pointer.record_dir) else {
+            return;
+        };
+        let mut cands: Vec<(u32, &Element)> = els
+            .iter()
+            .map(|e| (label_fit(q.desc, e), e))
+            .filter(|(f, _)| *f > 0)
+            .collect();
+        cands.sort_by_key(|a| std::cmp::Reverse(a.0));
+        let candidates = cands
+            .iter()
+            .take(8)
+            .map(|(f, e)| {
+                json!({"ref": e.r#ref, "role": e.role, "label": e.label.chars().take(60).collect::<String>(),
+                       "frame": e.frame.map(|(x, y, w, h)| json!([x, y, w, h])), "fit": f})
+            })
+            .collect();
+        let decision = match res {
+            Ok(_) => "click",
+            Err(Miss::Unsure(_)) => "ask",
+            Err(Miss::Failed(_)) => "failed",
+        };
+        let image = nf_grounder::downscale_jpeg(&shot.bytes, self.cfg.pointer.record_max_side);
+        let tid = trace.id().to_string();
+        pointrec::save(
+            &root,
+            &pointrec::Rec {
+                trace: &tid,
+                request: q.request,
+                desc: q.desc,
+                instruction: q.instruction,
+                tool: q.tool,
+                role: q.role.name(),
+                image,
+                image_px: t.image_px,
+                region: shot.region(),
+                first_px: t.first_px,
+                first_screen: t.first_screen,
+                second_screen: t.second_screen,
+                distance: t.distance,
+                agree_limit: f64::from(self.cfg.pointer.agree),
+                min_conf: f64::from(self.cfg.pointer.min_conf),
+                conf: t.conf,
+                verify_on: self.cfg.pointer.verify,
+                confirmed: t.confirmed.clone(),
+                chosen: t.chosen,
+                decision,
+                reason: &t.reason,
+                ground_ms: t.ground_ms,
+                verify_ms: t.verify_ms,
+                candidates,
+            },
+            unix_now(),
+        );
+    }
+
     /// Replace every `screen:` ref of `calls` with a screen point (or an accessibility ref)
     /// before the plan reaches the safety gate. One capture serves all refs. `Err` carries the
     /// short question to ask the user; `calls` is then not to be run. Plans without a `screen:`
@@ -269,11 +632,13 @@ impl Agent {
     pub(super) async fn resolve_screen_refs(
         &self,
         calls: &mut [ToolCall],
+        request: &str,
         trace: &Trace,
         cancel: &CancelToken,
         rep: &mut RequestReport,
     ) -> Result<Vec<Note>, String> {
         let rewritten = describe_unknown_refs(calls);
+        let rewritten = rewritten + fix_vague(calls, request)?;
         if rewritten > 0 {
             tracing::info!(
                 target: "nf_pointer",
@@ -316,39 +681,45 @@ impl Agent {
                 source: source.to_string(),
                 why,
                 ms,
+                check: None,
+                distance: None,
+                verify_ms: 0.0,
             });
         };
         let mut found: Vec<Option<Found>> = slots.iter().map(|_| None).collect();
-        // 1. An element of the window that matches well: exact, and no grounder call.
-        if self.cfg.perception.enabled && slots.iter().any(|s| s.role.may_use_element()) {
-            let t = Instant::now();
-            let els = self
-                .px_elements(cancel, rep, Some(Duration::from_secs(10)))
+        // The elements of the window serve the exact match (step 1) and the check of a grounder
+        // point (step 2), so they are read once.
+        let els: Vec<Element> = if self.cfg.perception.enabled {
+            self.px_elements(cancel, rep, Some(Duration::from_secs(10)))
                 .await
-                .unwrap_or_default();
-            for (i, s) in slots.iter().enumerate() {
-                if !s.role.may_use_element() || els.is_empty() {
-                    continue;
-                }
-                let Some(target) = parse_target(&format!("click {}", s.desc), false) else {
-                    continue;
-                };
-                if let Pick::Ref { r#ref, .. } = match_target(&target, &els) {
-                    let at = els.iter().find(|e| e.r#ref == r#ref).and_then(center);
-                    log(
-                        rep,
-                        s,
-                        &calls[s.call].name,
-                        at,
-                        "ax",
-                        None,
-                        t.elapsed().as_secs_f64() * 1000.0,
-                    );
-                    found[i] = Some(Found::Element(r#ref));
-                }
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        // 1. An element of the window that matches well: exact, and no grounder call.
+        let t0 = Instant::now();
+        for (i, s) in slots.iter().enumerate() {
+            if !s.role.may_use_element() || els.is_empty() {
+                continue;
+            }
+            let Some(target) = parse_target(&format!("click {}", s.desc), false) else {
+                continue;
+            };
+            if let Pick::Ref { r#ref, .. } = match_target(&target, &els) {
+                let at = els.iter().find(|e| e.r#ref == r#ref).and_then(centre);
+                log(
+                    rep,
+                    s,
+                    &calls[s.call].name,
+                    at,
+                    "ax",
+                    None,
+                    t0.elapsed().as_secs_f64() * 1000.0,
+                );
+                found[i] = Some(Found::Element(r#ref));
             }
         }
-        // 2. The grounder, on one screenshot.
+        // 2. The grounder, on one screenshot, checked before use.
         let mut shot: Option<Shot> = None;
         for (i, s) in slots.iter().enumerate() {
             if found[i].is_some() {
@@ -367,7 +738,7 @@ impl Agent {
             }
             if shot.is_none() {
                 match self.capture_shot(trace, cancel).await {
-                    Ok(sh) => shot = Some(sh),
+                    Ok(sh) => shot = Some(self.shot_for_window(sh, &els, trace, cancel).await),
                     Err(why) => {
                         log(rep, s, &tool, None, "unresolved", Some(why), ms(t));
                         return Err(s.role.question(&s.desc));
@@ -378,27 +749,38 @@ impl Agent {
                 return Err(s.role.question(&s.desc));
             };
             let t = Instant::now();
-            match self
-                .ground_in(sh, trace, &s.role.instruction(&s.desc))
-                .await
-            {
-                Ok((g, w, h)) => {
-                    let (px, py) = (g.point.x, g.point.y);
-                    let inside = px.is_finite()
-                        && py.is_finite()
-                        && (0.0..=f64::from(w)).contains(&px)
-                        && (0.0..=f64::from(h)).contains(&py);
-                    if !inside {
-                        let why =
-                            format!("the point {px:.0},{py:.0} is outside the {w}x{h} capture");
-                        log(rep, s, &tool, None, "unresolved", Some(why), ms(t));
-                        return Err(s.role.question(&s.desc));
-                    }
-                    let (x, y) = sh.to_screen(g.point);
+            let instruction = s.role.instruction(&s.desc);
+            let q = Query {
+                request,
+                tool: &tool,
+                role: s.role,
+                desc: &s.desc,
+                instruction: &instruction,
+            };
+            match self.locate(sh, trace, &q, &els).await {
+                Ok(l) => {
+                    let (x, y) = l.screen;
                     log(rep, s, &tool, Some((x, y)), "grounder", None, ms(t));
+                    if let Some(p) = rep.pointer.last_mut() {
+                        p.check = Some(l.check.to_string());
+                        p.distance = l.distance;
+                        p.verify_ms = l.verify_ms;
+                    }
                     found[i] = Some(Found::Point(x, y));
                 }
-                Err(why) => {
+                Err(Miss::Unsure(question)) => {
+                    log(
+                        rep,
+                        s,
+                        &tool,
+                        None,
+                        "unresolved",
+                        Some(question.clone()),
+                        ms(t),
+                    );
+                    return Err(question);
+                }
+                Err(Miss::Failed(why)) => {
                     log(rep, s, &tool, None, "unresolved", Some(why), ms(t));
                     return Err(s.role.question(&s.desc));
                 }

@@ -236,8 +236,8 @@ mod tests {
     #[test]
     fn embedded_spec_loads() {
         let c = ToolCatalog::embedded();
-        assert_eq!(c.tools().len(), 52);
-        assert_eq!(c.version, "0.3.1");
+        assert_eq!(c.tools().len(), 56);
+        assert_eq!(c.version, "0.3.2");
         assert!(c.get("audio_change_volume").is_some());
         assert_eq!(c.get("system_lock").unwrap().risk, Risk::Confirm);
         assert!(c.get("nope").is_none());
@@ -321,10 +321,23 @@ mod tests {
     }
 
     #[test]
-    fn every_tool_supports_both_platforms() {
+    fn platform_lists_follow_the_spec() {
         let c = ToolCatalog::embedded();
         assert_eq!(c.for_platform(Platform::MacOs).count(), c.tools().len());
-        assert_eq!(c.for_platform(Platform::Windows).count(), c.tools().len());
+        // the menu and Control Center tools are macOS only
+        let mac_only = [
+            "menu_select",
+            "menu_list",
+            "menubar_click",
+            "control_center",
+        ];
+        assert_eq!(
+            c.for_platform(Platform::Windows).count(),
+            c.tools().len() - mac_only.len()
+        );
+        for n in mac_only {
+            assert!(!c.get(n).unwrap().supports(Platform::Windows), "{n}");
+        }
     }
 
     #[test]

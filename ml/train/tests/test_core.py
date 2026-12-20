@@ -10,7 +10,7 @@ from nf_train.toolcalls import ToolCall, calls_equal, load_spec, parse_tool_call
 
 
 def test_spec_loads_and_has_50_tools():
-    assert len(load_spec()["tools"]) == 52
+    assert len(load_spec()["tools"]) == 56
 
 
 def test_render_parse_roundtrip_xml():
@@ -142,7 +142,7 @@ def test_generator_is_deterministic_and_valid():
 def test_generator_covers_every_tool():
     seen = {c.name for e in nf_commands.generate(20000, seed=0) for c in e.calls}
     missing = set(tool_index()) - seen
-    assert missing == {"ui_click", "ui_scroll", "screen_capture", "ui_move", "ui_drag"}, missing  # fallback tools are used after ui_tree, the pointer tools come from nf_pointer
+    assert missing == {"ui_click", "ui_scroll", "screen_capture", "ui_move", "ui_drag", "menu_select", "menu_list", "menubar_click", "control_center"}, missing  # fallback tools are used after ui_tree, the pointer tools come from nf_pointer, the macOS GUI tools from ml/data/macos_gui
 
 
 def test_split_has_val_and_is_signature_based():

@@ -8,7 +8,7 @@ use nf_testkit::{
     test_platform, ArgsHook, MockExecutor, MockOpenAi, MockReply, MockState, MockWindow,
 };
 use nightfoll_agent::{Agent, AgentOptions, ExecutorChoice, RequestReport, Route};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -341,6 +341,8 @@ async fn every_way_the_user_asked_to_send_in_demo_v3_sends_the_draft() {
         "please send the message",
         "hit send",
         "send the text",
+        "How could you send this Messages?",
+        "Uh I asked, could you please send this Messages? Send it.",
     ] {
         let (mock, sent) = world(CHAT);
         let a = agent(mock, None, Answer::No, |_| {}).await;
@@ -510,4 +512,28 @@ async fn the_fast_path_is_untouched() {
     assert_eq!(r.route, Route::Fast);
     assert!(r.skill.is_none());
     assert!(!mock.calls().iter().any(|c| c.name == "ui_tree"));
+}
+
+#[tokio::test]
+async fn text_the_planner_typed_is_the_agents_own_draft() {
+    // Demo 22:14: the planner typed the text, then "Send it" asked [y/N] because the agent did
+    // not count it as its own. It sends after the countdown, with no question.
+    let planner = MockOpenAi::start().await;
+    planner.push(MockReply::ToolCalls(vec![(
+        "ui_type".into(),
+        json!({"text": "Hey there, this is from demo3"}),
+    )]));
+    let (mock, sent) = world(CHAT);
+    let a = agent(mock, Some(&planner), Answer::No, |_| {}).await;
+    let r = say(&a, "Yeah, at least he got to know what is his over here. It is contexting to you. Anyways, attention as well. Could you please type in here? Hey there, this is from demo3").await;
+    assert_eq!(r.route, Route::Planner, "{}", r.render());
+    assert!(sent.lock().unwrap().is_empty());
+    let r = say(&a, "Send it.").await;
+    assert_eq!(
+        *sent.lock().unwrap(),
+        ["Hey there, this is from demo3"],
+        "{}",
+        r.render()
+    );
+    assert_eq!(r.skill.unwrap().sends, ["auto"]);
 }

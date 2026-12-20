@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "request": "hover over the profile icon",
+  "target": "the profile icon",
+  "tool": "ui_click",
+  "role": "click",
+  "first": [
+    1010,
+    60
+  ],
+  "distance": 0.006,
+  "agree_limit": 0.03,
+  "verify": true,
+  "confirmed_ref": null,
+  "chosen": null,
+  "truth": [
+    1008,
+    62
+  ],
+  "should_ask": null
+}

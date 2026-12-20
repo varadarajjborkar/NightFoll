@@ -152,6 +152,7 @@ impl StreamAccumulator {
             ttft: self.first_token,
             elapsed: self.started.elapsed(),
             retries: 0,
+            token_logprobs: Vec::new(),
         }
     }
 }

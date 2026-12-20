@@ -1394,6 +1394,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-board"
+version = "0.1.0"
+dependencies = [
+ "image",
+]
+
+[[package]]
+name = "nf-chains"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "nf-core-types",
+ "nf-fuzzy",
+ "nf-screen",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "nf-config"
 version = "0.1.0"
 dependencies = [
@@ -1571,12 +1591,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-vocab"
+version = "0.1.0"
+dependencies = [
+ "nf-fuzzy",
+]
+
+[[package]]
 name = "nf-voice"
 version = "0.1.0"
 dependencies = [
  "cpal",
  "hound",
  "nf-lexicon",
+ "nf-vocab",
  "rubato",
  "serde_json",
  "sherpa-onnx",
@@ -1596,6 +1624,8 @@ dependencies = [
  "clap",
  "image",
  "nf-attention",
+ "nf-board",
+ "nf-chains",
  "nf-config",
  "nf-context",
  "nf-core-types",
@@ -1611,6 +1641,7 @@ dependencies = [
  "nf-screen",
  "nf-telemetry",
  "nf-testkit",
+ "nf-vocab",
  "nf-voice",
  "serde",
  "serde_json",

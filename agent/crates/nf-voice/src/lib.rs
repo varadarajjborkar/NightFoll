@@ -12,6 +12,7 @@ pub mod config;
 /// Error type of the crate.
 pub mod error;
 pub mod lexicon;
+pub mod save;
 pub mod session;
 /// Audio sources: the microphone and WAV files.
 pub mod source;
@@ -20,13 +21,14 @@ pub mod turn;
 /// Transcript and other public value types.
 pub mod types;
 pub mod vad;
+pub mod whisper;
 
 pub use config::{Mode, ModelPaths, VoiceConfig};
 pub use error::VoiceError;
 pub use lexicon::Lexicon;
 pub use session::{Session, VoiceEngine};
 pub use source::{TranscriptSource, TranscriptStream};
-pub use stt::WordSpan;
+pub use stt::{Hint, WordSpan};
 pub use types::Transcript;
 
 /// Sample rate every component works at.

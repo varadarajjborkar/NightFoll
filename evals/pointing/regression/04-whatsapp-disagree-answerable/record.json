@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "request": "click on WhatsApp",
+  "target": "WhatsApp",
+  "tool": "ui_click",
+  "role": "click",
+  "first": [
+    433,
+    854
+  ],
+  "distance": 0.09,
+  "agree_limit": 0.03,
+  "verify": true,
+  "confirmed_ref": null,
+  "chosen": null,
+  "truth": [
+    620,
+    880
+  ],
+  "should_ask": null
+}

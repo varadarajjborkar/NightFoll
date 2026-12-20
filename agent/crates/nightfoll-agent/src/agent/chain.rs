@@ -415,8 +415,18 @@ impl Agent {
                 t.words.clear();
                 t.stt_latency_ms = None;
             }
+            let before = self.chain_before(&CancelToken::default()).await;
             let sub = self.handle_one(t).await;
-            let failed = Self::step_failed(&sub);
+            let mut failed = Self::step_failed(&sub);
+            if !failed {
+                if let Some(line) = self
+                    .chain_after(before, &sub, &CancelToken::default())
+                    .await
+                {
+                    said.push(line);
+                    failed = true;
+                }
+            }
             let launched = sub.calls.iter().any(|c| {
                 matches!(
                     c.tool.as_str(),

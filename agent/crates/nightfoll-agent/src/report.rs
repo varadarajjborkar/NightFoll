@@ -222,6 +222,14 @@ pub struct PointerResolution {
     pub why: Option<String>,
     /// Time spent on this ref (the grounder call or the element match), milliseconds.
     pub ms: f64,
+    /// How the point was checked: `ax` (an element under it fits the description), `zoom` (a
+    /// second pass agreed), `off`, or for planner coordinates `snap`, `describe`, `drop`, `ask`,
+    /// `kept`.
+    pub check: Option<String>,
+    /// Distance between the two grounder passes as a share of the image diagonal.
+    pub distance: Option<f64>,
+    /// Time of the second pass, milliseconds (the latency the check adds).
+    pub verify_ms: f64,
 }
 
 /// What the attention view decided for one request. Counts and decisions only: never a window
@@ -387,8 +395,23 @@ impl RequestReport {
         }
         for p in &self.pointer {
             out.push_str(&format!(
-                "  pointer {} {} {:?} via {} {:?}  ({:.1} ms)\n",
-                p.tool, p.role, p.point, p.source, p.reference, p.ms
+                "  pointer {} {} {:?} via {} {:?}  ({:.1} ms){}{}{}\n",
+                p.tool,
+                p.role,
+                p.point,
+                p.source,
+                p.reference,
+                p.ms,
+                p.check
+                    .as_ref()
+                    .map(|c| format!(" check={c}"))
+                    .unwrap_or_default(),
+                p.distance.map(|d| format!(" d={d:.3}")).unwrap_or_default(),
+                if p.verify_ms > 0.0 {
+                    format!(" verify={:.0}ms", p.verify_ms)
+                } else {
+                    String::new()
+                }
             ));
         }
         for r in &self.refusals {

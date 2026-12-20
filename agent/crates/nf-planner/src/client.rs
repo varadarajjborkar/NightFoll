@@ -55,6 +55,26 @@ pub struct ChatResult {
     pub elapsed: Duration,
     /// Retries that were needed (0 when the first attempt worked).
     pub retries: u32,
+    /// Log probability of each generated token, when the client asked for them and the server
+    /// sent them (non-streaming replies only).
+    pub token_logprobs: Vec<(String, f64)>,
+}
+
+impl ChatResult {
+    /// Mean probability of the digit tokens of the reply: how sure the model was of the numbers
+    /// it wrote. `None` without log probabilities or without digits.
+    pub fn digit_confidence(&self) -> Option<f64> {
+        let ds: Vec<f64> = self
+            .token_logprobs
+            .iter()
+            .filter(|(t, _)| {
+                let t = t.trim();
+                !t.is_empty() && t.chars().all(|c| c.is_ascii_digit())
+            })
+            .map(|(_, l)| l.exp())
+            .collect();
+        (!ds.is_empty()).then(|| ds.iter().sum::<f64>() / ds.len() as f64)
+    }
 }
 
 /// Outcome of a successful health probe.
@@ -93,6 +113,7 @@ pub struct ChatClient {
     temperature: f32,
     max_tokens: u32,
     stream: bool,
+    logprobs: bool,
 }
 
 impl ChatClient {
@@ -127,7 +148,15 @@ impl ChatClient {
             temperature: cfg.temperature,
             max_tokens: cfg.max_tokens,
             stream: cfg.stream,
+            logprobs: false,
         })
+    }
+
+    /// Ask the server for the log probability of every generated token (OpenAI `logprobs`),
+    /// read back as [`ChatResult::token_logprobs`]. Ignored by servers that do not know it.
+    pub fn with_logprobs(mut self) -> Self {
+        self.logprobs = true;
+        self
     }
 
     /// Build a client that only probes a host (for example the grounder in
@@ -168,6 +197,9 @@ impl ChatClient {
         }
         if self.stream {
             body["stream_options"] = json!({"include_usage": true});
+        }
+        if self.logprobs && !self.stream {
+            body["logprobs"] = json!(true);
         }
         body
     }
@@ -385,6 +417,21 @@ pub(crate) fn parse_full_response(v: &Value) -> Result<ChatResult, PlannerError>
         ttft: None,
         elapsed: Duration::ZERO,
         retries: 0,
+        token_logprobs: choice
+            .get("logprobs")
+            .and_then(|l| l.get("content"))
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|t| {
+                        Some((
+                            t.get("token")?.as_str()?.to_string(),
+                            t.get("logprob")?.as_f64()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -400,6 +447,27 @@ mod tests {
         };
         c.host.base_url = "http://h:1/v1/".into();
         ChatClient::new(&c).unwrap()
+    }
+
+    #[test]
+    fn log_probabilities_are_asked_for_and_read_back() {
+        let c = client(false, false).with_logprobs();
+        assert_eq!(c.build_request(&[], &[])["logprobs"], true);
+        assert!(client(false, false)
+            .build_request(&[], &[])
+            .get("logprobs")
+            .is_none());
+        let reply = json!({"choices": [{"message": {"content": "{\"x\":498}"},
+            "logprobs": {"content": [
+                {"token": "{\"", "logprob": 0.0}, {"token": "4", "logprob": -std::f64::consts::LN_2},
+                {"token": "9", "logprob": 0.0}, {"token": "}", "logprob": -1.0}]}}]});
+        let r = parse_full_response(&reply).unwrap();
+        assert_eq!(r.token_logprobs.len(), 4);
+        // digits "4" (p = 0.5) and "9" (p = 1.0)
+        assert!((r.digit_confidence().unwrap() - 0.75).abs() < 1e-9);
+        let none =
+            parse_full_response(&json!({"choices": [{"message": {"content": "x"}}]})).unwrap();
+        assert_eq!(none.digit_confidence(), None);
     }
 
     #[test]

@@ -17,6 +17,8 @@ use serde_json::Value;
 struct AttInner {
     att: Attention,
     at: Option<Instant>,
+    /// The change counter of the executor view when `att` was read.
+    epoch: u64,
     recent: Vec<String>,
 }
 
@@ -88,13 +90,28 @@ impl Agent {
         if !self.att_on() {
             return None;
         }
-        if let Some(max) = reuse {
+        let held = {
             let g = self.att.lock();
-            if g.at.is_some_and(|t| t.elapsed() <= max) {
-                return Some(g.att.clone());
+            match g.at {
+                Some(t) if reuse.is_some_and(|max| t.elapsed() <= max) => {
+                    return Some(g.att.clone())
+                }
+                Some(_) => true,
+                None => false,
+            }
+        };
+        if held && self.px.has_stream() && self.cfg.perception.tree_clean_ms > 0 {
+            self.px_poll(cancel, None).await;
+            let now_epoch = self.px.epoch();
+            let g = self.att.lock();
+            if let Some(t) = g.at {
+                if self.tree_current(t, g.epoch, now_epoch) {
+                    return Some(g.att.clone());
+                }
             }
         }
         let t = Instant::now();
+        let epoch0 = self.px.epoch();
         if self
             .running_sig
             .lock()
@@ -137,6 +154,7 @@ impl Agent {
             let mut g = self.att.lock();
             g.att = att.clone();
             g.at = Some(Instant::now());
+            g.epoch = epoch0;
         }
         if let Some(r) = rep {
             let i = info(r);

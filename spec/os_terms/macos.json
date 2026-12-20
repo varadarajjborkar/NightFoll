@@ -121,14 +121,15 @@
    "tools": [
     {
      "say": "click the File menu",
-     "tool": "ui_click",
+     "tool": "menu_select",
      "args": {
-      "x": 60,
-      "y": 12
+      "path": [
+       "File"
+      ]
      }
     }
    ],
-   "brief": "Top strip: Apple menu, the front app's menus (File, Edit, ...), status icons, clock. Click a menu title with ui_click."
+   "brief": "Top strip: Apple menu, the front app's menus (File, Edit, ...), status icons, clock. menu_select opens a menu (path [\"File\"]) or chooses an item (path [\"Edit\", \"Find\"]); menubar_click presses a status icon."
   },
   {
    "id": "apple_menu",
@@ -165,10 +166,11 @@
     },
     {
      "say": "open the Apple menu",
-     "tool": "ui_click",
+     "tool": "menu_select",
      "args": {
-      "x": 14,
-      "y": 12
+      "path": [
+       "Apple"
+      ]
      }
     }
    ],
@@ -191,6 +193,8 @@
    "core": true,
    "synonyms": [
     "control centre",
+    "command center",
+    "command centre",
     "quick settings",
     "quick toggles",
     "control panel",
@@ -229,11 +233,21 @@
    "fast": {
     "names": [
      "control center",
-     "control centre"
+     "control centre",
+     "command center",
+     "command centre",
+     "quick settings"
     ],
-    "defer": true
+    "calls": [
+     {
+      "tool": "control_center",
+      "args": {
+       "action": "open"
+      }
+     }
+    ]
    },
-   "brief": "Not an app: click the two-toggle icon at the right of the menu bar: Wi-Fi, Bluetooth, AirDrop, Focus, Display, Sound. system_toggle (wifi, bluetooth, do_not_disturb), audio_ and display_ tools."
+   "brief": "Not an app: two-toggle icon in the menu bar (Wi-Fi, Bluetooth, AirDrop, Focus, Display, Sound). control_center tool; system_toggle, audio_ and display_ tools."
   },
   {
    "id": "notification_center",
@@ -275,7 +289,14 @@
      "notifications panel",
      "notification panel"
     ],
-    "defer": true
+    "calls": [
+     {
+      "tool": "menubar_click",
+      "args": {
+       "item": "clock"
+      }
+     }
+    ]
    },
    "brief": "Click the clock at the right of the menu bar: past notifications and widgets. system_toggle do_not_disturb silences them."
   },

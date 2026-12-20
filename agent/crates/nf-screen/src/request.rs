@@ -281,6 +281,21 @@ pub fn plan_request(text: &str, timing: Option<&[WordTime]>) -> Option<Plan> {
         .or_else(|| parse_search(text, &all, v))
         .or_else(|| parse_open(text, &all, v))
         .or_else(|| parse_compose(text, &all, v, timing))
+        .or_else(|| polite_send(&all, &verb))
+}
+
+/// "How could you send this Messages?", "I mean c uh could you please send this Messages?": a
+/// polite send word after chatter. The word before "send" must be a request word, so "do not
+/// send it" and "should I send it" stay out.
+fn polite_send(t: &[Tok], verb: &str) -> Option<Plan> {
+    const BEFORE: &[&str] = &[
+        "you", "please", "could", "can", "would", "will", "just", "and", "then", "also", "now",
+        "uh", "um", "okay", "ok", "yes", "so", "hit", "press", "kindly", "message", "messages",
+    ];
+    (1..t.len())
+        .rev()
+        .filter(|&i| t[i].w == "send" && BEFORE.contains(&t[i - 1].w.as_str()))
+        .find_map(|i| deictic_send(t, i, verb))
 }
 
 /// "send", "send it", "yes send that", "send to him only": send the draft that is there.
@@ -1350,6 +1365,11 @@ mod tests {
             "could you send that message",
             "uh also send it please",
             "and then send it",
+            "How could you send this Messages?",
+            "I mean, c uh could you please send this Messages?",
+            "Uh I asked, could you please send this Messages? Send it.",
+            "please send this message",
+            "press send",
         ] {
             let p = plan(s);
             assert_eq!(p.steps, vec![Skill::Send { explicit: true }], "{s}");

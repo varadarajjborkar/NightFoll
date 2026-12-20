@@ -80,6 +80,36 @@ pub fn describe_call(c: &ToolCall) -> String {
         },
         "audio_set_volume" => format!("Set the volume to {}", i(c, "percent").unwrap_or(0)),
         "app_open" => format!("Open {}", s(c, "app").unwrap_or("an app")),
+        "menu_select" => {
+            let path: Vec<&str> = c
+                .arguments
+                .get("path")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            match path.len() {
+                0 => "Choose a menu item".into(),
+                1 => format!("Open the {} menu", path[0]),
+                _ => format!("Choose {}", path.join(" > ")),
+            }
+        }
+        "menubar_click" => format!(
+            "Click {} in the menu bar",
+            s(c, "item").unwrap_or("a status item").replace('_', " ")
+        ),
+        "control_center" => match (s(c, "action"), s(c, "item")) {
+            (Some("open"), _) => "Open Control Center".into(),
+            (Some("close"), _) => "Close Control Center".into(),
+            (Some("toggle"), Some(t)) => {
+                let t = t.replace('_', " ");
+                match c.arguments.get("enabled").and_then(Value::as_bool) {
+                    Some(true) => format!("Turn on {t} in Control Center"),
+                    Some(false) => format!("Turn off {t} in Control Center"),
+                    None => format!("Flip {t} in Control Center"),
+                }
+            }
+            _ => "Look at Control Center".into(),
+        },
         _ => {
             let words = c.name.replace('_', " ");
             match &c.arguments {
@@ -94,6 +124,34 @@ pub fn describe_call(c: &ToolCall) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn describes_menu_and_control_center_calls() {
+        let d = |n: &str, a: Value| describe_call(&ToolCall::new(n, a));
+        assert_eq!(
+            d("menu_select", json!({"path": ["File"]})),
+            "Open the File menu"
+        );
+        assert_eq!(
+            d("menu_select", json!({"path": ["File", "Export as PDF"]})),
+            "Choose File > Export as PDF"
+        );
+        assert_eq!(
+            d("menubar_click", json!({"item": "control_center"})),
+            "Click control center in the menu bar"
+        );
+        assert_eq!(
+            d(
+                "control_center",
+                json!({"action": "toggle", "item": "airdrop", "enabled": false})
+            ),
+            "Turn off airdrop in Control Center"
+        );
+        assert_eq!(
+            d("control_center", json!({"action": "open"})),
+            "Open Control Center"
+        );
+    }
 
     #[test]
     fn describes_known_and_unknown_calls() {

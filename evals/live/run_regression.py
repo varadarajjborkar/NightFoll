@@ -19,6 +19,8 @@ ROOT = HERE.parent.parent
 
 
 def match(want, got):
+    if isinstance(want, list):
+        return isinstance(got, list) and len(want) == len(got) and all(match(w, g) for w, g in zip(want, got))
     if isinstance(want, str) and want.startswith("*") and want.endswith("*"):
         return isinstance(got, str) and want[1:-1].lower() in got.lower()
     return want == got

@@ -60,7 +60,7 @@ async fn streaming_tool_call_is_parsed_and_validated() {
     let req = &m.requests()[0];
     assert_eq!(req["stream"], true);
     assert_eq!(req["chat_template_kwargs"]["enable_thinking"], false);
-    assert_eq!(req["tools"].as_array().unwrap().len(), 52);
+    assert_eq!(req["tools"].as_array().unwrap().len(), 56);
     assert!(req["messages"][1]["content"]
         .as_str()
         .unwrap()

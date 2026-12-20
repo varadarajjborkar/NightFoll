@@ -116,6 +116,19 @@ ground = true                # unknown name, nothing visible: find it with the g
 short_video = true           # swipe, next video: one item in Shorts, Reels, TikTok
 social = true                # like, comments, save, share on the item in view
 
+# Pointer precision (docs/design/pointer-precision.md). A planner click with raw coordinates is a
+# guess; guard_planner_points turns it into a description looked up on the screen. verify checks
+# a grounder point (element under it, else a second pass must agree) and asks when unsure.
+# record saves a debug record per grounded click under ~/nightfoll-data/pointing (never in git).
+[pointer]
+guard_planner_points = true
+verify = true
+agree = 0.05                 # allowed distance between the two passes, share of the image diagonal
+min_conf = 0.62              # ask below this first-pass confidence (digit probabilities) unless an element confirms; 0 = off
+record = false
+record_dir = ""              # empty: ~/nightfoll-data/pointing
+record_max_side = 960
+
 # Generic app skills (docs/design/app-skills.md, docs/design/compose-send.md): type into the
 # message or search box, reply to one message, react, send. Typing never sends. An explicit
 # "send ..." request sends after a short countdown when every check passed.
@@ -125,6 +138,32 @@ auto_send = true             # false: always ask "Send it?" instead of counting 
 auto_send_ms = 2500          # countdown; "stop", double Escape or touching the mouse cancels
 draft_ttl_s = 60             # a later "send it" sends the draft the agent typed for this long
 max_steps = 14
+
+# Dragging and board games (docs/design/board-games.md): "drag X to Y" and chess moves made as
+# drags, checked with a picture before and after. Games ignore a drag that teleports, so the
+# drag presses, rests, moves in small steps and rests before it lets go.
+[board]
+drag = true                  # false: "drag X to Y" goes to the planner
+chess = true                 # chess commands when a chess game is in front
+drag_ms = 500                # press to release
+hold_ms = 120                # button held on the piece before the move starts
+settle_ms = 450              # wait after a move before looking at the board
+reply_wait_ms = 3500         # wait for the opponent's reply (0: do not wait)
+reply_poll_ms = 450
+click_fallback = true        # a drag that moved nothing is retried as click, click
+verify = true
+orientation = "auto"         # colour at the bottom of the screen: auto, white or black
+side = "auto"                # colour you play: auto (the one at the bottom), white or black
+square_px = 0                # side of one square in screen units, 0 to measure it
+locate = "auto"              # how the board is found: auto (accessibility, then grounder), ax, grounder
+
+# Command gate, verified chains and search-then-select.
+[chains]
+gate = true                  # a remark with no request in it produces no action
+min_logprob = -1.5           # a weakly stated command under this planner log-prob is a remark
+verify = false               # check the screen after each chain step (one extra read per step)
+search = false               # describe it, I search and ask: "open the video of ..."
+settle_ms = 300              # wait after a step before reading the screen
 
 # Long-horizon history (docs/design/context-engine.md): an on-device diary of app, window title,
 # URL, file and request text, grouped into episodes so a task can be resumed hours later. Never

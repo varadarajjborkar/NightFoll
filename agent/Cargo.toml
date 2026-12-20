@@ -5,6 +5,7 @@ members = [
     "crates/nf-config",
     "crates/nf-context",
     "crates/nf-history",
+    "crates/nf-board",
     "crates/nf-screen",
     "crates/nf-attention",
     "crates/nf-telemetry",
@@ -14,9 +15,11 @@ members = [
     "crates/nf-fastpath",
     "crates/nf-lexicon",
     "crates/nf-fuzzy",
+    "crates/nf-vocab",
     "crates/nf-osterms",
     "crates/nf-safety",
     "crates/nf-input",
+    "crates/nf-chains",
     "crates/nf-testkit",
     "crates/nf-voice",
     "crates/nightfoll-agent",
@@ -54,6 +57,7 @@ nf-core-types = { path = "crates/nf-core-types" }
 nf-config = { path = "crates/nf-config" }
 nf-context = { path = "crates/nf-context" }
 nf-history = { path = "crates/nf-history" }
+nf-board = { path = "crates/nf-board" }
 nf-screen = { path = "crates/nf-screen" }
 nf-attention = { path = "crates/nf-attention" }
 nf-telemetry = { path = "crates/nf-telemetry" }
@@ -63,9 +67,11 @@ nf-grounder = { path = "crates/nf-grounder" }
 nf-fastpath = { path = "crates/nf-fastpath" }
 nf-lexicon = { path = "crates/nf-lexicon" }
 nf-fuzzy = { path = "crates/nf-fuzzy" }
+nf-vocab = { path = "crates/nf-vocab" }
 nf-osterms = { path = "crates/nf-osterms" }
 nf-safety = { path = "crates/nf-safety" }
 nf-input = { path = "crates/nf-input" }
+nf-chains = { path = "crates/nf-chains" }
 nf-testkit = { path = "crates/nf-testkit" }
 
 [workspace.lints.rust]

@@ -28,8 +28,10 @@ async-trait.workspace = true
 base64 = "0.22"
 clap.workspace = true
 nf-config.workspace = true
+nf-board.workspace = true
 nf-screen.workspace = true
 nf-attention.workspace = true
+nf-chains.workspace = true
 nf-context.workspace = true
 nf-core-types.workspace = true
 nf-fastpath.workspace = true
@@ -42,6 +44,7 @@ nf-planner.workspace = true
 nf-osterms.workspace = true
 nf-safety.workspace = true
 nf-telemetry.workspace = true
+nf-vocab.workspace = true
 nf-testkit = { workspace = true, optional = true }
 nf-voice = { path = "../nf-voice", optional = true }
 serde.workspace = true

@@ -1,4 +1,4 @@
-"""Contract tests for spec/tools.json (0.3.1).
+"""Contract tests for spec/tools.json (0.3.2).
 
 Run from the repo root:  python3 -m unittest discover -s spec/tests -v
 Needs the `jsonschema` package; the tests are skipped without it.
@@ -34,6 +34,66 @@ def check(tool, args):
 
 
 V030 = json.loads((ROOT / "spec" / "versions" / "tools.0.3.0.json").read_text())
+V031 = json.loads((ROOT / "spec" / "versions" / "tools.0.3.1.json").read_text())
+V031_BY = {t["name"]: t for t in V031["tools"]}
+GUI_TOOLS = ["menu_select", "menu_list", "menubar_click", "control_center"]
+
+
+@unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
+class Patch032(unittest.TestCase):
+    """0.3.2 adds four macOS-only tools and only describes settings_open more fully."""
+
+    def test_only_gui_tools_added_at_the_end(self):
+        self.assertEqual(V031["version"], "0.3.1")
+        self.assertEqual([t["name"] for t in NEW["tools"]][:52], [t["name"] for t in V031["tools"]])
+        self.assertEqual([t["name"] for t in NEW["tools"]][52:], GUI_TOOLS)
+        for name in GUI_TOOLS:
+            self.assertEqual(NEW_BY[name]["platforms"], ["macos"])
+            self.assertEqual(NEW_BY[name]["risk"], "safe")
+
+    def test_existing_tools_unchanged_except_the_settings_open_text(self):
+        for name, old in V031_BY.items():
+            new = NEW_BY[name]
+            if name == "settings_open":
+                self.assertEqual(old["input_schema"]["required"], new["input_schema"]["required"])
+                self.assertEqual(old["input_schema"]["properties"]["pane"]["type"], new["input_schema"]["properties"]["pane"]["type"])
+                self.assertEqual(old["input_schema"]["properties"]["pane"]["default"], new["input_schema"]["properties"]["pane"]["default"])
+                self.assertNotIn("enum", new["input_schema"]["properties"]["pane"])
+            else:
+                self.assertEqual(old, new, name)
+
+    def test_gui_calls(self):
+        good = [
+            ("menu_select", {"path": ["File"]}),
+            ("menu_select", {"path": ["Edit", "Find", "Find..."], "app": "Safari"}),
+            ("menu_list", {}),
+            ("menu_list", {"scope": "extras"}),
+            ("menu_list", {"path": ["View"]}),
+            ("menubar_click", {"item": "control_center"}),
+            ("control_center", {"action": "open"}),
+            ("control_center", {"action": "toggle", "item": "airdrop", "enabled": True}),
+            ("control_center", {"action": "list", "keep_open": True}),
+            ("settings_open", {"pane": "privacy_screen_recording"}),
+        ]
+        for tool, args in good:
+            self.assertEqual(check(tool, args), [], (tool, args))
+        bad = [
+            ("menu_select", {}),
+            ("menu_select", {"path": []}),
+            ("menu_select", {"path": ["a", "b", "c", "d", "e", "f", "g"]}),
+            ("menubar_click", {}),
+            ("control_center", {"action": "explode"}),
+            ("control_center", {"item": "wifi"}),
+            ("control_center", {"action": "open", "extra": 1}),
+        ]
+        for tool, args in bad:
+            self.assertNotEqual(check(tool, args), [], (tool, args))
+
+    def test_wifi_off_through_control_center_asks(self):
+        rule = NEW_BY["control_center"]["risk_rules"][0]
+        self.assertEqual(rule["risk"], "confirm")
+        self.assertEqual(rule["when"]["item"], {"equals": "wifi"})
+        self.assertEqual(rule["when"]["enabled"], {"equals": False})
 
 
 @unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
@@ -42,8 +102,8 @@ class Patch031(unittest.TestCase):
 
     def test_only_the_ui_key_rule_changed(self):
         self.assertEqual(V030["version"], "0.3.0")
-        self.assertEqual([t["name"] for t in V030["tools"]], [t["name"] for t in NEW["tools"]])
-        for old, new in zip(V030["tools"], NEW["tools"]):
+        self.assertEqual([t["name"] for t in V030["tools"]], [t["name"] for t in V031["tools"]])
+        for old, new in zip(V030["tools"], V031["tools"]):
             if old["name"] == "ui_key":
                 self.assertEqual(old["input_schema"], new["input_schema"])
                 self.assertNotEqual(old.get("risk_rules"), new.get("risk_rules"))
@@ -53,10 +113,10 @@ class Patch031(unittest.TestCase):
             else:
                 self.assertEqual(old, new, old["name"])
         self.assertEqual({k: v for k, v in V030.items() if k not in ("tools", "version")},
-                         {k: v for k, v in NEW.items() if k not in ("tools", "version")})
+                         {k: v for k, v in V031.items() if k not in ("tools", "version")})
 
     def test_chords_after_the_decision(self):
-        chords = set(NEW_BY["ui_key"]["risk_rules"][0]["when"]["chord"]["in"])
+        chords = set(V031_BY["ui_key"]["risk_rules"][0]["when"]["chord"]["in"])
         old = set(V030["tools"][[t["name"] for t in V030["tools"]].index("ui_key")]["risk_rules"][0]["when"]["chord"]["in"])
         self.assertEqual(old - chords, {"cmd+q", "command+q", "ctrl+q", "alt+f4", "cmd+delete", "cmd+backspace"})
         self.assertEqual(chords - old, set())
@@ -65,18 +125,18 @@ class Patch031(unittest.TestCase):
             self.assertNotIn(c, chords)
 
     def test_every_030_call_is_still_valid(self):
-        v = {t["name"]: Draft202012Validator(t["input_schema"]) for t in NEW["tools"]}
+        v = {t["name"]: Draft202012Validator(t["input_schema"]) for t in V031["tools"]}
         for t in V030["tools"]:
-            self.assertEqual(t["input_schema"], NEW_BY[t["name"]]["input_schema"])
+            self.assertEqual(t["input_schema"], V031_BY[t["name"]]["input_schema"])
 
 
 @unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
 class SpecContract(unittest.TestCase):
     def test_versions(self):
-        self.assertEqual(NEW["version"], "0.3.1")
+        self.assertEqual(NEW["version"], "0.3.2")
         self.assertEqual(OLD["version"], "0.2.0")
         self.assertEqual(len(OLD["tools"]), 50)
-        self.assertEqual(len(NEW["tools"]), 52)
+        self.assertEqual(len(NEW["tools"]), 56)
 
     def test_names_unique_and_schemas_valid(self):
         names = [t["name"] for t in NEW["tools"]]
@@ -88,7 +148,7 @@ class SpecContract(unittest.TestCase):
             self.assertTrue(set(t["platforms"]) <= {"macos", "windows"})
 
     def test_only_two_tools_added(self):
-        self.assertEqual(set(NEW_BY) - set(OLD_BY), {"ui_move", "ui_drag"})
+        self.assertEqual(set(NEW_BY) - set(OLD_BY), {"ui_move", "ui_drag", *GUI_TOOLS})
         self.assertEqual(set(OLD_BY) - set(NEW_BY), set())
 
     def test_changes_are_additive(self):

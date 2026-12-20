@@ -103,7 +103,7 @@ class OsTerms(unittest.TestCase):
                 if c["tool"] == "ui_key":
                     self.assertTrue(chord_ok(c["args"]["chord"]), (plat, t["id"], c))
             for fc in t.get("fast", {}).get("calls", []):
-                self.assertIn(fc["tool"], ("ui_key", "app_open"))
+                self.assertIn(fc["tool"], ("ui_key", "app_open", "control_center", "menubar_click"))
                 if fc["tool"] == "ui_key":
                     self.assertTrue(chord_ok(fc["args"]["chord"]))
 

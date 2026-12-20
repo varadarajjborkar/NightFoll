@@ -5,6 +5,7 @@ extension ToolRegistry {
         registerDisplay()
         registerSystem()
         registerSettings()
+        registerMenus()
         registerDock()
         registerWindows()
         registerBrowser()

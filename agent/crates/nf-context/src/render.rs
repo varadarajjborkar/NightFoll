@@ -348,7 +348,7 @@ fn join_clean(v: &[String]) -> String {
         .join(", ")
 }
 
-fn earlier_section(mem: &Memory, now: u64) -> Option<String> {
+fn earlier_section(mem: &Memory, now: u64, request: &str) -> Option<String> {
     let turns: Vec<_> = mem.turns(now).collect();
     let folded = mem.folded();
     if turns.is_empty() && folded == 0 {
@@ -369,6 +369,14 @@ fn earlier_section(mem: &Memory, now: u64) -> Option<String> {
     let older = folded as usize + skip;
     if older > 0 {
         let _ = writeln!(s, "- {older} older requests folded away");
+    }
+    for d in mem.recall(request, now) {
+        let _ = writeln!(
+            s,
+            "- recalled, {}: {}",
+            ago(now.saturating_sub(d.at)),
+            clean(&d.line, 90)
+        );
     }
     Some(s)
 }
@@ -601,7 +609,7 @@ pub fn render(
     put(
         "earlier requests",
         g.memory && mem_on,
-        earlier_section(memory, now),
+        earlier_section(memory, now, request),
     );
     put("touched", g.memory && mem_on, touched_section(memory, now));
     put("prefs", g.memory && mem_on, prefs_section(memory));

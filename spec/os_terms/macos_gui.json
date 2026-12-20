@@ -1,0 +1,1974 @@
+{
+ "schema": 1,
+ "platform": "macos",
+ "versions": "macOS 15 through macOS 27",
+ "sources": [
+  "pane ids: Info.plist of the Settings extensions in /System/Library/ExtensionKit/Extensions on macOS 27.0.1 (read, not opened)",
+  "privacy anchors: SecurityPrivacyExtension.appex TCCServiceList.plist (revealElementKeyName) and its binary",
+  "other anchors: keys of en.lproj/*.searchTerms of each settings extension (not opened; see anchors_from_index)",
+  "menu bar extra identifiers: strings of ControlCenter.app and SystemUIServer.app (com.apple.menuextra.*)",
+  "Control Center tile identifiers: strings of ControlCenter.app (controlcenter-*, display-setting-*)",
+  "community lists to cross-check, not trusted: github.com/jaywcjlove/SystemSettings-URLs-macOS, macmost.com/mac-settings-links, github.com/bvanpeski/SystemPreferences"
+ ],
+ "notes": "Data, not code. The planner prompt, the fast path (nf-fastpath guidata) and the training-row builder (ml/data/macos_gui) read this one file. Pane ids are the keys of SettingsPanes.map in exec/mac Tools+Settings.swift; a Rust test checks they agree. strong means the pane name alone (open bluetooth) is enough, others need the word settings or a similar cue.",
+ "anchors_from_index": [
+  "battery_health",
+  "spotlight_privacy",
+  "time_zone",
+  "screen_time_app_limits",
+  "screen_time_downtime",
+  "screen_time_always_allowed",
+  "screen_time_content_privacy",
+  "screen_time_communication_limits",
+  "accessibility_display",
+  "accessibility_pointer",
+  "accessibility_zoom",
+  "accessibility_voiceover",
+  "accessibility_voice_control",
+  "accessibility_switch_control",
+  "accessibility_spoken_content",
+  "accessibility_captions",
+  "accessibility_audio",
+  "accessibility_keyboard",
+  "accessibility_shortcut",
+  "filevault",
+  "lockdown_mode"
+ ],
+ "panes": [
+  {
+   "id": "wifi",
+   "names": [
+    "wifi",
+    "wi fi",
+    "wireless",
+    "wlan",
+    "internet",
+    "wi-fi network"
+   ],
+   "heard": [
+    "vifi",
+    "vi fi",
+    "why fi",
+    "wife i",
+    "wi five",
+    "wifi network settings"
+   ],
+   "strong": true
+  },
+  {
+   "id": "bluetooth",
+   "names": [
+    "bluetooth",
+    "blue tooth",
+    "bluetooth devices"
+   ],
+   "heard": [
+    "blutooth",
+    "bluetoothe",
+    "blue toothe",
+    "blootooth"
+   ],
+   "strong": true
+  },
+  {
+   "id": "network",
+   "names": [
+    "network",
+    "networking",
+    "ethernet",
+    "lan"
+   ],
+   "heard": [
+    "net work"
+   ],
+   "strong": false
+  },
+  {
+   "id": "vpn",
+   "names": [
+    "vpn",
+    "virtual private network"
+   ],
+   "heard": [
+    "vpm",
+    "v p n"
+   ],
+   "strong": false
+  },
+  {
+   "id": "displays",
+   "names": [
+    "displays",
+    "display",
+    "monitor",
+    "monitors",
+    "screen",
+    "resolution",
+    "brightness settings",
+    "night shift",
+    "true tone"
+   ],
+   "heard": [
+    "dis play",
+    "displey"
+   ],
+   "strong": true
+  },
+  {
+   "id": "sound",
+   "names": [
+    "sound",
+    "sounds",
+    "audio",
+    "volume settings",
+    "speaker",
+    "speakers",
+    "output",
+    "input device"
+   ],
+   "heard": [
+    "sond"
+   ],
+   "strong": true
+  },
+  {
+   "id": "notifications",
+   "names": [
+    "notifications",
+    "notification",
+    "alerts"
+   ],
+   "heard": [
+    "notifikations",
+    "notification settings",
+    "notifications setting"
+   ],
+   "strong": true
+  },
+  {
+   "id": "focus",
+   "names": [
+    "focus",
+    "do not disturb",
+    "dnd",
+    "focus mode"
+   ],
+   "heard": [
+    "fokus"
+   ],
+   "strong": false
+  },
+  {
+   "id": "battery",
+   "names": [
+    "battery",
+    "power",
+    "energy",
+    "energy saver",
+    "low power mode",
+    "charging",
+    "battery percentage"
+   ],
+   "heard": [
+    "baterry",
+    "batery",
+    "battary",
+    "battry"
+   ],
+   "strong": true
+  },
+  {
+   "id": "battery_health",
+   "names": [
+    "battery health"
+   ],
+   "heard": [
+    "baterry health"
+   ],
+   "strong": false
+  },
+  {
+   "id": "keyboard",
+   "names": [
+    "keyboard",
+    "keyboard shortcuts",
+    "shortcuts",
+    "dictation",
+    "text replacement"
+   ],
+   "heard": [
+    "key board",
+    "keybord"
+   ],
+   "strong": true
+  },
+  {
+   "id": "trackpad",
+   "names": [
+    "trackpad",
+    "track pad",
+    "touchpad",
+    "touch pad",
+    "gestures"
+   ],
+   "heard": [
+    "trackpat",
+    "track bad"
+   ],
+   "strong": true
+  },
+  {
+   "id": "mouse",
+   "names": [
+    "mouse"
+   ],
+   "heard": [
+    "mause"
+   ],
+   "strong": true
+  },
+  {
+   "id": "printers",
+   "names": [
+    "printers",
+    "printer",
+    "printers and scanners",
+    "scanner"
+   ],
+   "heard": [
+    "printar"
+   ],
+   "strong": true
+  },
+  {
+   "id": "storage",
+   "names": [
+    "storage",
+    "disk space"
+   ],
+   "heard": [],
+   "strong": true
+  },
+  {
+   "id": "accessibility",
+   "names": [
+    "accessibility"
+   ],
+   "heard": [
+    "accessability",
+    "accesibility"
+   ],
+   "strong": true
+  },
+  {
+   "id": "software_update",
+   "names": [
+    "software update",
+    "system update",
+    "macos update"
+   ],
+   "heard": [
+    "software updates",
+    "soft ware update"
+   ],
+   "strong": true
+  },
+  {
+   "id": "privacy",
+   "names": [
+    "privacy",
+    "privacy and security",
+    "security"
+   ],
+   "heard": [
+    "privacy settings",
+    "privacy security"
+   ],
+   "strong": false
+  },
+  {
+   "id": "privacy_camera",
+   "names": [
+    "camera permissions",
+    "camera permission",
+    "camera access",
+    "camera privacy",
+    "privacy camera"
+   ],
+   "heard": [
+    "camera permision"
+   ],
+   "strong": false
+  },
+  {
+   "id": "privacy_microphone",
+   "names": [
+    "microphone permissions",
+    "microphone permission",
+    "microphone access",
+    "microphone privacy",
+    "mic permission",
+    "privacy microphone",
+    "mic access"
+   ],
+   "heard": [
+    "mike permission",
+    "mic permissions"
+   ],
+   "strong": false
+  },
+  {
+   "id": "privacy_screen_recording",
+   "names": [
+    "screen recording",
+    "screen recording permissions",
+    "screen recording permission",
+    "screen recording privacy",
+    "privacy screen recording",
+    "screen capture permission",
+    "screen and system audio recording",
+    "screen record permission"
+   ],
+   "heard": [
+    "screen recoding",
+    "screen recorder permission",
+    "skreen recording"
+   ],
+   "strong": false
+  },
+  {
+   "id": "privacy_accessibility",
+   "names": [
+    "accessibility permissions",
+    "accessibility permission",
+    "accessibility access",
+    "privacy accessibility",
+    "accessibility privacy"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_full_disk",
+   "names": [
+    "full disk access",
+    "full disk",
+    "disk access"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_location",
+   "names": [
+    "location services",
+    "location permission",
+    "location access",
+    "location privacy",
+    "location"
+   ],
+   "heard": [
+    "lokation"
+   ],
+   "strong": false
+  },
+  {
+   "id": "privacy_input_monitoring",
+   "names": [
+    "input monitoring"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_automation",
+   "names": [
+    "automation permission",
+    "automation"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_files_folders",
+   "names": [
+    "files and folders",
+    "files and folders access"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_contacts",
+   "names": [
+    "contacts access",
+    "contacts permission"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_calendars",
+   "names": [
+    "calendar access",
+    "calendars access",
+    "calendar permission"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_reminders",
+   "names": [
+    "reminders access",
+    "reminders permission"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_photos",
+   "names": [
+    "photos access",
+    "photos permission"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_bluetooth",
+   "names": [
+    "bluetooth permission",
+    "bluetooth privacy",
+    "bluetooth access"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_speech_recognition",
+   "names": [
+    "speech recognition"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_app_management",
+   "names": [
+    "app management"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_developer_tools",
+   "names": [
+    "developer tools"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_advertising",
+   "names": [
+    "advertising",
+    "apple advertising"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "privacy_analytics",
+   "names": [
+    "analytics and improvements",
+    "analytics"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "filevault",
+   "names": [
+    "filevault",
+    "file vault",
+    "disk encryption"
+   ],
+   "heard": [
+    "file wault"
+   ],
+   "strong": false
+  },
+  {
+   "id": "lockdown_mode",
+   "names": [
+    "lockdown mode"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "appearance",
+   "names": [
+    "appearance",
+    "theme",
+    "dark mode",
+    "light mode",
+    "accent color",
+    "wallpaper tinting"
+   ],
+   "heard": [
+    "apperance",
+    "appearence"
+   ],
+   "strong": false
+  },
+  {
+   "id": "desktop_dock",
+   "names": [
+    "desktop and dock",
+    "desktop dock",
+    "dock",
+    "stage manager",
+    "hot corners",
+    "mission control",
+    "taskbar"
+   ],
+   "heard": [
+    "the dog settings"
+   ],
+   "strong": false
+  },
+  {
+   "id": "wallpaper",
+   "names": [
+    "wallpaper",
+    "background",
+    "screen saver",
+    "screensaver",
+    "desktop picture"
+   ],
+   "heard": [
+    "wall paper"
+   ],
+   "strong": false
+  },
+  {
+   "id": "control_center",
+   "names": [
+    "control center",
+    "control centre",
+    "menu bar",
+    "menu bar items",
+    "command center",
+    "command centre"
+   ],
+   "heard": [
+    "control sensor"
+   ],
+   "strong": false
+  },
+  {
+   "id": "spotlight",
+   "names": [
+    "spotlight",
+    "spotlight search"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "siri",
+   "names": [
+    "siri",
+    "apple intelligence",
+    "siri and apple intelligence"
+   ],
+   "heard": [
+    "seri"
+   ],
+   "strong": false
+  },
+  {
+   "id": "lock_screen",
+   "names": [
+    "lock screen",
+    "login window",
+    "screen lock"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "touch_id",
+   "names": [
+    "touch id",
+    "fingerprint",
+    "touch id and password",
+    "password"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "users",
+   "names": [
+    "users and groups",
+    "users",
+    "user accounts",
+    "accounts"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "general",
+   "names": [
+    "general",
+    "system",
+    "settings",
+    "system settings",
+    "preferences"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "about",
+   "names": [
+    "about",
+    "about this mac",
+    "serial number",
+    "mac specs"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "date_time",
+   "names": [
+    "date and time",
+    "time and date",
+    "date time",
+    "time zone",
+    "timezone",
+    "clock settings"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "time_zone",
+   "names": [
+    "set time zone",
+    "change time zone",
+    "time zone settings"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "language_region",
+   "names": [
+    "language and region",
+    "language",
+    "languages",
+    "region"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "sharing",
+   "names": [
+    "sharing",
+    "file sharing",
+    "screen sharing",
+    "remote login",
+    "computer name"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "airdrop_handoff",
+   "names": [
+    "airdrop and handoff",
+    "handoff",
+    "airdrop settings"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "time_machine",
+   "names": [
+    "time machine",
+    "backup",
+    "backups"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "login_items",
+   "names": [
+    "login items",
+    "startup items",
+    "login items and extensions",
+    "background items"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "screen_time",
+   "names": [
+    "screen time",
+    "parental controls"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "screen_time_app_limits",
+   "names": [
+    "app limits"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "screen_time_downtime",
+   "names": [
+    "downtime"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "screen_time_always_allowed",
+   "names": [
+    "always allowed"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "screen_time_content_privacy",
+   "names": [
+    "content and privacy"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "screen_time_communication_limits",
+   "names": [
+    "communication limits"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "apple_id",
+   "names": [
+    "apple id",
+    "apple account",
+    "icloud account"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "icloud",
+   "names": [
+    "icloud",
+    "icloud drive settings"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "internet_accounts",
+   "names": [
+    "internet accounts",
+    "mail accounts"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "wallet",
+   "names": [
+    "wallet",
+    "apple pay",
+    "wallet and apple pay"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "game_center",
+   "names": [
+    "game center"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "game_controllers",
+   "names": [
+    "game controllers",
+    "game controller",
+    "controllers"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "headphones",
+   "names": [
+    "headphones",
+    "earphones",
+    "earbuds",
+    "airpods"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "family",
+   "names": [
+    "family",
+    "family sharing"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "coverage",
+   "names": [
+    "applecare",
+    "applecare and warranty",
+    "warranty",
+    "coverage"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "transfer_reset",
+   "names": [
+    "transfer or reset",
+    "reset mac",
+    "erase all content and settings"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "startup_disk",
+   "names": [
+    "startup disk",
+    "boot disk"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "profiles",
+   "names": [
+    "profiles",
+    "device management"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "security_improvements",
+   "names": [
+    "security improvements",
+    "background security improvements"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_display",
+   "names": [
+    "accessibility display",
+    "display accessibility",
+    "reduce motion",
+    "increase contrast",
+    "color filters",
+    "reduce transparency",
+    "invert colors"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_zoom",
+   "names": [
+    "zoom accessibility",
+    "accessibility zoom",
+    "screen zoom"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_voiceover",
+   "names": [
+    "voiceover",
+    "voice over",
+    "screen reader"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_voice_control",
+   "names": [
+    "voice control"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_switch_control",
+   "names": [
+    "switch control"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_spoken_content",
+   "names": [
+    "spoken content",
+    "speak selection",
+    "speech"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_captions",
+   "names": [
+    "captions",
+    "live captions",
+    "subtitles"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_pointer",
+   "names": [
+    "pointer control",
+    "pointer size",
+    "cursor size",
+    "mouse pointer size"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_audio",
+   "names": [
+    "accessibility audio",
+    "mono audio"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_keyboard",
+   "names": [
+    "accessibility keyboard",
+    "sticky keys",
+    "slow keys"
+   ],
+   "heard": [],
+   "strong": false
+  },
+  {
+   "id": "accessibility_shortcut",
+   "names": [
+    "accessibility shortcut"
+   ],
+   "heard": [],
+   "strong": false
+  }
+ ],
+ "extras": [
+  {
+   "id": "control_center",
+   "names": [
+    "control center",
+    "control centre",
+    "command center",
+    "command centre",
+    "control panel",
+    "quick settings",
+    "control center icon"
+   ],
+   "heard": [
+    "control sensor",
+    "controll center",
+    "kontrol center",
+    "comand center",
+    "commando center",
+    "control sender",
+    "control centre icon"
+   ]
+  },
+  {
+   "id": "wifi",
+   "names": [
+    "wifi",
+    "wi fi"
+   ],
+   "heard": [
+    "vifi",
+    "why fi"
+   ]
+  },
+  {
+   "id": "bluetooth",
+   "names": [
+    "bluetooth"
+   ],
+   "heard": [
+    "blutooth"
+   ]
+  },
+  {
+   "id": "battery",
+   "names": [
+    "battery",
+    "battery percentage"
+   ],
+   "heard": [
+    "baterry"
+   ]
+  },
+  {
+   "id": "clock",
+   "names": [
+    "clock",
+    "time and date",
+    "date and time"
+   ],
+   "heard": []
+  },
+  {
+   "id": "sound",
+   "names": [
+    "sound",
+    "volume"
+   ],
+   "heard": []
+  },
+  {
+   "id": "focus",
+   "names": [
+    "focus",
+    "do not disturb"
+   ],
+   "heard": []
+  },
+  {
+   "id": "screen_mirroring",
+   "names": [
+    "screen mirroring",
+    "airplay"
+   ],
+   "heard": [
+    "screen miroring"
+   ]
+  },
+  {
+   "id": "display",
+   "names": [
+    "display",
+    "brightness"
+   ],
+   "heard": []
+  },
+  {
+   "id": "airdrop",
+   "names": [
+    "airdrop",
+    "air drop"
+   ],
+   "heard": [
+    "air drops"
+   ]
+  },
+  {
+   "id": "vpn",
+   "names": [
+    "vpn"
+   ],
+   "heard": []
+  },
+  {
+   "id": "time_machine",
+   "names": [
+    "time machine"
+   ],
+   "heard": []
+  },
+  {
+   "id": "input_menu",
+   "names": [
+    "input menu",
+    "keyboard layout",
+    "language menu"
+   ],
+   "heard": []
+  },
+  {
+   "id": "user",
+   "names": [
+    "user menu",
+    "user switcher",
+    "fast user switching"
+   ],
+   "heard": []
+  },
+  {
+   "id": "siri",
+   "names": [
+    "siri"
+   ],
+   "heard": []
+  },
+  {
+   "id": "spotlight",
+   "names": [
+    "spotlight"
+   ],
+   "heard": []
+  }
+ ],
+ "tiles": [
+  {
+   "id": "airdrop",
+   "names": [
+    "airdrop",
+    "air drop"
+   ],
+   "heard": [
+    "air drops",
+    "air drop on"
+   ]
+  },
+  {
+   "id": "focus",
+   "names": [
+    "focus",
+    "focus mode"
+   ],
+   "heard": [
+    "fokus"
+   ]
+  },
+  {
+   "id": "stage_manager",
+   "names": [
+    "stage manager"
+   ],
+   "heard": [
+    "stage manger",
+    "stage manage"
+   ]
+  },
+  {
+   "id": "screen_mirroring",
+   "names": [
+    "screen mirroring",
+    "airplay"
+   ],
+   "heard": [
+    "screen miroring"
+   ]
+  },
+  {
+   "id": "dark_mode",
+   "names": [
+    "dark mode"
+   ],
+   "heard": [
+    "dark moad"
+   ]
+  },
+  {
+   "id": "night_shift",
+   "names": [
+    "night shift"
+   ],
+   "heard": [
+    "night shifts"
+   ]
+  },
+  {
+   "id": "true_tone",
+   "names": [
+    "true tone"
+   ],
+   "heard": [
+    "true tones"
+   ]
+  },
+  {
+   "id": "keyboard_brightness",
+   "names": [
+    "keyboard brightness",
+    "keyboard backlight"
+   ],
+   "heard": []
+  },
+  {
+   "id": "now_playing",
+   "names": [
+    "now playing"
+   ],
+   "heard": []
+  }
+ ],
+ "menus": [
+  "file",
+  "edit",
+  "view",
+  "window",
+  "help",
+  "apple",
+  "format",
+  "go",
+  "history",
+  "bookmarks",
+  "insert",
+  "tools",
+  "tab",
+  "arrange",
+  "develop",
+  "navigate",
+  "message",
+  "conversation",
+  "mailbox",
+  "shell",
+  "terminal",
+  "product",
+  "debug",
+  "source control",
+  "image",
+  "layer",
+  "select",
+  "filter",
+  "type",
+  "object",
+  "table",
+  "review",
+  "animations",
+  "slide show",
+  "draw",
+  "view options"
+ ],
+ "phrasings": {
+  "open": [
+   "open",
+   "show",
+   "show me",
+   "go to",
+   "take me to",
+   "pull up",
+   "bring up",
+   "launch",
+   "kindly open",
+   "please open",
+   "do one thing open",
+   "just open",
+   "can you open",
+   "open up"
+  ],
+  "click": [
+   "click",
+   "click on",
+   "press",
+   "tap",
+   "hit",
+   "select",
+   "choose",
+   "click the",
+   "press the"
+  ],
+  "toggle_on": [
+   "turn on",
+   "switch on",
+   "enable",
+   "start",
+   "put on",
+   "turn on the"
+  ],
+  "toggle_off": [
+   "turn off",
+   "switch off",
+   "disable",
+   "stop",
+   "put off",
+   "turn off the"
+  ],
+  "settings_cue": [
+   "settings",
+   "preferences",
+   "pane",
+   "page",
+   "options",
+   "section"
+  ],
+  "indian_english": [
+   "kindly",
+   "do one thing",
+   "just",
+   "only",
+   "na",
+   "once",
+   "please do the needful",
+   "sir",
+   "bhai",
+   "yaar",
+   "one second"
+  ],
+  "menu_cue": [
+   "menu",
+   "menu bar",
+   "menu bar icon",
+   "icon",
+   "in the menu bar",
+   "at the top",
+   "on the top bar"
+  ]
+ },
+ "pane_links": [
+  {
+   "id": "wifi",
+   "ext": "com.apple.wifi-settings-extension",
+   "on_disk_27": true,
+   "alternates": [
+    "com.apple.Wi-Fi-Settings.extension"
+   ]
+  },
+  {
+   "id": "bluetooth",
+   "ext": "com.apple.BluetoothSettings",
+   "on_disk_27": true,
+   "alternates": [
+    "com.apple.Bluetooth-Settings.extension"
+   ]
+  },
+  {
+   "id": "network",
+   "ext": "com.apple.Network-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "vpn",
+   "ext": "com.apple.Network-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "battery",
+   "ext": "com.apple.Battery-Settings.extension",
+   "on_disk_27": true,
+   "alternates": [
+    "com.apple.Battery"
+   ]
+  },
+  {
+   "id": "general",
+   "ext": "com.apple.systempreferences.GeneralSettings",
+   "on_disk_27": true
+  },
+  {
+   "id": "accessibility",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "appearance",
+   "ext": "com.apple.Appearance-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "desktop_dock",
+   "ext": "com.apple.Desktop-Settings.extension",
+   "on_disk_27": true,
+   "alternates": []
+  },
+  {
+   "id": "displays",
+   "ext": "com.apple.Displays-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "control_center",
+   "ext": "com.apple.ControlCenter-Settings.extension",
+   "on_disk_27": true,
+   "alternates": [
+    "com.apple.ControlCenter"
+   ]
+  },
+  {
+   "id": "menu_bar",
+   "ext": "com.apple.ControlCenter-Settings.extension",
+   "on_disk_27": true,
+   "alternates": [
+    "com.apple.ControlCenter"
+   ]
+  },
+  {
+   "id": "siri",
+   "ext": "com.apple.Siri-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "spotlight",
+   "ext": "com.apple.Spotlight-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "wallpaper",
+   "ext": "com.apple.Wallpaper-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "notifications",
+   "ext": "com.apple.Notifications-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "sound",
+   "ext": "com.apple.Sound-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "focus",
+   "ext": "com.apple.Focus-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "screen_time",
+   "ext": "com.apple.Screen-Time-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "lock_screen",
+   "ext": "com.apple.Lock-Screen-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "privacy",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "security",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Security",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "touch_id",
+   "ext": "com.apple.Touch-ID-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "users",
+   "ext": "com.apple.Users-Groups-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "game_center",
+   "ext": "com.apple.Game-Center-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "apple_id",
+   "ext": "com.apple.systempreferences.AppleIDSettings",
+   "on_disk_27": true
+  },
+  {
+   "id": "icloud",
+   "ext": "com.apple.systempreferences.AppleIDSettings",
+   "on_disk_27": true,
+   "anchor": "iCloud",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "internet_accounts",
+   "ext": "com.apple.Internet-Accounts-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "wallet",
+   "ext": "com.apple.WalletSettingsExtension",
+   "on_disk_27": true
+  },
+  {
+   "id": "keyboard",
+   "ext": "com.apple.Keyboard-Settings.extension",
+   "on_disk_27": true,
+   "alternates": [
+    "com.apple.Keyboard"
+   ]
+  },
+  {
+   "id": "trackpad",
+   "ext": "com.apple.Trackpad-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "mouse",
+   "ext": "com.apple.Mouse-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "printers",
+   "ext": "com.apple.Print-Scan-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "software_update",
+   "ext": "com.apple.Software-Update-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "storage",
+   "ext": "com.apple.settings.Storage",
+   "on_disk_27": true
+  },
+  {
+   "id": "date_time",
+   "ext": "com.apple.Date-Time-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "language_region",
+   "ext": "com.apple.Localization-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "sharing",
+   "ext": "com.apple.Sharing-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "time_machine",
+   "ext": "com.apple.Time-Machine-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "login_items",
+   "ext": "com.apple.LoginItems-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "transfer_reset",
+   "ext": "com.apple.Transfer-Reset-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "about",
+   "ext": "com.apple.SystemProfiler.AboutExtension",
+   "on_disk_27": true
+  },
+  {
+   "id": "startup_disk",
+   "ext": "com.apple.Startup-Disk-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "profiles",
+   "ext": "com.apple.Profiles-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "airdrop_handoff",
+   "ext": "com.apple.AirDrop-Handoff-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "privacy_camera",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Camera",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_microphone",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Microphone",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_screen_recording",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_ScreenCapture",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_accessibility",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Accessibility",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_automation",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Automation",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_full_disk",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_AllFiles",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_location",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_LocationServices",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_input_monitoring",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_ListenEvent",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_files_folders",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_FilesAndFolders",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_contacts",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Contacts",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_calendars",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Calendars",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_photos",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Photos",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_bluetooth",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Bluetooth",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_reminders",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Reminders",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_speech_recognition",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_SpeechRecognition",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_media",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Media",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_motion",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Motion",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_homekit",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_HomeKit",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_focus",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Focus",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_passkeys",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_PasskeyAccess",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_app_management",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_AppBundles",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_remote_desktop",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_RemoteDesktop",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_developer_tools",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_DevTools",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_advertising",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Advertising",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "privacy_analytics",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "Privacy_Analytics",
+   "anchor_source": "opened"
+  },
+  {
+   "id": "filevault",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "FileVault",
+   "anchor_source": "index"
+  },
+  {
+   "id": "lockdown_mode",
+   "ext": "com.apple.settings.PrivacySecurity.extension",
+   "on_disk_27": true,
+   "anchor": "LockdownMode",
+   "anchor_source": "index"
+  },
+  {
+   "id": "family",
+   "ext": "com.apple.Family-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "headphones",
+   "ext": "com.apple.HeadphoneSettings",
+   "on_disk_27": true
+  },
+  {
+   "id": "game_controllers",
+   "ext": "com.apple.Game-Controller-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "coverage",
+   "ext": "com.apple.Coverage-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "security_improvements",
+   "ext": "com.apple.SecurityImprovements-Settings.extension",
+   "on_disk_27": true
+  },
+  {
+   "id": "battery_health",
+   "ext": "com.apple.Battery-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "batteryhealth",
+   "anchor_source": "index",
+   "alternates": [
+    "com.apple.Battery"
+   ]
+  },
+  {
+   "id": "battery_options",
+   "ext": "com.apple.Battery-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "options",
+   "anchor_source": "index",
+   "alternates": [
+    "com.apple.Battery"
+   ]
+  },
+  {
+   "id": "spotlight_search_results",
+   "ext": "com.apple.Spotlight-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "searchResults",
+   "anchor_source": "index"
+  },
+  {
+   "id": "spotlight_privacy",
+   "ext": "com.apple.Spotlight-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "privacy",
+   "anchor_source": "index"
+  },
+  {
+   "id": "time_zone",
+   "ext": "com.apple.Date-Time-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "TimeZonePref",
+   "anchor_source": "index"
+  },
+  {
+   "id": "screen_time_app_limits",
+   "ext": "com.apple.Screen-Time-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "path=app-limits",
+   "anchor_source": "index"
+  },
+  {
+   "id": "screen_time_downtime",
+   "ext": "com.apple.Screen-Time-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "path=downtime",
+   "anchor_source": "index"
+  },
+  {
+   "id": "screen_time_always_allowed",
+   "ext": "com.apple.Screen-Time-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "path=always-allowed",
+   "anchor_source": "index"
+  },
+  {
+   "id": "screen_time_content_privacy",
+   "ext": "com.apple.Screen-Time-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "path=content-and-privacy",
+   "anchor_source": "index"
+  },
+  {
+   "id": "screen_time_communication_limits",
+   "ext": "com.apple.Screen-Time-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "path=communication-limits",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_display",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "display",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_pointer",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "pointer",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_zoom",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "AX_feature.zoom",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_voiceover",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "AX_feature.voiceOver",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_voice_control",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "AX_feature.voiceControl",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_switch_control",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "AX_feature.switchControl",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_spoken_content",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "AX_FEATURE_SPOKENCONTENT",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_captions",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "AX_FEATURE_CAPTIONS",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_audio",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "AX_FEATURE_AUDIO",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_keyboard",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "AX_FEATURE_KEYBOARD",
+   "anchor_source": "index"
+  },
+  {
+   "id": "accessibility_shortcut",
+   "ext": "com.apple.Accessibility-Settings.extension",
+   "on_disk_27": true,
+   "anchor": "AX_FEATURE_SHORTCUT",
+   "anchor_source": "index"
+  }
+ ],
+ "pane_links_note": "Deep link is x-apple.systempreferences:<ext>[?<anchor>]. on_disk_27: the extension id was read from an Info.plist under /System/Library/ExtensionKit/Extensions on macOS 27.0.1 (read only, nothing opened). anchor_source opened: anchor read back from System Settings on macOS 27; index: anchor taken from the extension search index or privacy service list, not opened (opens the pane at worst). macOS 26: not run on a 26 machine; the extension ids are the ones the community lists give for macOS 13 to 26 (alternates are tried when the main id is not installed). Check on the first trial with: settings_open pane=<id>."
+}

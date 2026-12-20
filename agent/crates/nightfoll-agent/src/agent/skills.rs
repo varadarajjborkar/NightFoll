@@ -187,7 +187,11 @@ impl Agent {
         let els = self.px_elements(cancel, rep, None).await?;
         let (mut app, title) = self.px.front();
         if app.is_empty() {
-            app = self.refresh_front(cancel).await.unwrap_or_default();
+            // The cached front app first (a fresh read costs an executor call every step).
+            app = match self.context_snapshot().frontmost_app {
+                Some(f) => f,
+                None => self.refresh_front(cancel).await.unwrap_or_default(),
+            };
         }
         Some(Scene::new(els, &app, &title))
     }

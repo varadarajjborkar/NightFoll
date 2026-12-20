@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Leak and sanity check of the three planner v3 sources.
+"""Leak and sanity check of the four planner v3 sources (demo_patterns, compose_send, os_terms, macos_gui).
 
   python3 -I ml/data/planner_v3/check_leaks.py [--dir ~/nightfoll-data/datasets/planner_v3]
 
@@ -25,9 +25,15 @@ import common as C  # noqa: E402
 import build_compose_send  # noqa: E402,F401  (registers its vocabularies)
 import build_demo_patterns  # noqa: E402,F401
 import build_os_terms  # noqa: E402,F401
+import importlib.util  # noqa: E402
+
+# macos_gui is built by ml/data/macos_gui/build.py (module stem "build": its Vocabs carry owner "build")
+_spec = importlib.util.spec_from_file_location("build_macos_gui", Path(__file__).resolve().parents[1] / "macos_gui" / "build.py")
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
 from common import ToolCall, core, norm, nhash, validate_call  # noqa: E402
 
-SOURCES = ("demo_patterns", "compose_send", "os_terms")
+SOURCES = ("demo_patterns", "compose_send", "os_terms", "macos_gui")
 PHONE_INDEX = C.tool_index(json.load(open(C.REPO / "spec" / "proposals" / "tools.0.4.0-android.json")))
 
 
@@ -87,7 +93,7 @@ def main() -> int:
                 elif core(r["request"]) in evc and len(core(r["request"]).split()) >= 4:
                     fail("train_in_eval_core", f"{s}: {r['request']!r}")
     # held-out vocabulary: an eval-only phrase of a vocabulary never occurs in a train or val request of a source that uses the vocabulary
-    own = {"build_demo_patterns": SOURCES, "pools": SOURCES, "common": SOURCES, "build_compose_send": ("compose_send",), "build_os_terms": ("os_terms",)}
+    own = {"build_demo_patterns": SOURCES, "pools": SOURCES, "common": SOURCES, "build_compose_send": ("compose_send",), "build_os_terms": ("os_terms",), "build": ("macos_gui",)}
     held = [(v, it, C.phrase_regex(it)) for v in C.Vocab.registry if v.check for it in v.eval]
     held = [(v, it, rx) for v, it, rx in held if rx is not None]
     for v, it, rx in held:

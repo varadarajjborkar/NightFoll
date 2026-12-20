@@ -121,7 +121,7 @@ pub fn parse_target(request: &str, allow_verbless: bool) -> Option<Target> {
     };
     let mut t = Target::default();
     let mut after_marker = false;
-    for w in rest {
+    for (i, w) in rest.iter().enumerate() {
         let w = w.as_str();
         if matches!(w, "named" | "called" | "labelled" | "labeled" | "titled") {
             after_marker = true;
@@ -131,6 +131,11 @@ pub fn parse_target(request: &str, allow_verbless: bool) -> Option<Target> {
             continue;
         }
         if let Some(q) = ordinal(w) {
+            // "Open Chrome first" is an ordering word after a name, not "the first one" (demo
+            // 2026-12-20: it was taken as a click on the screen).
+            if i + 1 == rest.len() && !t.name.is_empty() && t.noun.is_none() {
+                continue;
+            }
             t.quant = Some(q);
             continue;
         }
@@ -336,6 +341,10 @@ fn name_score(name: &[String], e: &Element) -> u32 {
     }
 }
 
+/// The top-2 margin: when the runner-up scores within this many points of the best match, the
+/// choice is a question, not a pick (a lone match, or one that leads by this much, is acted on).
+pub const TOP2_MARGIN: u32 = 15;
+
 /// Match a target against the elements of the focused window.
 pub fn match_target(t: &Target, elements: &[Element]) -> Pick {
     let pool = role_pool(t.noun.as_deref());
@@ -377,7 +386,10 @@ pub fn match_target(t: &Target, elements: &[Element]) -> Pick {
             return pick_quant(q, &list);
         }
         let best = scored[0].0;
-        let close: Vec<&(u32, &Element)> = scored.iter().filter(|(s, _)| best - s < 15).collect();
+        let close: Vec<&(u32, &Element)> = scored
+            .iter()
+            .filter(|(s, _)| best - s < TOP2_MARGIN)
+            .collect();
         if close.len() > 1 {
             return Pick::Ambiguous(
                 close
@@ -592,6 +604,8 @@ mod tests {
         }
         for r in [
             "open chrome",
+            "Okay, open Chrome first.",
+            "I asked you to open Chrome first.",
             "open safari",
             "go to whatsapp",
             "turn the volume down",

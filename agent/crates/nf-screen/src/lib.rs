@@ -8,7 +8,10 @@
 //! this crate logs or stores them beyond the in-memory state.
 
 mod afford;
+mod aim;
 mod bubble;
+mod drag;
+mod dupes;
 mod events;
 mod like;
 mod names;
@@ -24,9 +27,18 @@ mod tree;
 pub use afford::{
     classify, controls_line, Affordance, Analysis, Classified, MenuAction, ALL as ALL_AFFORDANCES,
 };
+pub use aim::{
+    centre, check_grounded, describe, describe_area, element_at, is_vague, label_fit, off_capture,
+    vet_point, Check, Vet,
+};
 pub use bubble::{
     bubbles_of, match_message, parse_bubble, parse_message_query, Author, Bubble, MessageQuery,
     MsgPick, Parsed, Which,
+};
+pub use drag::{parse_drag, DragIntent, End};
+pub use dupes::{
+    choices_of, is_risky, listing, question as ambiguity_question, risky_duplicates, same_name,
+    Choice, DELETE_VERBS, REACH_VERBS, SEND_VERBS,
 };
 pub use events::{ChangeEvent, Kind, Poll, PollState};
 pub use like::{find_like, like_label_state, parse_like, LikeIntent, LikeState};

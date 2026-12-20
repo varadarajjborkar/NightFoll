@@ -24,6 +24,8 @@ fn world() -> MockExecutor {
 async fn agent(mock: MockExecutor, model: &MockOpenAi, confirm: Answer, host: &[&str]) -> Agent {
     let mut cfg = Config::default();
     cfg.telemetry.enabled = false;
+    // These tests are about the guard; the command gate has its own tests.
+    cfg.chains.gate = false;
     cfg.planner.host.timeout_ms = 3000;
     cfg.executor.call_timeout_ms = 3000;
     cfg.planner.host.base_url = model.base_url();

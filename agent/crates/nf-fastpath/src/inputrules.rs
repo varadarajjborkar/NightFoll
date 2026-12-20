@@ -287,7 +287,7 @@ const TYPED_TEXT_BAD_FIRST: &[&str] = &[
 fn type_head() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:type(?: in| out)?|enter (?:the )?text)\s+").expect("type head")
+        Regex::new(r"(?i)\b(?:type(?: in| out)?|enter (?:the )?text),?\s+").expect("type head")
     })
 }
 
@@ -345,13 +345,43 @@ fn typed_text(plain_text: &str, raw: &str) -> Option<String> {
             .trim()
             .to_string();
     }
+    // "type in hey how are you? Uh WhatsApp?": a hesitation and a short fragment after the
+    // sentence is the speaker thinking aloud about where to send it, not text.
+    let mut dropped = String::new();
+    if let Some(m) = trailing_aside().find(&t) {
+        dropped = alnum(&hesitation().replace_all(&t[m.start()..], " "));
+        t.truncate(m.start() + 1);
+    }
+    // Hesitations inside the text are not typed.
+    let t = hesitation()
+        .replace_all(&t, " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut t = t;
     while t.ends_with(['.', '!', '?', ',', ';', ':']) {
         t.pop();
     }
     let t = t.trim().to_string();
     // The matched words and the spoken words must be the same letters: nothing
     // dropped as filler, nothing added.
-    (!t.is_empty() && alnum(&t) == alnum(plain_text)).then_some(t)
+    let mut spoken = alnum(plain_text);
+    if !dropped.is_empty() && spoken.ends_with(&dropped) {
+        spoken.truncate(spoken.len() - dropped.len());
+    }
+    (!t.is_empty() && alnum(&t) == spoken).then_some(t)
+}
+
+fn trailing_aside() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?i)[.?!]\s+(?:uh+|um+|erm?)\s+\S+(?:\s+\S+){0,2}[.?!]?$").expect("aside")
+    })
+}
+
+fn hesitation() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"(?i)\b(?:uh+|um+)\b[,.]?").expect("hesitation"))
 }
 
 pub(crate) fn known_folder(name: &str, platform: Platform) -> Option<&'static str> {

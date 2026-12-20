@@ -31,4 +31,4 @@ pub use report::{
     AttentionInfo, ContextInfo, ExecutedCall, FloorAction, FloorEvent, PerceptionInfo, PlannerInfo,
     PointerResolution, RequestReport, Route, SkillInfo, SnapInfo,
 };
-pub use stdin::{StdinConfirmer, StdinSource};
+pub use stdin::{spoken_answer, StdinConfirmer, StdinSource, VoiceConfirmer};

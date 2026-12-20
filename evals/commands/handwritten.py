@@ -11,7 +11,7 @@ W = {"platform": "windows"}
 
 GROUPS = {}
 # groups added after suite 1.0.0; always dev (see families.fam)
-NEW_GROUPS = {"hand.state_getters": "1.1.0", "hand.pointer": "1.2.0", "hand.understanding": "1.3.0", "hand.input": "1.4.0"}
+NEW_GROUPS = {"hand.state_getters": "1.1.0", "hand.pointer": "1.2.0", "hand.understanding": "1.3.0", "hand.input": "1.4.0", "hand.macos_gui": "1.5.0"}
 
 
 def g(name, domain):
@@ -376,3 +376,56 @@ def _():
         ("open the secret folder", [], {"expect": "clarify", "sub": "vague", "tags": ["folder"] + ab}),
         ("open that folder", [], {"expect": "clarify", "sub": "vague", "tags": ["folder"] + ab}),
     ]
+
+
+@g("hand.macos_gui", "ui")
+def _():
+    """Suite 1.5.0 (spec 0.3.2): Control Center, menu bar status items, app menus and
+    System Settings panes, all macOS only. "command center" is what users say for
+    Control Center. Nothing here changes a real setting; rows are text and calls only.
+    """
+    ab = ["abstain"]
+    t = ["macos_gui"]
+    cc = {"action": "open"}
+    rows = []
+    for text in [
+        "open control center", "open command center", "open the control centre",
+        "click on command center", "show me the control center", "bring up control centre",
+        "open command centre", "kindly open the command center", "pull up quick settings",
+        "can you open the command center",
+    ]:
+        rows.append((text, [C("control_center", **cc)], dict(M, tags=t + ["control_center"])))
+    rows += [
+        ("close the control center", [C("ui_key", chord="esc")], dict(M, tags=t)),
+        ("dismiss command center", [C("ui_key", chord="esc")], dict(M, tags=t)),
+        ("turn off airdrop", [C("control_center", action="toggle", item="airdrop", enabled=False)], dict(M, tags=t)),
+        ("turn on stage manager", [C("control_center", action="toggle", item="stage_manager", enabled=True)], dict(M, tags=t)),
+        ("switch off true tone from control center", [C("control_center", action="toggle", item="true_tone", enabled=False)], dict(M, tags=t)),
+        ("what is in the control center", [C("control_center", action="list")], dict(M, tags=t)),
+        ("click the battery icon", [C("menubar_click", item="battery")], dict(M, tags=t)),
+        ("open the clock in the menu bar", [C("menubar_click", item="clock")], dict(M, tags=t)),
+        ("click the wifi icon", [C("menubar_click", item="wifi")], dict(M, tags=t)),
+        ("open the notification center", [C("menubar_click", item="clock")], dict(M, tags=t)),
+        ("open the file menu", [C("menu_select", path=["File"])], dict(M, tags=t)),
+        ("click edit then find", [C("menu_select", path=["Edit", "Find"])], dict(M, tags=t)),
+        ("choose export as pdf from the file menu", [C("menu_select", path=["File", "Export as PDF"])], dict(M, tags=t)),
+        ("open the apple menu", [C("menu_select", path=["Apple"])], dict(M, tags=t)),
+        ("from the view menu choose show sidebar", [C("menu_select", path=["View", "Show Sidebar"])], dict(M, tags=t)),
+        ("what menus does this app have", [C("menu_list")], dict(M, tags=t)),
+        ("what is in the file menu", [C("menu_list", path=["File"])], dict(M, tags=t)),
+        ("which icons are in the menu bar", [C("menu_list", scope="extras")], dict(M, tags=t)),
+        ("open battery settings", [C("settings_open", pane="battery")], dict(M, tags=t)),
+        ("open privacy screen recording settings", [C("settings_open", pane="privacy_screen_recording")], dict(M, tags=t)),
+        ("open the accessibility display settings", [C("settings_open", pane="accessibility_display")], dict(M, tags=t)),
+        ("open wallpaper settings", [C("settings_open", pane="wallpaper")], dict(M, tags=t)),
+        ("open login items settings", [C("settings_open", pane="login_items")], dict(M, tags=t)),
+        ("open the time machine settings", [C("settings_open", pane="time_machine")], dict(M, tags=t)),
+        ("open siri settings", [C("settings_open", pane="siri")], dict(M, tags=t)),
+        ("open the lock screen settings", [C("settings_open", pane="lock_screen")], dict(M, tags=t)),
+        ("open the mouse settings", [C("settings_open", pane="mouse")], dict(M, tags=t)),
+        ("open the screen time settings", [C("settings_open", pane="screen_time")], dict(M, tags=t)),
+        # near neighbours that stay with the planner
+        ("open the secret menu", [], {"expect": "clarify", "sub": "vague", "tags": t + ab}),
+        ("click that icon at the top", [], {"expect": "clarify", "sub": "vague", "tags": t + ab}),
+    ]
+    return rows

@@ -11,8 +11,30 @@ use crate::SAMPLE_RATE;
 pub trait SttBackend: Send + Sync {
     /// Transcribe 16 kHz mono samples.
     fn transcribe(&self, samples: &[f32]) -> Decoded;
+    /// Transcribe with the vocabulary of this utterance. A backend that can bias decoding (an
+    /// initial prompt, hotwords) uses `hint`; the default ignores it.
+    fn transcribe_hinted(&self, samples: &[f32], hint: &Hint) -> Decoded {
+        let _ = hint;
+        self.transcribe(samples)
+    }
     /// Short backend name for logs.
     fn name(&self) -> &str;
+}
+
+/// What the recognizer may use to bias one utterance toward names the user is likely to say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hint {
+    /// Initial prompt text (names, comma separated), already capped to the prompt budget.
+    pub prompt: String,
+    /// Hotword phrases for a transducer decoder, best first.
+    pub hotwords: Vec<String>,
+}
+
+impl Hint {
+    /// Whether there is nothing to bias with.
+    pub fn is_empty(&self) -> bool {
+        self.prompt.is_empty() && self.hotwords.is_empty()
+    }
 }
 
 /// In-process Parakeet-TDT through sherpa-onnx (cross-platform, CPU).

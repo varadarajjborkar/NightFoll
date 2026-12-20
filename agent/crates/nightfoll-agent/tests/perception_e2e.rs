@@ -47,6 +47,8 @@ async fn agent(
     tweak: impl FnOnce(&mut Config),
 ) -> Agent {
     let mut cfg = Config::default();
+    cfg.pointer.guard_planner_points = false;
+    cfg.pointer.verify = false;
     cfg.telemetry.enabled = false;
     cfg.planner.host.timeout_ms = 3000;
     cfg.executor.call_timeout_ms = 3000;
@@ -230,9 +232,8 @@ async fn it_works_without_a_change_stream_too() {
 }
 
 #[tokio::test]
-async fn an_ambiguous_name_goes_to_the_planner_with_the_rows_listed() {
+async fn an_ambiguous_name_asks_which_without_the_planner_and_never_clicks() {
     let planner = MockOpenAi::start().await;
-    planner.push(MockReply::Text("Which Priya?".into()));
     let tree = "e1 Row \"Priya | a | 1\" @0,0,100,20\n e2 Row \"Priya | b | 2\" @0,30,100,20\n e3 Row \"Sam | c | 3\" @0,60,100,20";
     let mock = MockExecutor::from_state(state("WhatsApp", Some(tree), true));
     let a = agent(mock.clone(), Some(&planner), None, |c| {
@@ -241,11 +242,12 @@ async fn an_ambiguous_name_goes_to_the_planner_with_the_rows_listed() {
     .await;
     let r = say(&a, "open the priya chat").await;
     assert_eq!(r.route, Route::Reply, "{}", r.render());
-    let m = user_msg(&planner, 0);
+    let q = r.reply.clone().unwrap_or_default();
     assert!(
-        m.contains("e1 Row \"Priya | a | 1\"") && m.contains("e2 Row"),
-        "{m}"
+        q.contains("Priya") && q.contains('1') && q.contains('2'),
+        "{q}"
     );
+    assert!(planner.requests().is_empty());
     assert!(!names(&mock).contains(&"ui_click".to_string()));
 }
 
@@ -360,7 +362,14 @@ async fn a_getter_result_goes_back_to_the_planner_for_another_round() {
 #[tokio::test]
 async fn the_loop_is_bounded() {
     let planner = MockOpenAi::start().await;
-    planner.set_fallback(|_| MockReply::ToolCalls(vec![("ui_tree".into(), json!({}))]));
+    // The planner never stops asking for reads (a repeated bare ui_tree is cut earlier, see
+    // tree_cache_e2e).
+    planner.set_fallback(|_| {
+        MockReply::ToolCalls(vec![
+            ("ui_tree".into(), json!({})),
+            ("window_list".into(), json!({})),
+        ])
+    });
     let mock = MockExecutor::from_state(state("Safari", Some(PICKER), true));
     let a = agent(mock.clone(), Some(&planner), None, |c| {
         c.fastpath.enabled = false;

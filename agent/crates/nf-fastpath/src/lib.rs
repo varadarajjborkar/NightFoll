@@ -22,6 +22,8 @@
 mod apps;
 mod bookmarks;
 mod engine;
+mod guidata;
+mod guirules;
 mod inputrules;
 mod instant;
 mod norm;

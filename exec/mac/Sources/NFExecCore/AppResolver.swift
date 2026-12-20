@@ -185,12 +185,37 @@ enum AppResolver {
 
     struct Scored { var app: AppInfo; var score: Double }
 
+    /// Bundle identifiers of system helpers that have no window the user means by a spoken name.
+    static let systemBackgroundIDs: Set<String> = [
+        "com.apple.systemuiserver", "com.apple.loginwindow", "com.apple.dock", "com.apple.windowserver",
+        "com.apple.notificationcenterui", "com.apple.controlcenter", "com.apple.coreservices.uiagent",
+        "com.apple.universalaccessd", "com.apple.talagent", "com.apple.wallpaper.agent",
+        "com.apple.spotlight", "com.apple.accessibility.universalaccessauthwarn",
+    ]
+
+    /// A background helper (UI agent, login window, Dock) rather than an app: by identifier, by the
+    /// bundle's own background-only flags, or a name that ends in a daemon suffix under CoreServices.
+    static func isSystemBackground(_ c: AppInfo) -> Bool {
+        if let id = c.bundleID?.lowercased(), systemBackgroundIDs.contains(id) { return true }
+        let n = c.name.lowercased()
+        if ["systemuiserver", "loginwindow", "windowserver"].contains(n) { return true }
+        guard let url = c.url, url.path.hasPrefix("/System/Library/CoreServices") else { return false }
+        let b = Bundle(url: url)
+        let flag = { (k: String) -> Bool in
+            (b?.object(forInfoDictionaryKey: k) as? Bool) ?? ((b?.object(forInfoDictionaryKey: k) as? String) == "1")
+        }
+        return flag("LSBackgroundOnly") || flag("LSUIElement")
+    }
+
     static func score(query q: String, candidate: AppInfo, aliasTarget: String?) -> Double {
         let qn = Fuzzy.normalize(q), qs = Fuzzy.squash(q)
         let nn = Fuzzy.normalize(candidate.name), ns = Fuzzy.squash(candidate.name)
         if qn.isEmpty || nn.isEmpty { return 0 }
         if let bid = candidate.bundleID?.lowercased(), bid == q.lowercased() { return 1.0 }
         if qn == nn || qs == ns { return 1.0 }
+        // Background system processes are never a fuzzy answer: "open one server" brought
+        // SystemUIServer to the front in the 2026-12-20 demo. Only their exact name finds them.
+        if isSystemBackground(candidate) { return 0 }
         if let a = aliasTarget {
             let an = Fuzzy.normalize(a)
             if an == nn { return 0.99 }

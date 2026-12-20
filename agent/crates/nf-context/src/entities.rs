@@ -1,0 +1,437 @@
+//! Reference store: the few things "his", "her", "that", "it", "the second one" and "again" can
+//! mean, kept by the host from what the user and the agent just did. Nothing here is sent to the
+//! planner; a request that holds a reference word is rewritten with the thing it names, so the
+//! fast path, the screen route and the planner all see an explicit target. A reference with no
+//! fresh referent is left alone (the normal routes ask).
+//!
+//! Every slot is a single value or a short list with an age limit, so the store never grows.
+
+use std::collections::VecDeque;
+
+const PERSON_TTL: u64 = 30 * 60;
+const ELEMENT_TTL: u64 = 10 * 60;
+const LIST_TTL: u64 = 5 * 60;
+const MAX_LIST: usize = 8;
+
+/// One item of an ordinal list: the label to say and, when the screen has not changed since, the
+/// ref to click.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    /// What the item is called (the lead of its label).
+    pub label: String,
+    /// Ref valid at `Store::set_list` time (the caller checks the screen epoch).
+    pub r#ref: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct List {
+    items: Vec<Item>,
+    at: u64,
+    epoch: u64,
+}
+
+/// What a reference word resolved to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolved {
+    /// Run the request with this text instead.
+    Rewrite {
+        /// The new request text.
+        text: String,
+        /// Which slot answered (for the log).
+        slot: &'static str,
+    },
+    /// Click this ref (an item of a list shown a moment ago, screen unchanged).
+    Click {
+        /// Ref.
+        r#ref: String,
+        /// Its label.
+        label: String,
+    },
+    /// Nothing fresh to resolve the word against, or no reference word.
+    None,
+}
+
+/// The store.
+#[derive(Debug, Clone, Default)]
+pub struct Store {
+    person: Option<(String, u64)>,
+    people: VecDeque<String>,
+    element: Option<(String, u64)>,
+    app: Option<(String, u64)>,
+    lists: VecDeque<List>,
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+                .to_lowercase()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+fn ordinal(w: &str) -> Option<i32> {
+    Some(match w {
+        "first" | "1st" => 1,
+        "second" | "2nd" => 2,
+        "third" | "3rd" => 3,
+        "fourth" | "4th" => 4,
+        "fifth" | "5th" => 5,
+        "last" => -1,
+        _ => return None,
+    })
+}
+
+const POSSESSIVE: &[&str] = &["his", "her", "their", "hers", "theirs"];
+const OBJECT: &[&str] = &["him", "them"];
+const THINGS: &[&str] = &[
+    "chat",
+    "profile",
+    "message",
+    "messages",
+    "contact",
+    "number",
+    "status",
+    "photo",
+    "conversation",
+    "thread",
+    "page",
+];
+const CLICK_VERBS: &[&str] = &["click", "press", "tap", "hit", "select", "choose", "pick"];
+/// Words after which a reference means "the thing to carry out" and must not be rewritten from
+/// the screen (sends and deletes go through the draft and the safety floor).
+const GUARDED: &[&str] = &[
+    "send", "delete", "remove", "erase", "quit", "pay", "buy", "post", "submit",
+];
+
+impl Store {
+    /// A person was named or opened ("Aryan Bains").
+    pub fn note_person(&mut self, now: u64, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        self.people.retain(|p| !p.eq_ignore_ascii_case(name));
+        self.people.push_front(name.to_string());
+        self.people.truncate(4);
+        self.person = Some((name.to_string(), now));
+    }
+
+    /// An element was clicked (its label, lead only).
+    pub fn note_click(&mut self, now: u64, label: &str) {
+        let l = label.trim();
+        if !l.is_empty() {
+            self.element = Some((l.to_string(), now));
+        }
+    }
+
+    /// An app or site was opened or focused.
+    pub fn note_app(&mut self, now: u64, name: &str) {
+        let n = name.trim();
+        if !n.is_empty() {
+            self.app = Some((n.to_string(), now));
+        }
+    }
+
+    /// A list of things shown or offered, top to bottom. `epoch` is the screen change counter at
+    /// the time, so a click by ref is only used while it is unchanged.
+    pub fn set_list(&mut self, now: u64, epoch: u64, items: Vec<Item>) {
+        if items.len() < 2 {
+            return;
+        }
+        let mut items = items;
+        items.truncate(MAX_LIST);
+        self.lists.push_front(List {
+            items,
+            at: now,
+            epoch,
+        });
+        self.lists.truncate(3);
+    }
+
+    /// Forget everything ("forget that").
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The person last named, if recent.
+    pub fn person(&self, now: u64) -> Option<&str> {
+        self.person
+            .as_ref()
+            .filter(|(_, at)| now.saturating_sub(*at) <= PERSON_TTL)
+            .map(|(n, _)| n.as_str())
+    }
+
+    /// The last clicked element, if recent.
+    pub fn element(&self, now: u64) -> Option<&str> {
+        self.element
+            .as_ref()
+            .filter(|(_, at)| now.saturating_sub(*at) <= ELEMENT_TTL)
+            .map(|(n, _)| n.as_str())
+    }
+
+    /// The last opened app or site, if recent.
+    pub fn app(&self, now: u64) -> Option<&str> {
+        self.app
+            .as_ref()
+            .filter(|(_, at)| now.saturating_sub(*at) <= PERSON_TTL)
+            .map(|(n, _)| n.as_str())
+    }
+
+    fn list(&self, now: u64) -> Option<&List> {
+        self.lists
+            .iter()
+            .find(|l| now.saturating_sub(l.at) <= LIST_TTL)
+    }
+
+    /// Resolve the reference words of `text`. `epoch` is the current screen change counter.
+    pub fn resolve(&self, text: &str, now: u64, epoch: u64) -> Resolved {
+        let w = words(text);
+        if w.is_empty() || w.iter().any(|x| GUARDED.contains(&x.as_str())) {
+            return Resolved::None;
+        }
+        // "the second one", "the last one", "second result": an item of the list in view.
+        if let Some(at) = w.iter().position(|x| ordinal(x).is_some()) {
+            let n = ordinal(&w[at]).unwrap_or(0);
+            let tail = &w[at + 1..];
+            let refers = tail
+                .first()
+                .is_some_and(|t| matches!(t.as_str(), "one" | "result" | "option" | "item"));
+            let again = w
+                .iter()
+                .any(|x| x == "again" || x == "re-click" || x == "reclick");
+            if refers && !again {
+                if let Some(l) = self.list(now) {
+                    let idx = if n < 0 {
+                        l.items.len().checked_sub(1)
+                    } else {
+                        Some(n as usize - 1)
+                    };
+                    if let Some(item) = idx.and_then(|i| l.items.get(i)) {
+                        if let (Some(r), true) = (&item.r#ref, l.epoch == epoch) {
+                            return Resolved::Click {
+                                r#ref: r.clone(),
+                                label: item.label.clone(),
+                            };
+                        }
+                        let from = if at > 0 && w[at - 1] == "the" {
+                            at - 1
+                        } else {
+                            at
+                        };
+                        let text = rewrite(&w, from, at + 2, &item.label);
+                        return Resolved::Rewrite { text, slot: "list" };
+                    }
+                }
+                return Resolved::None;
+            }
+        }
+        // "again", "re-click the last one", "click it again": the last click.
+        let again = w
+            .iter()
+            .any(|x| x == "again" || x == "re-click" || x == "reclick");
+        let has_click = w.iter().any(|x| CLICK_VERBS.contains(&x.as_str())) || again;
+        if again && has_click {
+            if let Some(e) = self.element(now) {
+                return Resolved::Rewrite {
+                    text: format!("click {e}"),
+                    slot: "element",
+                };
+            }
+            return Resolved::None;
+        }
+        // "his chat", "her profile", "message him".
+        if let Some(i) = w
+            .iter()
+            .position(|x| POSSESSIVE.contains(&x.as_str()))
+            .filter(|i| w.get(i + 1).is_some_and(|n| THINGS.contains(&n.as_str())))
+        {
+            return match self.person(now) {
+                Some(p) => Resolved::Rewrite {
+                    text: rewrite(&w, i, i + 1, p),
+                    slot: "person",
+                },
+                None => Resolved::None,
+            };
+        }
+        if let Some(i) = w.iter().position(|x| OBJECT.contains(&x.as_str())) {
+            return match self.person(now) {
+                Some(p) => Resolved::Rewrite {
+                    text: rewrite(&w, i, i + 1, p),
+                    slot: "person",
+                },
+                None => Resolved::None,
+            };
+        }
+        // "click it", "open that one", "select that": the last clicked element.
+        let click_at = w.iter().position(|x| CLICK_VERBS.contains(&x.as_str()));
+        if let Some(c) = click_at {
+            let rest = &w[c + 1..];
+            let said_that = rest
+                .first()
+                .is_some_and(|x| x == "it" || x == "that" || x == "this")
+                && rest.len() <= 3
+                && rest
+                    .iter()
+                    .skip(1)
+                    .all(|x| matches!(x.as_str(), "one" | "please" | "again"));
+            if said_that {
+                if let Some(e) = self.element(now) {
+                    return Resolved::Rewrite {
+                        text: format!("{} {e}", w[c]),
+                        slot: "element",
+                    };
+                }
+            }
+        }
+        Resolved::None
+    }
+}
+
+/// `w` with words `from..to` replaced by `with` (the original casing of the rest is lost, which
+/// the routes do not care about).
+fn rewrite(w: &[String], from: usize, to: usize, with: &str) -> String {
+    let mut out: Vec<String> = w[..from].to_vec();
+    out.push(with.to_string());
+    out.extend(w[to.min(w.len())..].iter().cloned());
+    let has_verb = out.iter().any(|x| {
+        CLICK_VERBS.contains(&x.as_str()) || matches!(x.as_str(), "open" | "message" | "call")
+    });
+    let s = out.join(" ");
+    if has_verb {
+        s
+    } else {
+        format!("select {s}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(v: &[&str]) -> Vec<Item> {
+        v.iter()
+            .enumerate()
+            .map(|(i, l)| Item {
+                label: (*l).into(),
+                r#ref: Some(format!("e{}", i + 1)),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn his_chat_after_clicking_a_person_demo_220703() {
+        let mut s = Store::default();
+        s.note_person(100, "Aryan Bains");
+        assert_eq!(
+            s.resolve("open his chat", 130, 0),
+            Resolved::Rewrite {
+                text: "open Aryan Bains chat".into(),
+                slot: "person"
+            }
+        );
+        assert_eq!(
+            s.resolve("Could you please message him", 130, 0),
+            Resolved::Rewrite {
+                text: "could you please message Aryan Bains".into(),
+                slot: "person"
+            }
+        );
+    }
+
+    #[test]
+    fn a_stale_person_is_not_used() {
+        let mut s = Store::default();
+        s.note_person(0, "Aryan Bains");
+        assert_eq!(s.resolve("open his chat", 31 * 60, 0), Resolved::None);
+        assert_eq!(
+            Store::default().resolve("open his chat", 5, 0),
+            Resolved::None
+        );
+    }
+
+    #[test]
+    fn ordinals_use_the_list_in_view_and_click_by_ref_while_the_screen_is_unchanged() {
+        let mut s = Store::default();
+        s.set_list(10, 4, items(&["Mum", "Priya Sharma", "Aryan Bains"]));
+        assert_eq!(
+            s.resolve("the second one", 20, 4),
+            Resolved::Click {
+                r#ref: "e2".into(),
+                label: "Priya Sharma".into()
+            }
+        );
+        assert_eq!(
+            s.resolve("open the last one", 20, 4),
+            Resolved::Click {
+                r#ref: "e3".into(),
+                label: "Aryan Bains".into()
+            }
+        );
+        // The screen changed: the label is said instead.
+        assert_eq!(
+            s.resolve("open the second one", 20, 5),
+            Resolved::Rewrite {
+                text: "open Priya Sharma".into(),
+                slot: "list"
+            }
+        );
+        // An old list is not a referent.
+        assert_eq!(s.resolve("the second one", 10 + 6 * 60, 4), Resolved::None);
+    }
+
+    #[test]
+    fn again_repeats_the_last_click_and_it_means_that_element() {
+        let mut s = Store::default();
+        s.note_click(0, "Shorts");
+        for (t, want) in [
+            ("click it again", "click Shorts"),
+            ("re-click the last one", "click Shorts"),
+            ("click that", "click Shorts"),
+            ("please press it", "press Shorts"),
+        ] {
+            assert_eq!(
+                s.resolve(t, 30, 0),
+                Resolved::Rewrite {
+                    text: want.into(),
+                    slot: "element"
+                },
+                "{t}"
+            );
+        }
+    }
+
+    #[test]
+    fn sends_and_deletes_are_never_rewritten_and_plain_requests_pass() {
+        let mut s = Store::default();
+        s.note_person(0, "Aryan Bains");
+        s.note_click(0, "Shorts");
+        for t in [
+            "send it",
+            "delete that one",
+            "send him a message",
+            "open Chrome",
+            "increase the volume by ten percent",
+            "click on Shorts",
+        ] {
+            assert_eq!(s.resolve(t, 5, 0), Resolved::None, "{t}");
+        }
+    }
+
+    #[test]
+    fn the_store_is_bounded() {
+        let mut s = Store::default();
+        for i in 0..500 {
+            s.note_person(i, &format!("Person {i}"));
+            s.set_list(
+                i,
+                0,
+                items(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]),
+            );
+        }
+        assert!(s.people.len() <= 4);
+        assert!(s.lists.len() <= 3);
+        assert!(s.lists.iter().all(|l| l.items.len() <= MAX_LIST));
+    }
+}

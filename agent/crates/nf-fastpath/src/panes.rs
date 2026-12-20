@@ -81,12 +81,14 @@ fn find(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
 
 /// Canonical pane for a spoken name used together with "settings".
 pub fn pane_for(name: &str) -> Option<&'static str> {
-    find(STRONG, name).or_else(|| find(WEAK, name))
+    find(STRONG, name)
+        .or_else(|| find(WEAK, name))
+        .or_else(|| crate::guidata::pane(name, false))
 }
 
 /// Canonical pane for a bare name ("open bluetooth"). Only strong aliases.
 pub fn strong_pane_for(name: &str) -> Option<&'static str> {
-    find(STRONG, name)
+    find(STRONG, name).or_else(|| crate::guidata::pane(name, true))
 }
 
 #[cfg(test)]

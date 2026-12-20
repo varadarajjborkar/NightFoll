@@ -26,6 +26,11 @@ pub fn tool_defs() -> Vec<ToolDef> {
         .as_array()
         .expect("spec.tools is an array")
         .iter()
+        .filter(|t| {
+            t["platforms"]
+                .as_array()
+                .is_none_or(|p| p.iter().any(|x| x == "windows"))
+        })
         .map(|t| ToolDef {
             name: t["name"].as_str().unwrap_or_default().to_string(),
             description: t["description"].as_str().unwrap_or_default().to_string(),
@@ -64,7 +69,7 @@ mod tests {
     #[test]
     fn spec_has_52_tools_for_windows() {
         assert_eq!(tool_defs().len(), 52);
-        assert_eq!(spec()["version"], "0.3.1");
+        assert_eq!(spec()["version"], "0.3.2");
     }
 
     #[test]

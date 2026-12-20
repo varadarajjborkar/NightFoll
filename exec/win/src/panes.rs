@@ -172,10 +172,20 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let list = desc.split("e.g. ").nth(1).unwrap();
+        let list = desc.split("e.g. ").nth(1).unwrap().split(". ").next().unwrap();
         let ids: Vec<&str> = list.split(',').map(|s| s.trim()).collect();
         assert!(ids.len() >= 25, "{ids:?}");
+        // ids that only exist on macOS: the spec lists them for the shared tool
+        const MAC_ONLY: &[&str] = &[
+            "battery_health", "privacy_accessibility", "privacy_full_disk", "privacy_location",
+            "accessibility_display", "accessibility_zoom", "control_center", "spotlight", "siri",
+            "lock_screen", "touch_id", "time_machine", "login_items", "screen_time", "apple_id",
+            "icloud", "game_center", "family", "wallpaper", "sharing", "about", "desktop_dock",
+        ];
         for id in ids {
+            if MAC_ONLY.contains(&id) {
+                continue;
+            }
             match resolve_pane(id) {
                 PaneMatch::Found { id: got, uri, .. } => {
                     assert_eq!(got, id, "{id} resolved to {got}");

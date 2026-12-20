@@ -158,6 +158,107 @@ pub(crate) fn is_remark(transcript: &str) -> bool {
     ) || w.len() >= 3 && w[..3].contains(&"it's")
 }
 
+/// What is left of a transcript once first-person narration is dropped.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Narration {
+    /// Nothing to drop.
+    None,
+    /// Only narration: do nothing.
+    Only,
+    /// Narration then a request: act on the request.
+    Rest(String),
+}
+
+/// Whether one sentence is the speaker talking about what they will do ("I'll just pause this",
+/// "I need to take a pause because ...", "so you and I'll take a pause after this"), not asking
+/// for it. Needs a first-person opener and a verb that is talk, not an action on the computer.
+fn is_narration_sentence(sentence: &str) -> bool {
+    let w = words_of(sentence);
+    let w: Vec<&str> = w
+        .iter()
+        .map(String::as_str)
+        .skip_while(|x| {
+            matches!(
+                *x,
+                "uh" | "um"
+                    | "okay"
+                    | "ok"
+                    | "so"
+                    | "well"
+                    | "oh"
+                    | "yeah"
+                    | "and"
+                    | "but"
+                    | "anyways"
+                    | "anyway"
+                    | "you"
+                    | "hmm"
+            )
+        })
+        .filter(|x| !matches!(*x, "just" | "also" | "now" | "gonna"))
+        .collect();
+    if w.iter()
+        .any(|x| matches!(*x, "please" | "could" | "can" | "would"))
+    {
+        return false;
+    }
+    let verb = match w.as_slice() {
+        ["i'll" | "we'll", verb, ..]
+        | ["i" | "we", "will", verb, ..]
+        | ["i'm", "going", "to", verb, ..]
+        | ["i", "am", "going", "to", verb, ..]
+        | ["i" | "we", "need" | "have" | "want", "to", verb, ..]
+        | ["let", "me", verb, ..] => *verb,
+        _ => return false,
+    };
+    if verb == "take" {
+        // "take a pause" is narration, "take a screenshot" is a request.
+        return w.iter().any(|x| {
+            matches!(
+                *x,
+                "pause" | "break" | "time" | "moment" | "minute" | "second"
+            )
+        });
+    }
+    matches!(
+        verb,
+        "pause"
+            | "wait"
+            | "see"
+            | "check"
+            | "explain"
+            | "say"
+            | "talk"
+            | "think"
+            | "look"
+            | "stay"
+            | "keep"
+            | "continue"
+    )
+}
+
+/// Drop narration sentences from a transcript. A demo narrates while it runs, and "pause" or
+/// "take" inside that narration must not become a media key or a click.
+pub(crate) fn strip_narration(transcript: &str) -> Narration {
+    let sentences: Vec<&str> = transcript
+        .split(['.', '?', '!'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let keep: Vec<&str> = sentences
+        .iter()
+        .copied()
+        .filter(|s| !is_narration_sentence(s))
+        .collect();
+    if keep.len() == sentences.len() {
+        return Narration::None;
+    }
+    if keep.is_empty() {
+        return Narration::Only;
+    }
+    Narration::Rest(keep.join(". "))
+}
+
 /// A short statement that reads like text to write, not a request: it starts with the speaker
 /// ("I'll be sending you soon"), has no command word and is short. Right after the agent typed a
 /// message, it is probably more of that message.
@@ -304,6 +405,32 @@ pub(crate) fn polish(reply: &str, transcript: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narration_is_not_a_command() {
+        for said in [
+            "I'll just pause this.",
+            "I need to take a pause because I every Messages which I send, it gets registered.",
+            "So you and I'll take a pause after this.",
+            "Uh okay, I'm going to take a break.",
+        ] {
+            assert_eq!(strip_narration(said), Narration::Only, "{said}");
+        }
+        assert_eq!(
+            strip_narration("I'll just pause this. Uh okay, close the Chess Games."),
+            Narration::Rest("Uh okay, close the Chess Games".into())
+        );
+        for said in [
+            "Pause the video.",
+            "Could you pause this?",
+            "I'll close it.",
+            "Please take a screenshot.",
+            "I need to open the terminal.",
+            "I'll take a screenshot.",
+        ] {
+            assert_eq!(strip_narration(said), Narration::None, "{said}");
+        }
+    }
 
     #[test]
     fn remarks_about_the_agent_get_a_neutral_reply() {

@@ -6,8 +6,12 @@ use std::time::Instant;
 pub struct Transcript {
     /// Turn counter within the engine, starting at 1.
     pub turn: u64,
-    /// Text of the transcript.
+    /// Text of the transcript, after vocabulary correction.
     pub text: String,
+    /// Text as the recognizer wrote it, before correction (equal to `text` when nothing changed).
+    pub raw_text: String,
+    /// Replacements the corrector made, in order.
+    pub corrections: Vec<nf_vocab::Correction>,
     /// True for the last transcript of the turn.
     pub is_final: bool,
     /// Position of the first sample of the utterance in the session audio, in milliseconds.

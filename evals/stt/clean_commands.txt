@@ -1,0 +1,63 @@
+open Safari
+open the App Store
+turn the volume down by twenty percent
+increase the brightness by ten percent
+close this tab
+close the current tab on Safari
+minimize the terminal
+could you leave a comment under this video
+take a shot of the screen
+open the main door
+I ate a few chips
+open Chrome for me
+open WhatsApp and send a message
+scroll down a little
+scroll the reels for me
+like this video
+click on the send button
+open YouTube and search for music
+search Reddit on Chrome
+switch to the first tab
+close all the tabs on the right
+what time is it
+turn on the Bluetooth
+turn off the Bluetooth
+switch to dark mode
+open System Settings
+open Mission Control
+mute the sound
+play the next song
+pause the music
+open Notes and write a list
+open the downloads folder
+bring the terminal in front
+tile the windows to the left
+please maximize this window
+hide the Dock
+could you try again
+send it
+open Instagram dot com on Safari
+type hey how are you
+go back to the previous page
+open the chat with Aryan Bains
+click on Varadaraj Borkar
+select the second one
+open the command center
+close the window which is on right now
+open a new tab
+close Slack
+take a pawn and move it forward
+open the code editor
+show me the comments
+play a short video
+open Firefox
+open Spotify
+search for chess openings
+open the main menu
+quit Terminal
+close the settings app
+open Messages
+open vscode
+open the system settings
+open Telegram
+open Subscriptions

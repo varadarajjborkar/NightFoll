@@ -58,8 +58,25 @@ fn mock(with_screen: bool, tree: &str) -> MockExecutor {
 }
 
 async fn agent(mock: MockExecutor, planner: &MockOpenAi, grounder: &MockOpenAi) -> Agent {
+    agent_cfg(mock, planner, grounder, |c| {
+        c.pointer.guard_planner_points = false;
+        c.pointer.verify = false;
+    })
+    .await
+}
+
+/// The same agent with the pointer policy of the product (guard and second pass on) unless
+/// `tune` changes it.
+async fn agent_cfg(
+    mock: MockExecutor,
+    planner: &MockOpenAi,
+    grounder: &MockOpenAi,
+    tune: impl FnOnce(&mut Config),
+) -> Agent {
     let mut cfg = Config::default();
     cfg.telemetry.enabled = false;
+    // these tests are about the planner's pointer tools; "drag X to Y" has its own route
+    cfg.board.drag = false;
     cfg.planner.host.timeout_ms = 3000;
     cfg.planner.host.base_url = planner.base_url();
     cfg.grounder.host.timeout_ms = 3000;
@@ -72,6 +89,7 @@ async fn agent(mock: MockExecutor, planner: &MockOpenAi, grounder: &MockOpenAi) 
     cfg.perception.settle_cap_ms = 100;
     cfg.fastpath.enabled = false;
     cfg.perception.direct_click = false;
+    tune(&mut cfg);
     let inst = mock.state().installed;
     Agent::new(
         cfg,
@@ -455,9 +473,15 @@ async fn an_invented_ref_the_grounder_cannot_find_asks_and_an_empty_one_never_re
     let m = mock(true, PLAIN_TREE);
     let a = agent(m.clone(), &p, &g).await;
     let r = say(&a, "scroll down a bit").await;
-    assert_eq!(r.route, Route::Reply, "{}", r.render());
+    // Nothing is named: the window in front is scrolled and the grounder is never asked.
+    assert_eq!(r.route, Route::Planner, "{}", r.render());
     assert_eq!(g.requests().len(), 0);
-    assert!(m.calls().iter().all(|c| c.name != "ui_scroll"));
+    let sent = m
+        .calls()
+        .into_iter()
+        .find(|c| c.name == "ui_scroll")
+        .unwrap();
+    assert!(sent.arguments.get("ref").is_none() && sent.arguments.get("x").is_none());
 }
 
 #[tokio::test]
@@ -481,4 +505,218 @@ async fn a_scroll_with_the_ref_hash_one_scrolls_the_window_in_front() {
         .find(|c| c.name == "ui_scroll")
         .unwrap();
     assert_eq!(sent.arguments, json!({"dy": 10}));
+}
+
+/// A grounder that always answers the same pixel point on the 1000x800 capture.
+fn point_grounder(g: &MockOpenAi, x: u32, y: u32) {
+    g.set_fallback(move |_| MockReply::Text(format!(r#"{{"x":{x},"y":{y}}}"#)));
+}
+
+fn clicks(m: &MockExecutor) -> Vec<String> {
+    m.state().gestures
+}
+
+#[tokio::test]
+async fn a_planner_guess_of_coordinates_never_clicks_where_it_guessed() {
+    // Demo 2026-12-20: "click on WhatsApp" became ui_click 433,854 written by the planner.
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    point_grounder(&g, 500, 250);
+    plan(&p, "ui_click", json!({"x": 433, "y": 854}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |c| c.pointer.verify = false).await;
+    let r = say(&a, "Uh could you please click on WhatsApp").await;
+    assert_eq!(r.route, Route::Planner, "{}", r.render());
+    // The grounder was asked about the thing named, found at (100 + 250, 50 + 100).
+    assert!(asked(&g, 0).ends_with("Your target is:\nWhatsApp"));
+    assert_eq!(clicks(&m), ["click 350,150 mods= hold=0"]);
+    let pr = &r.pointer[0];
+    assert_eq!(
+        (pr.source.as_str(), pr.check.as_deref()),
+        ("planner_guard", Some("describe"))
+    );
+    no_screen_ref_reached_the_executor(&m);
+}
+
+#[tokio::test]
+async fn numbers_the_user_said_are_kept_and_nothing_is_grounded() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    point_grounder(&g, 500, 250);
+    plan(&p, "ui_click", json!({"x": 433, "y": 854}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |_| {}).await;
+    let r = say(&a, "click at 433 854").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert_eq!(g.requests().len(), 0);
+    assert_eq!(clicks(&m), ["click 433,854 mods= hold=0"]);
+}
+
+#[tokio::test]
+async fn a_guess_with_no_named_target_is_a_question() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    point_grounder(&g, 500, 250);
+    plan(&p, "ui_click", json!({"x": 433, "y": 854}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |_| {}).await;
+    let r = say(&a, "click it").await;
+    assert_eq!(r.route, Route::Reply, "{}", r.render());
+    assert!(r.message.contains("Which one"), "{}", r.message);
+    assert!(clicks(&m).is_empty());
+    assert_eq!(g.requests().len(), 0);
+}
+
+#[tokio::test]
+async fn a_placeholder_description_is_replaced_by_the_target_of_the_request() {
+    // Demo 2026-12-20: the planner wrote `screen:#1` and the grounder was sent that.
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    point_grounder(&g, 500, 250);
+    plan(&p, "ui_click", json!({"ref": "screen:#1"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |c| c.pointer.verify = false).await;
+    let r = say(&a, "click on command centre").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert!(asked(&g, 0).ends_with("Your target is:\ncommand centre"));
+    assert_eq!(clicks(&m), ["click 350,150 mods= hold=0"]);
+}
+
+#[tokio::test]
+async fn two_passes_that_disagree_ask_instead_of_clicking() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(MockReply::Text(r#"{"x":500,"y":250}"#.into()));
+    g.push(MockReply::Text(r#"{"x":900,"y":700}"#.into()));
+    plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |_| {}).await;
+    let r = say(&a, "click the Docs link").await;
+    assert_eq!(r.route, Route::Reply, "{}", r.render());
+    assert!(r.message.contains("Docs link"), "{}", r.message);
+    assert!(clicks(&m).is_empty());
+    assert_eq!(g.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn two_passes_that_agree_click_the_first_point() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(MockReply::Text(r#"{"x":500,"y":250}"#.into()));
+    g.push(MockReply::Text(r#"{"x":500,"y":500}"#.into()));
+    plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |_| {}).await;
+    let r = say(&a, "click the Docs link").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert_eq!(clicks(&m), ["click 350,150 mods= hold=0"]);
+    assert_eq!(r.pointer[0].check.as_deref(), Some("zoom"));
+}
+
+#[tokio::test]
+async fn a_point_outside_the_capture_is_never_clicked() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    point_grounder(&g, 1400, 250);
+    plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |_| {}).await;
+    let r = say(&a, "click the Docs link").await;
+    assert_eq!(r.route, Route::Reply, "{}", r.render());
+    assert!(clicks(&m).is_empty());
+}
+
+#[tokio::test]
+async fn a_click_leaves_an_opt_in_record_for_the_replay_eval() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_string_lossy().to_string();
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(MockReply::Text(r#"{"x":500,"y":250}"#.into()));
+    g.push(MockReply::Text(r#"{"x":500,"y":500}"#.into()));
+    plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |c| {
+        c.pointer.record = true;
+        c.pointer.record_dir = root.clone();
+    })
+    .await;
+    let r = say(&a, "click the Docs link").await;
+    assert!(r.succeeded(), "{}", r.render());
+    let folders: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    assert_eq!(folders.len(), 1);
+    let rec: Value = serde_json::from_str(
+        &std::fs::read_to_string(folders[0].path().join("record.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(rec["target"], "the Docs link");
+    assert_eq!(rec["decision"], "click");
+    assert!(folders[0].path().join("screen.jpg").exists());
+}
+
+#[tokio::test]
+async fn nothing_is_recorded_unless_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_string_lossy().to_string();
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    point_grounder(&g, 500, 250);
+    plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |c| {
+        c.pointer.verify = false;
+        c.pointer.record_dir = root.clone();
+    })
+    .await;
+    let r = say(&a, "click the Docs link").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// A grounder reply whose digit tokens each had probability `p`.
+fn sure_of_digits(x: u32, y: u32, p: f64) -> MockReply {
+    let lp = p.ln();
+    let mut toks = vec![json!({"token": "{\"", "logprob": 0.0})];
+    for d in format!("{x}{y}").chars() {
+        toks.push(json!({"token": d.to_string(), "logprob": lp}));
+    }
+    MockReply::Json(json!({"choices": [{
+        "message": {"role": "assistant", "content": format!(r#"{{"x":{x},"y":{y}}}"#)},
+        "finish_reason": "stop",
+        "logprobs": {"content": toks}}]}))
+}
+
+#[tokio::test]
+async fn a_point_the_grounder_was_unsure_of_is_a_question_before_the_second_pass() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(sure_of_digits(500, 250, 0.2));
+    plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |_| {}).await;
+    let r = say(&a, "click the Docs link").await;
+    assert_eq!(r.route, Route::Reply, "{}", r.render());
+    assert!(r.message.contains("Docs link"), "{}", r.message);
+    assert!(clicks(&m).is_empty());
+    // The second pass is not spent on a point that is already refused.
+    assert_eq!(g.requests().len(), 1);
+    assert_eq!(g.requests()[0]["logprobs"], true);
+}
+
+#[tokio::test]
+async fn a_confident_point_goes_on_to_the_second_pass_and_clicks() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(sure_of_digits(500, 250, 0.8));
+    g.push(sure_of_digits(500, 500, 0.8));
+    plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |_| {}).await;
+    let r = say(&a, "click the Docs link").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert_eq!(clicks(&m), ["click 350,150 mods= hold=0"]);
+}
+
+#[tokio::test]
+async fn the_confidence_floor_can_be_turned_off() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(sure_of_digits(500, 250, 0.2));
+    g.push(sure_of_digits(500, 500, 0.2));
+    plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |c| c.pointer.min_conf = 0.0).await;
+    let r = say(&a, "click the Docs link").await;
+    assert!(r.succeeded(), "{}", r.render());
 }

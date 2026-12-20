@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "request": "click on the Save button",
+  "target": "the Save button",
+  "tool": "ui_click",
+  "role": "click",
+  "first": [
+    360,
+    150
+  ],
+  "distance": null,
+  "agree_limit": 0.03,
+  "verify": true,
+  "confirmed_ref": "e7",
+  "chosen": [
+    360,
+    150
+  ],
+  "truth": [
+    300,
+    100,
+    120,
+    100
+  ],
+  "should_ask": null
+}

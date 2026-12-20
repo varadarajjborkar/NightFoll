@@ -113,6 +113,11 @@ pub(crate) fn is_unasked_move(request: &str, call: &ToolCall) -> bool {
             .any(|w| MOVE_WORDS.contains(&w.as_str()))
 }
 
+/// An utterance longer than this many words is a ramble: a destructive verb counts only in its
+/// last [`TAIL_WORDS`] words.
+pub(super) const LONG_UTTERANCE: usize = 24;
+pub(super) const TAIL_WORDS: usize = 12;
+
 /// What the guard decided for one call.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Guard {
@@ -230,7 +235,15 @@ pub(crate) fn check(request: &str, call: &ToolCall, apps: &AppIndex) -> Guard {
     let Some(k) = kind(call) else {
         return Guard::Allow;
     };
-    let ws = words(request);
+    let all = words(request);
+    // A long ramble: only its last clause can be the request. "...the chain is not ready, the
+    // planner and the decision should work together... what do you think about closing
+    // this idea" must not close an app because "close" is somewhere in it.
+    let ws: Vec<String> = if all.len() > LONG_UTTERANCE {
+        all[all.len() - TAIL_WORDS..].to_vec()
+    } else {
+        all
+    };
     let verbs = if k == Kind::Dock {
         REMOVE_VERBS
     } else {
@@ -356,6 +369,16 @@ mod tests {
 
     fn ok(req: &str, c: &ToolCall) -> bool {
         check(req, c, &idx()) == Guard::Allow
+    }
+
+    #[test]
+    fn a_long_ramble_needs_the_verb_and_the_target_in_its_last_clause() {
+        let ramble = "First of all I would want to close the loop because the chain is not ready to make a demo sort of thing and even if I say so it does not have that much of idea so the planner and the decision should work together I guess in order to have a chain of actions or states in the future";
+        assert!(!ok(ramble, &quit("WhatsApp")));
+        let ask = "so the planner and the decision model should work together in order to have a chain of actions or states I guess and then could it please close WhatsApp now";
+        assert!(ok(ask, &quit("WhatsApp")));
+        // A short request is read whole.
+        assert!(ok("close WhatsApp", &quit("WhatsApp")));
     }
 
     #[test]

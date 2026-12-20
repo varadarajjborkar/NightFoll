@@ -254,20 +254,65 @@ enum Gesture {
         s.pause(holdMs)
     }
 
+    /// Timing of a drag. Many apps (Chess.app, game boards, sliders with a drag threshold) ignore a drag
+    /// that teleports: they need the pointer to rest on the item, the press to register, a first small
+    /// movement that crosses the drag threshold, a steady stream of drag events and a short rest over the
+    /// drop target before the release. Every part is a parameter so tests pin it and trials tune it.
+    struct DragTiming: Equatable {
+        /// Rest after moving the pointer to the start, before pressing (hover registers).
+        var settleMs = 60
+        /// Rest after the press, before the first drag event (the `hold_ms` argument when given).
+        var pressMs = 60
+        /// Time spent between the first drag event and the last (the `duration_ms` argument).
+        var durationMs = 400
+        /// Target time between two drag events; with `durationMs` it sets how many events are posted.
+        var stepMs = 10
+        /// Fewest drag events, however short the drag.
+        var minSteps = 12
+        /// Distance of the first drag event from the start (crosses the drag threshold); 0 turns it off.
+        var slopPx = 6.0
+        /// Rest after the first drag event, so the app starts the drag before the move proper.
+        var slopRestMs = 25
+        /// Rest over the drop target after the last drag event, before the release.
+        var dropMs = 80
+
+        init(durationMs: Int = 400, holdMs: Int = 0) {
+            self.durationMs = durationMs
+            if holdMs > 0 { pressMs = holdMs }
+        }
+
+        /// Number of drag events of the move proper for a route of `legs` segments.
+        func steps(legs: Int) -> Int {
+            max(legs, minSteps, min(400, durationMs / max(1, stepMs)))
+        }
+    }
+
     static func drag(_ s: InputSession, from: CGPoint, to: CGPoint, path: [CGPoint], button: MouseButton,
                      flags: CGEventFlags, durationMs: Int, holdMs: Int) {
+        drag(s, from: from, to: to, path: path, button: button, flags: flags, timing: DragTiming(durationMs: durationMs, holdMs: holdMs))
+    }
+
+    static func drag(_ s: InputSession, from: CGPoint, to: CGPoint, path: [CGPoint], button: MouseButton,
+                     flags: CGEventFlags, timing t: DragTiming) {
         s.send(.mouseMove(from, flags))
-        s.pause(30)
+        s.pause(t.settleMs)
         s.send(.mouseDown(button, from, flags, 1))
-        s.pause(holdMs > 0 ? holdMs : 30)
-        let steps = max(path.count + 1, min(400, durationMs / 8))
-        let pts = route(from: from, to: to, path: path, steps: steps)
-        let per = durationMs > 0 ? max(1, durationMs / max(1, pts.count)) : 0
+        s.pause(t.pressMs)
+        // The first drag event: a few points along the way, so the drag threshold is crossed at once.
+        let first = path.first ?? to
+        let len = hypot(Double(first.x - from.x), Double(first.y - from.y))
+        if t.slopPx > 0, len > t.slopPx * 2 {
+            let k = t.slopPx / len
+            s.send(.mouseDrag(button, CGPoint(x: from.x + (first.x - from.x) * k, y: from.y + (first.y - from.y) * k), flags))
+            s.pause(t.slopRestMs)
+        }
+        let pts = route(from: from, to: to, path: path, steps: t.steps(legs: path.count + 1))
+        let per = t.durationMs > 0 ? max(1, t.durationMs / max(1, pts.count)) : 0
         for q in pts {
             s.send(.mouseDrag(button, q, flags))
             s.pause(per)
         }
-        s.pause(30)
+        s.pause(t.dropMs)
         s.send(.mouseUp(button, to, flags, 1))
     }
 

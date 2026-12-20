@@ -99,20 +99,36 @@ enum Command {
         #[arg(long)]
         require_grounder: bool,
     },
-    /// Listen on the microphone and run each spoken request (local Parakeet STT,
-    /// automatic end of turn; Ctrl-C quits). Built with `--features voice`.
+    /// Listen on the microphone and run each spoken request (automatic end of turn; Ctrl-C
+    /// quits). The engine comes from `[stt] engine` or `--stt`; every transcript is corrected
+    /// against the vocabulary of the moment (windows, labels, running and installed apps).
+    /// Built with `--features voice`.
     #[cfg(feature = "voice")]
     Listen {
-        /// Speech models directory holding the Parakeet folder and silero_vad.onnx.
-        #[arg(long, default_value = "~/nightfoll-data/voice/models")]
-        models: String,
-        /// Parakeet model folder inside `models`.
-        #[arg(long, default_value = "parakeet-v3-int8")]
-        stt_model: String,
-        /// Use a loopback STT server instead of in-process Parakeet, for example
-        /// `http://127.0.0.1:8765` for Bark 3.0 Pro (`evals/stt/bark_server.py`).
+        /// Speech models directory holding the Parakeet folder and silero_vad.onnx
+        /// (default: `[stt] models_dir`, else `~/nightfoll-data/voice/models`).
+        #[arg(long)]
+        models: Option<String>,
+        /// Parakeet model folder inside `models` (default: `[stt] parakeet_model`).
+        #[arg(long)]
+        stt_model: Option<String>,
+        /// Speech engine: `parakeet` (in process), `bark` (Bark 3.0 Pro on the loopback server
+        /// `[stt] bark_url`, default 127.0.0.1:8765) or `whisper` (whisper.cpp sidecar).
+        /// A missing sidecar falls back to Parakeet with a warning.
+        #[arg(long)]
+        stt: Option<String>,
+        /// Use this loopback STT server instead of the engine above (override), for example
+        /// `http://127.0.0.1:8765` (`evals/stt/bark_server.py`).
         #[arg(long)]
         stt_url: Option<String>,
+        /// How readily a heard word is replaced by a vocabulary name: 0 off to 1 aggressive
+        /// (default: `[stt] fuzziness`).
+        #[arg(long)]
+        fuzziness: Option<f64>,
+        /// Save every utterance as a WAV (and a text file) in `~/nightfoll-data/voice/utterances`
+        /// (also `[stt] save_audio = true`).
+        #[arg(long)]
+        save_audio: bool,
         /// Extra names to snap misheard words to, comma separated (installed apps are added).
         #[arg(long, value_delimiter = ',')]
         lexicon: Vec<String>,
@@ -236,6 +252,18 @@ fn load_config(cli: &Cli) -> Result<Config> {
     Ok(cfg)
 }
 
+fn is_listen(c: &Command) -> bool {
+    #[cfg(feature = "voice")]
+    {
+        matches!(c, Command::Listen { .. })
+    }
+    #[cfg(not(feature = "voice"))]
+    {
+        let _ = c;
+        false
+    }
+}
+
 async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
     let platform = match cli.platform.as_deref() {
         None => Platform::current(),
@@ -246,6 +274,9 @@ async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
     };
     let confirmer: Arc<dyn Confirmer> = if cli.yes {
         Arc::new(FixedConfirmer(Answer::Yes))
+    } else if is_listen(&cli.command) {
+        // The user speaks and never types: questions are answered by voice.
+        nightfoll_agent::VoiceConfirmer::global()
     } else {
         Arc::new(StdinConfirmer)
     };
@@ -471,20 +502,24 @@ async fn dispatch(cli: &Cli, agent: &Agent) -> Result<i32> {
         Command::Listen {
             models,
             stt_model,
+            stt,
             stt_url,
+            fuzziness,
+            save_audio,
             lexicon,
             wav,
         } => {
-            voice::listen(
-                agent,
-                models,
-                stt_model,
-                stt_url.as_deref(),
-                lexicon,
-                wav,
-                cli.json,
-            )
-            .await?;
+            let opts = voice::ListenOptions {
+                models: models.as_deref(),
+                stt_model: stt_model.as_deref(),
+                stt: stt.as_deref(),
+                stt_url: stt_url.as_deref(),
+                fuzziness: *fuzziness,
+                save_audio: *save_audio,
+                extra: lexicon,
+                wavs: wav,
+            };
+            voice::listen(agent, &opts, cli.json).await?;
         }
         Command::Bench { .. } | Command::History { .. } => {}
         #[cfg(feature = "mock")]
@@ -495,16 +530,66 @@ async fn dispatch(cli: &Cli, agent: &Agent) -> Result<i32> {
 
 #[cfg(feature = "voice")]
 mod voice {
-    //! Microphone -> VAD -> end of turn -> Parakeet -> agent, one request per final transcript.
+    //! Microphone -> VAD -> end of turn -> recognizer -> vocabulary correction -> agent, one
+    //! request per final transcript.
 
     use super::print_report;
     use anyhow::{anyhow, Context, Result};
+    use nf_config::SttEngine;
     use nf_core_types::Transcript;
+    use nf_vocab::{Corrector, CorrectorConfig, SharedVocab, Source};
     use nf_voice::audio::MicCapture;
-    use nf_voice::{Lexicon, Mode, ModelPaths, TranscriptSource, VoiceConfig, VoiceEngine};
+    use nf_voice::whisper::{WhisperBackend, WhisperConfig};
+    use nf_voice::{Mode, ModelPaths, TranscriptSource, VoiceConfig, VoiceEngine};
     use nightfoll_agent::Agent;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::time::Duration;
+
+    /// What `listen` was asked for on the command line.
+    pub struct ListenOptions<'a> {
+        pub models: Option<&'a str>,
+        pub stt_model: Option<&'a str>,
+        pub stt: Option<&'a str>,
+        pub stt_url: Option<&'a str>,
+        pub fuzziness: Option<f64>,
+        pub save_audio: bool,
+        pub extra: &'a [String],
+        pub wavs: &'a [PathBuf],
+    }
+
+    /// Where speech is turned into text.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum SttSource {
+        /// In-process Parakeet.
+        Parakeet,
+        /// A loopback server at this URL (Bark, or whatever `--stt-url` names).
+        Server(String),
+        /// The whisper.cpp sidecar.
+        Whisper,
+    }
+
+    /// The engine to use: `--stt-url` overrides everything, then `--stt`, then `[stt] engine`.
+    pub fn resolve_source(
+        flag: Option<&str>,
+        url: Option<&str>,
+        cfg_engine: SttEngine,
+        bark_url: &str,
+    ) -> Result<SttSource> {
+        if let Some(u) = url {
+            return Ok(SttSource::Server(u.to_string()));
+        }
+        let engine = match flag {
+            Some(f) => SttEngine::parse(f)
+                .ok_or_else(|| anyhow!("unknown --stt {f:?}: use parakeet, bark or whisper"))?,
+            None => cfg_engine,
+        };
+        Ok(match engine {
+            SttEngine::Parakeet => SttSource::Parakeet,
+            SttEngine::Bark => SttSource::Server(bark_url.to_string()),
+            SttEngine::Whisper => SttSource::Whisper,
+        })
+    }
 
     fn expand_home(p: &str) -> PathBuf {
         match (p.strip_prefix("~/"), std::env::var_os("HOME")) {
@@ -513,79 +598,161 @@ mod voice {
         }
     }
 
-    /// Display names of the apps in /Applications, /System/Applications and ~/Applications.
-    fn installed_app_names() -> Vec<String> {
-        let mut dirs = vec![
-            PathBuf::from("/Applications"),
-            PathBuf::from("/System/Applications"),
-        ];
-        if let Some(h) = std::env::var_os("HOME") {
-            dirs.push(PathBuf::from(h).join("Applications"));
+    /// The `heard:` line: the raw text, and the corrected text when a correction applied.
+    /// Speech end to final transcript, in milliseconds.
+    fn final_ms(t: &nf_voice::Transcript) -> u64 {
+        t.endpoint_wait_ms + t.latency_ms
+    }
+
+    /// The agent request for a final voice transcript (corrected text, timings, confidence).
+    fn request(t: &nf_voice::Transcript) -> Transcript {
+        Transcript {
+            text: t.text.trim().to_string(),
+            confidence: t.confidence,
+            stt_latency_ms: Some(final_ms(t)),
+            words: t
+                .words
+                .iter()
+                .map(|w| nf_core_types::WordTiming {
+                    word: w.word.clone(),
+                    start_ms: w.start_ms,
+                    end_ms: w.end_ms,
+                })
+                .collect(),
         }
-        let mut out = Vec::new();
-        for d in dirs {
-            let Ok(rd) = std::fs::read_dir(&d) else {
-                continue;
-            };
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if let Some(stem) = name.strip_suffix(".app") {
-                    out.push(stem.to_string());
+    }
+
+    pub fn heard_line(raw: &str, text: &str, ms: u64) -> String {
+        if !raw.is_empty() && raw.trim() != text {
+            format!(
+                "heard: \"{}\" (corrected: \"{text}\") (speech end to text {ms} ms)",
+                raw.trim()
+            )
+        } else {
+            format!("heard: \"{text}\" (speech end to text {ms} ms)")
+        }
+    }
+
+    fn parakeet(cfg: VoiceConfig, model: &str) -> Result<(VoiceEngine, String)> {
+        Ok((
+            VoiceEngine::new(cfg).map_err(|e| anyhow!("cannot load speech models: {e}"))?,
+            format!("local Parakeet {model}"),
+        ))
+    }
+
+    fn build_engine(
+        cfg: VoiceConfig,
+        source: &SttSource,
+        explicit_url: bool,
+        stt: &nf_config::SttConfig,
+        stt_model: &str,
+        models: &Path,
+    ) -> Result<(VoiceEngine, String)> {
+        match source {
+            SttSource::Parakeet => parakeet(cfg, stt_model),
+            SttSource::Server(url) => match nf_voice::stt::HttpBackend::new(url) {
+                Ok(b) => Ok((
+                    VoiceEngine::with_backend(cfg, Arc::new(b)),
+                    format!("STT server {url}"),
+                )),
+                // A server named with --stt-url is an explicit request: fail loudly.
+                Err(e) if explicit_url => Err(anyhow!("cannot reach the STT server: {e}")),
+                Err(e) => {
+                    eprintln!("warning: {e}; using Parakeet instead");
+                    parakeet(cfg, stt_model)
+                }
+            },
+            SttSource::Whisper => {
+                let mut w = WhisperConfig::new(if stt.whisper_model.is_empty() {
+                    models.join("whisper").join("ggml-large-v3-turbo-q5_0.bin")
+                } else {
+                    stt.whisper_model_path()
+                });
+                w.server = stt.whisper_server.clone();
+                w.threads = stt.whisper_threads;
+                w.audio_ctx = stt.whisper_audio_ctx;
+                match WhisperBackend::start(w) {
+                    Ok(b) => Ok((
+                        VoiceEngine::with_backend(cfg, Arc::new(b)),
+                        "whisper.cpp large-v3-turbo".to_string(),
+                    )),
+                    Err(e) => {
+                        eprintln!(
+                            "warning: whisper is not available ({e}); using Parakeet instead"
+                        );
+                        parakeet(cfg, stt_model)
+                    }
                 }
             }
         }
-        out.sort();
-        out.dedup();
-        out
     }
 
-    pub async fn listen(
-        agent: &Agent,
-        models: &str,
-        stt_model: &str,
-        stt_url: Option<&str>,
-        extra: &[String],
-        wavs: &[PathBuf],
-        json: bool,
-    ) -> Result<()> {
-        let paths = ModelPaths::with_model(expand_home(models), stt_model);
+    pub async fn listen(agent: &Agent, o: &ListenOptions<'_>, json: bool) -> Result<()> {
+        let stt = agent.config().stt.clone();
+        let models_dir = o.models.map_or_else(|| stt.models_path(), expand_home);
+        let stt_model = o.stt_model.unwrap_or(&stt.parakeet_model).to_string();
+        let paths = ModelPaths::with_model(&models_dir, &stt_model);
         paths
             .check()
             .map_err(|e| anyhow!("speech models not found: {e}"))?;
         let mut cfg = VoiceConfig::new(paths);
         cfg.mode = Mode::Auto;
         cfg.partial_interval_ms = 0;
-        let mut names = installed_app_names();
-        names.extend(extra.iter().filter(|s| !s.trim().is_empty()).cloned());
-        let (engine, engine_name) = match stt_url {
-            Some(url) => {
-                let backend = nf_voice::stt::HttpBackend::new(url)
-                    .map_err(|e| anyhow!("cannot reach the STT server: {e}"))?;
-                (
-                    VoiceEngine::with_backend(cfg, Arc::new(backend)),
-                    format!("STT server {url}"),
-                )
-            }
-            None => (
-                VoiceEngine::new(cfg).map_err(|e| anyhow!("cannot load speech models: {e}"))?,
-                format!("local Parakeet {stt_model}"),
-            ),
+        if o.save_audio || stt.save_audio {
+            cfg.save_audio_dir = Some(stt.audio_dir());
+        }
+        let saving = cfg.save_audio_dir.clone();
+        let source = resolve_source(o.stt, o.stt_url, stt.engine, &stt.bark_url)?;
+        let (engine, engine_name) = build_engine(
+            cfg,
+            &source,
+            o.stt_url.is_some(),
+            &stt,
+            &stt_model,
+            &models_dir,
+        )?;
+
+        // The vocabulary of the moment: refreshed from the agent, read at each utterance.
+        agent.refresh_vocab().await;
+        let shared = Arc::new(SharedVocab::new());
+        let extra: Vec<String> = o
+            .extra
+            .iter()
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .collect();
+        let publish = |a: &Agent| {
+            let mut v = a.vocab_snapshot();
+            v.extend(&extra, Source::Running);
+            shared.set(v);
         };
-        let engine = engine.with_lexicon(Lexicon::new(&names));
+        publish(agent);
+        let fuzziness = o.fuzziness.unwrap_or(stt.fuzziness).clamp(0.0, 1.0);
+        let corrector = Corrector::new(CorrectorConfig {
+            fuzziness,
+            boosts: stt.corrector_values(),
+            ..CorrectorConfig::default()
+        });
+        let engine = engine.with_vocab(shared.clone(), corrector, stt.prompt_tokens, 50);
+        let n_terms = shared.get().len();
+
         let (session, mut stream) = engine
             .open()
             .map_err(|e| anyhow!("cannot open voice session: {e}"))?;
         let session = Arc::new(session);
         let mut mic = None;
-        if wavs.is_empty() {
+        let save_note = saving
+            .as_ref()
+            .map(|d| format!(", saving audio to {}", d.display()))
+            .unwrap_or_default();
+        if o.wavs.is_empty() {
             let (tx, rx) = std::sync::mpsc::channel();
             let m = MicCapture::start(tx)
                 .map_err(|e| anyhow!("{e}"))
                 .context("cannot open the microphone (allow it for this terminal in System Settings, Privacy and Security, Microphone)")?;
             eprintln!(
-                "listening on {} ({engine_name}, {} lexicon names). Speak a request; Ctrl-C quits.",
+                "listening on {} ({engine_name}, {n_terms} vocabulary terms, fuzziness {fuzziness:.2}{save_note}). Speak a request; Ctrl-C quits.",
                 m.device_name,
-                names.len()
             );
             mic = Some(m);
             let feeder = session.clone();
@@ -598,7 +765,7 @@ mod voice {
             });
         } else {
             let mut audio = Vec::new();
-            for w in wavs {
+            for w in o.wavs {
                 audio.extend(
                     nf_voice::audio::load_wav_16k(w)
                         .map_err(|e| anyhow!("cannot read {}: {e}", w.display()))?,
@@ -610,9 +777,8 @@ mod voice {
                 ));
             }
             eprintln!(
-                "reading {} WAV file(s) ({} lexicon names)",
-                wavs.len(),
-                names.len()
+                "reading {} WAV file(s) ({engine_name}, {n_terms} vocabulary terms, fuzziness {fuzziness:.2}{save_note})",
+                o.wavs.len(),
             );
             // The feeder owns the only handle: dropping it at the end flushes the last
             // turn and ends the transcript stream.
@@ -626,35 +792,116 @@ mod voice {
                 drop(feeder);
             });
         }
+        let refresh = Duration::from_millis(stt.vocab_refresh_ms);
+        let live = !o.wavs.is_empty() || stt.vocab_refresh_ms == 0;
+        let mut tick = tokio::time::interval(if refresh.is_zero() {
+            Duration::from_secs(3600)
+        } else {
+            refresh
+        });
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => break,
+                _ = tick.tick(), if !live => {
+                    agent.refresh_vocab().await;
+                    publish(agent);
+                }
                 t = stream.next() => {
                     let Some(t) = t else { break };
                     let text = t.text.trim();
                     if !t.is_final || text.is_empty() {
                         continue;
                     }
-                    eprintln!("heard: \"{text}\" (speech end to text {} ms)", t.endpoint_wait_ms + t.latency_ms);
-                    let req = Transcript {
-                        text: text.to_string(),
-                        confidence: t.confidence,
-                        stt_latency_ms: Some(t.endpoint_wait_ms + t.latency_ms),
-                        words: t
-                            .words
-                            .iter()
-                            .map(|w| nf_core_types::WordTiming {
-                                word: w.word.clone(),
-                                start_ms: w.start_ms,
-                                end_ms: w.end_ms,
-                            })
-                            .collect(),
-                    };
-                    print_report(&agent.handle(req).await, json);
+                    eprintln!("{}", heard_line(&t.raw_text, text, final_ms(&t)));
+                    // A question the agent asked is answered by the next thing said, so the
+                    // loop keeps listening while a request waits; anything else said then is
+                    // handled right after.
+                    let confirm = nightfoll_agent::VoiceConfirmer::global();
+                    let mut queue = std::collections::VecDeque::from([request(&t)]);
+                    while let Some(req) = queue.pop_front() {
+                        {
+                            let fut = agent.handle(req);
+                            tokio::pin!(fut);
+                            // the stream can end (last WAV) while a request still runs
+                            let mut ended = false;
+                            let rep = loop {
+                                tokio::select! {
+                                    r = &mut fut => break r,
+                                    t = stream.next(), if !ended => {
+                                        let Some(t) = t else {
+                                            ended = true;
+                                            continue;
+                                        };
+                                        let said = t.text.trim();
+                                        if !t.is_final || said.is_empty() {
+                                            continue;
+                                        }
+                                        eprintln!("{}", heard_line(&t.raw_text, said, final_ms(&t)));
+                                        if !confirm.hear(said) {
+                                            queue.push_back(request(&t));
+                                        }
+                                    }
+                                }
+                            };
+                            print_report(&rep, json);
+                        }
+                        // What the request did (a new window, another app) changes the next one.
+                        publish(agent);
+                    }
                 }
             }
         }
         drop(mic);
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn engine_choice_order_is_url_then_flag_then_config() {
+            let bark = "http://127.0.0.1:8765";
+            let r = |f, u, e| resolve_source(f, u, e, bark).unwrap();
+            assert_eq!(r(None, None, SttEngine::Parakeet), SttSource::Parakeet);
+            assert_eq!(
+                r(Some("whisper"), None, SttEngine::Parakeet),
+                SttSource::Whisper
+            );
+            assert_eq!(
+                r(Some("bark"), None, SttEngine::Parakeet),
+                SttSource::Server(bark.into())
+            );
+            assert_eq!(
+                r(None, None, SttEngine::Bark),
+                SttSource::Server(bark.into())
+            );
+            assert_eq!(
+                r(
+                    Some("parakeet"),
+                    Some("http://127.0.0.1:9"),
+                    SttEngine::Bark
+                ),
+                SttSource::Server("http://127.0.0.1:9".into())
+            );
+            assert!(resolve_source(Some("vosk"), None, SttEngine::Parakeet, bark).is_err());
+        }
+
+        #[test]
+        fn heard_line_shows_the_correction_only_when_there_is_one() {
+            assert_eq!(
+                heard_line("open the comment browser", "open the Comet browser", 300),
+                "heard: \"open the comment browser\" (corrected: \"open the Comet browser\") (speech end to text 300 ms)"
+            );
+            assert_eq!(
+                heard_line("open Safari", "open Safari", 120),
+                "heard: \"open Safari\" (speech end to text 120 ms)"
+            );
+            assert_eq!(
+                heard_line("", "hi", 5),
+                "heard: \"hi\" (speech end to text 5 ms)"
+            );
+        }
     }
 }

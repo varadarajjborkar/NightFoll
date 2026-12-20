@@ -113,6 +113,13 @@ pub fn normalize(text: &str) -> String {
         }
     }
     let mut words: Vec<String> = cleaned.split_whitespace().map(str::to_string).collect();
+    // A hesitation in the middle of a phrase ("close the uh command center") is not part of it.
+    words.retain(|w| {
+        !matches!(
+            w.to_lowercase().as_str(),
+            "uh" | "um" | "umm" | "uhh" | "erm"
+        )
+    });
     unify_words(&mut words);
     strip_filler(&mut words);
     words.join(" ")

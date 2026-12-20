@@ -87,6 +87,8 @@ pub struct VoiceConfig {
     pub preroll_ms: u64,
     /// Hard cap on one turn, in seconds.
     pub max_turn_secs: f32,
+    /// Save every utterance (WAV plus text) into this folder. `None` stores nothing.
+    pub save_audio_dir: Option<std::path::PathBuf>,
 }
 
 impl VoiceConfig {
@@ -103,6 +105,7 @@ impl VoiceConfig {
             turn_hanging_silence_ms: 900,
             preroll_ms: 250,
             max_turn_secs: 30.0,
+            save_audio_dir: None,
         }
     }
 }

@@ -57,3 +57,7 @@ Scoring: `modifiers` compare as a set (`command` is `cmd`, `option` is `alt`, `s
 ## Suite 1.4.0 (spec 0.3.0)
 
 Hand group `hand.input` (37 dev rows, always dev): press a chord, hold a key, type literal text, open the known user folders (Downloads, Documents, Desktop, Pictures, Music, Movies on macOS or Videos on Windows), scroll with a bare number, a point or to the ends of the page, plus near neighbours tagged `abstain` that the instant path must hand to the planner ("type my password", "press play", "open the secret folder"). No existing row changed; the sealed `test` split is byte-identical (`test_split_sha256` unchanged). The planner prompt `evals/prompts/planner.v3.txt` adds the DuckDuckGo first-result convention, the `now` context rule and the explicit ask-do-not-act rule; v1 and v2 are untouched.
+
+## Suite 1.5.0 (spec 0.3.2)
+
+Hand group `hand.macos_gui` (40 macOS-only dev rows, always dev): Control Center by every name users have for it ("command center", "control centre", "quick settings"), close, tile toggles, status items (`menubar_click`), front-app menus (`menu_select`, `menu_list`) and System Settings panes from the knowledge file `spec/os_terms/macos_gui.json`, plus two near neighbours tagged `abstain`. The sealed `test` split is byte-identical.

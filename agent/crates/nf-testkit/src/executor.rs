@@ -77,12 +77,18 @@ pub struct MockState {
     /// Element lines `ui_tree` returns for the focused window (`e1 Button "OK" @0,0,10,10`);
     /// `None` makes `ui_tree` answer that the app has no open window.
     pub ui_tree: Option<String>,
+    /// Element refs have expired: the next call that names one fails as not found, then refs work
+    /// again, like the real executor after the window changed.
+    pub stale_refs: bool,
     /// A scripted perception stream. `Some` makes the mock list and serve the executor extras
     /// `perception_poll` and `perception_status` (outside the spec, like the real executor).
     pub perception: Option<MockPerception>,
     /// What `attention_read` returns (the executor extra): `front`, `windows` and `trees` exactly
     /// as the real executor sends them. `Some` makes the mock list and serve the extra.
     pub attention: Option<Value>,
+    /// Base64 of an image `screen_capture` serves instead of the configured one (same size and
+    /// placement), so a test can change what the screen shows between two captures.
+    pub screen_image: Option<String>,
 }
 
 impl Default for MockState {
@@ -116,8 +122,10 @@ impl Default for MockState {
             focused_secure: false,
             typed: Vec::new(),
             ui_tree: None,
+            stale_refs: false,
             perception: None,
             attention: None,
+            screen_image: None,
         }
     }
 }
@@ -176,6 +184,12 @@ pub struct MockConfig {
     /// What `screen_capture` returns (an image block plus the placement fields); `None` makes the
     /// tool fail with `unavailable`.
     pub screen: Option<MockScreen>,
+    /// Also report the captured `region` (x, y, width, height in screen units) as the real
+    /// executor does; off by default so older tests keep their trees anywhere on the screen.
+    pub report_region: bool,
+    /// What `screen_capture` returns for `target: "window"` (the front window, possibly on another
+    /// display); `None` serves `screen` for both targets.
+    pub window_screen: Option<MockScreen>,
 }
 
 /// A fake screenshot for `screen_capture`.
@@ -208,6 +222,8 @@ impl Default for MockConfig {
             text_only_results: false,
             dry_run: false,
             screen: None,
+            report_region: false,
+            window_screen: None,
         }
     }
 }
@@ -496,10 +512,17 @@ impl MockExecutor {
         });
         if name == "screen_capture" && outcome.ok {
             if let Some(sc) = &self.cfg.screen {
+                let over = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .screen_image
+                    .clone();
+                let data = over.unwrap_or_else(|| sc.image_b64.clone());
                 result["content"]
                     .as_array_mut()
                     .expect("content is an array")
-                    .push(json!({"type": "image", "data": sc.image_b64, "mimeType": sc.mime}));
+                    .push(json!({"type": "image", "data": data, "mimeType": sc.mime}));
             }
         }
         if !self.cfg.text_only_results {
@@ -957,25 +980,39 @@ impl MockExecutor {
                 o.data.insert("screen_recording".into(), json!(true));
                 o
             }
-            "screen_capture" => match &self.cfg.screen {
-                Some(sc) => {
-                    let mut o = ToolOutcome::success(format!(
-                        "Captured the screen ({}x{} px).",
-                        sc.width, sc.height
-                    ));
-                    for (k, v) in [
-                        ("image_width", json!(sc.width)),
-                        ("image_height", json!(sc.height)),
-                        ("origin_x", json!(sc.origin_x)),
-                        ("origin_y", json!(sc.origin_y)),
-                        ("screen_per_pixel", json!(sc.screen_per_pixel)),
-                    ] {
-                        o.data.insert(k.into(), v);
+            "screen_capture" => {
+                match if a.get("target").and_then(Value::as_str) == Some("window") {
+                    self.cfg.window_screen.as_ref().or(self.cfg.screen.as_ref())
+                } else {
+                    self.cfg.screen.as_ref()
+                } {
+                    Some(sc) => {
+                        let mut o = ToolOutcome::success(format!(
+                            "Captured the screen ({}x{} px).",
+                            sc.width, sc.height
+                        ));
+                        for (k, v) in [
+                            ("image_width", json!(sc.width)),
+                            ("image_height", json!(sc.height)),
+                            ("origin_x", json!(sc.origin_x)),
+                            ("origin_y", json!(sc.origin_y)),
+                            ("screen_per_pixel", json!(sc.screen_per_pixel)),
+                        ] {
+                            o.data.insert(k.into(), v);
+                        }
+                        if self.cfg.report_region {
+                            o.data.insert(
+                                "region".into(),
+                                json!({"x": sc.origin_x, "y": sc.origin_y,
+                                   "width": f64::from(sc.width) * sc.screen_per_pixel,
+                                   "height": f64::from(sc.height) * sc.screen_per_pixel}),
+                            );
+                        }
+                        o
                     }
-                    o
+                    None => ToolOutcome::failure(ErrorCode::Unsupported, "no screen in the mock"),
                 }
-                None => ToolOutcome::failure(ErrorCode::Unsupported, "no screen in the mock"),
-            },
+            }
             _ => ToolOutcome::success(format!("{name} done")),
         }
     }
@@ -1038,6 +1075,21 @@ fn window_tool(
 /// Pointer and key tools of spec 0.3.0. Nothing is pressed for real; the mock records the gesture
 /// and checks what an executor would reject.
 fn pointer_tool(s: &mut MockState, name: &str, a: &Value) -> ToolOutcome {
+    if s.stale_refs {
+        // One failure, then the refs are fresh again (the agent read the screen in between).
+        if let Some(r) = ["ref", "from_ref", "to_ref"]
+            .iter()
+            .find_map(|k| a.get(k).and_then(Value::as_str))
+        {
+            s.stale_refs = false;
+            return ToolOutcome::failure(
+                ErrorCode::NotFound,
+                format!(
+                    "unknown element ref '{r}'; call ui_tree again, refs expire on each ui_tree"
+                ),
+            );
+        }
+    }
     let num = |k: &str| a.get(k).and_then(Value::as_f64);
     let text = |k: &str| a.get(k).and_then(Value::as_str);
     for k in ["hold_ms", "duration_ms"] {

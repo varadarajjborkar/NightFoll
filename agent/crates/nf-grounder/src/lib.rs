@@ -92,6 +92,46 @@ pub struct Grounded {
     pub zoom_used: bool,
     /// Total wall time of all passes.
     pub elapsed: Duration,
+    /// Confidence of the first pass: mean probability of its coordinate digits, when the server
+    /// returned log probabilities. About 0.37 is the median on GUIrilla; see
+    /// `docs/design/pointer-precision.md` section 2a.
+    pub confidence: Option<f64>,
+}
+
+/// The result of a second pass over a first-pass point.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Verified {
+    /// The second-pass point in full-image pixels.
+    pub second: Point,
+    /// Distance between the passes as a fraction of the image diagonal.
+    pub distance: f64,
+    /// The passes are within the allowed distance.
+    pub agree: bool,
+    /// Wall time of the second pass.
+    pub elapsed: Duration,
+}
+
+/// A JPEG of `bytes` (any decodable image) scaled down so its longest side is at most `max_side`,
+/// for debug records. `None` when the image cannot be decoded or encoded.
+pub fn downscale_jpeg(bytes: &[u8], max_side: u32) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let (w, h) = img.dimensions();
+    let long = w.max(h).max(1);
+    let img = if long > max_side {
+        let k = f64::from(max_side) / f64::from(long);
+        img.resize_exact(
+            ((f64::from(w) * k).round() as u32).max(1),
+            ((f64::from(h) * k).round() as u32).max(1),
+            FilterType::Triangle,
+        )
+    } else {
+        img
+    };
+    let mut buf = Cursor::new(Vec::new());
+    let rgb = img.to_rgb8();
+    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 70);
+    rgb.write_with_encoder(enc).ok()?;
+    Some(buf.into_inner())
 }
 
 /// The localizer prompt used in training and evaluation (`ml/train/nf_train/prompts.py`).
@@ -217,7 +257,7 @@ impl Grounder {
             ..PlannerConfig::default()
         };
         Ok(Self {
-            client: ChatClient::new(&planner_cfg)?,
+            client: ChatClient::new(&planner_cfg)?.with_logprobs(),
             zoom: cfg.zoom.clone(),
         })
     }
@@ -239,11 +279,24 @@ impl Grounder {
         img: &DynamicImage,
         instruction: &str,
     ) -> Result<(f64, f64), GrounderError> {
+        Ok(self.ask_conf(img, instruction).await?.0)
+    }
+
+    /// One model call: the point in the model's 0..1000 frame and the confidence of its digits.
+    async fn ask_conf(
+        &self,
+        img: &DynamicImage,
+        instruction: &str,
+    ) -> Result<((f64, f64), Option<f64>), GrounderError> {
         let r = self
             .client
             .complete(&[Self::message(&encode_jpeg(img)?, instruction)], &[])
             .await?;
-        parse_point(&r.content).ok_or(GrounderError::NoPoint(r.content))
+        let conf = r.digit_confidence();
+        match parse_point(&r.content) {
+            Some(p) => Ok((p, conf)),
+            None => Err(GrounderError::NoPoint(r.content)),
+        }
     }
 
     /// Same as [`Grounder::ground`] for an encoded image (PNG or JPEG) such as the `screen_capture` result.
@@ -256,6 +309,51 @@ impl Grounder {
             image::load_from_memory(bytes).map_err(|e| GrounderError::Image(e.to_string()))?;
         let (w, h) = img.dimensions();
         Ok((self.ground(&img, instruction).await?, w, h))
+    }
+
+    /// Second opinion on a first-pass point: crop around it (the zoom window of the config), ask
+    /// again and report whether the two points are within `agree` of the image diagonal. Runs
+    /// whatever the zoom mode; the caller keeps the first point and asks the user when the passes
+    /// disagree (two passes that disagree mean at least one is wrong; see
+    /// `docs/design/pointer-precision.md`). One model call.
+    pub async fn verify_encoded(
+        &self,
+        bytes: &[u8],
+        instruction: &str,
+        first: Point,
+        agree: f32,
+    ) -> Result<Verified, GrounderError> {
+        let img =
+            image::load_from_memory(bytes).map_err(|e| GrounderError::Image(e.to_string()))?;
+        let (w, h) = img.dimensions();
+        if w == 0 || h == 0 {
+            return Err(GrounderError::EmptyImage);
+        }
+        let started = Instant::now();
+        let (second, _) = self.zoom_pass(&img, instruction, first).await?;
+        let diag = f64::from(w).hypot(f64::from(h));
+        let distance = (second.x - first.x).hypot(second.y - first.y) / diag.max(1.0);
+        Ok(Verified {
+            second,
+            distance,
+            agree: distance <= f64::from(agree),
+            elapsed: started.elapsed(),
+        })
+    }
+
+    async fn zoom_pass(
+        &self,
+        img: &DynamicImage,
+        instruction: &str,
+        first: Point,
+    ) -> Result<(Point, Window), GrounderError> {
+        let (w, h) = img.dimensions();
+        let win = crop_window(w, h, first, self.zoom.fraction, self.zoom.min_crop_px);
+        let (cw, ch) = fill_pixels(win.width(), win.height(), MAX_PIXELS);
+        let crop = img
+            .crop_imm(win.x0, win.y0, win.width(), win.height())
+            .resize_exact(cw, ch, FilterType::Lanczos3);
+        Ok((map_back(self.ask(&crop, instruction).await?, win), win))
     }
 
     /// Ground `instruction` on a full screenshot and return the click point in its pixels.
@@ -275,7 +373,7 @@ impl Grounder {
         } else {
             screenshot.resize_exact(fw, fh, FilterType::Lanczos3)
         };
-        let p1 = self.ask(&first_img, instruction).await?;
+        let (p1, confidence) = self.ask_conf(&first_img, instruction).await?;
         let first = map_back(
             p1,
             Window {
@@ -293,14 +391,10 @@ impl Grounder {
                 passes: 1,
                 zoom_used: false,
                 elapsed: started.elapsed(),
+                confidence,
             });
         }
-        let win = crop_window(w, h, first, self.zoom.fraction, self.zoom.min_crop_px);
-        let (cw, ch) = fill_pixels(win.width(), win.height(), MAX_PIXELS);
-        let crop = screenshot
-            .crop_imm(win.x0, win.y0, win.width(), win.height())
-            .resize_exact(cw, ch, FilterType::Lanczos3);
-        let zoom = map_back(self.ask(&crop, instruction).await?, win);
+        let (zoom, win) = self.zoom_pass(screenshot, instruction, first).await?;
         let used = accept_zoom(&self.zoom, first, zoom, w, h);
         tracing::debug!(?first, ?zoom, used, "grounder zoom");
         Ok(Grounded {
@@ -310,6 +404,7 @@ impl Grounder {
             passes: 2,
             zoom_used: used,
             elapsed: started.elapsed(),
+            confidence,
         })
     }
 }

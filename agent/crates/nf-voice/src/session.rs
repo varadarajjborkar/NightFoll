@@ -6,13 +6,14 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+use nf_vocab::{Corrector, VocabProvider, Vocabulary};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::config::{Mode, VoiceConfig};
 use crate::error::{Result, VoiceError};
 use crate::lexicon::Lexicon;
 use crate::source::TranscriptStream;
-use crate::stt::{Decoded, Recognizer, SttBackend, WordSpan};
+use crate::stt::{Decoded, Hint, Recognizer, SttBackend, WordSpan};
 use crate::turn::TurnDetector;
 use crate::types::Transcript;
 use crate::vad::{Vad, WINDOW};
@@ -33,6 +34,17 @@ pub struct VoiceEngine {
     cfg: VoiceConfig,
     rec: Arc<dyn SttBackend>,
     lexicon: Option<Arc<Lexicon>>,
+    vocab: Option<VocabSetup>,
+}
+
+/// Per-utterance vocabulary: where it comes from, how it is turned into a prompt and how the
+/// transcript is corrected against it.
+#[derive(Clone)]
+struct VocabSetup {
+    provider: Arc<dyn VocabProvider>,
+    corrector: Corrector,
+    prompt_tokens: usize,
+    hotwords: usize,
 }
 
 impl VoiceEngine {
@@ -43,6 +55,7 @@ impl VoiceEngine {
             cfg,
             rec,
             lexicon: None,
+            vocab: None,
         })
     }
 
@@ -53,12 +66,32 @@ impl VoiceEngine {
             cfg,
             rec: backend,
             lexicon: None,
+            vocab: None,
         }
     }
 
     /// Bias transcripts toward a vocabulary (installed app names, settings panes).
     pub fn with_lexicon(mut self, lex: Lexicon) -> Self {
         self.lexicon = Some(Arc::new(lex));
+        self
+    }
+
+    /// Bias every utterance with a vocabulary taken from `provider` at the start of the turn:
+    /// a prompt of at most `prompt_tokens` tokens and up to `hotwords` hotword phrases go to the
+    /// recognizer, and the transcript is corrected with `corrector`. Replaces the fixed lexicon.
+    pub fn with_vocab(
+        mut self,
+        provider: Arc<dyn VocabProvider>,
+        corrector: Corrector,
+        prompt_tokens: usize,
+        hotwords: usize,
+    ) -> Self {
+        self.vocab = Some(VocabSetup {
+            provider,
+            corrector,
+            prompt_tokens,
+            hotwords,
+        });
         self
     }
 
@@ -71,6 +104,7 @@ impl VoiceEngine {
             self.cfg.clone(),
             self.rec.clone(),
             self.lexicon.clone(),
+            self.vocab.clone(),
             vad,
             otx,
         );
@@ -139,6 +173,9 @@ struct Worker {
     cfg: VoiceConfig,
     rec: Arc<dyn SttBackend>,
     lex: Option<Arc<Lexicon>>,
+    vocab: Option<VocabSetup>,
+    turn_vocab: Vocabulary,
+    turn_hint: Hint,
     vad: Vad,
     turns: TurnDetector,
     out: UnboundedSender<Transcript>,
@@ -154,6 +191,8 @@ struct Worker {
     // partial decoding state
     last_partial_len: usize,
     last_partial: Option<Decoded>,
+    last_partial_raw: String,
+    last_partial_changes: Vec<nf_vocab::Correction>,
     speech_since_partial: bool,
 }
 
@@ -162,6 +201,7 @@ impl Worker {
         cfg: VoiceConfig,
         rec: Arc<dyn SttBackend>,
         lex: Option<Arc<Lexicon>>,
+        vocab: Option<VocabSetup>,
         vad: Vad,
         out: UnboundedSender<Transcript>,
     ) -> Self {
@@ -170,6 +210,9 @@ impl Worker {
             cfg,
             rec,
             lex,
+            vocab,
+            turn_vocab: Vocabulary::new(),
+            turn_hint: Hint::default(),
             vad,
             turns,
             out,
@@ -183,6 +226,8 @@ impl Worker {
             heard_speech: false,
             last_partial_len: 0,
             last_partial: None,
+            last_partial_raw: String::new(),
+            last_partial_changes: Vec::new(),
             speech_since_partial: false,
         }
     }
@@ -242,6 +287,13 @@ impl Worker {
         self.last_partial_len = 0;
         self.last_partial = None;
         self.speech_since_partial = false;
+        if let Some(v) = &self.vocab {
+            self.turn_vocab = v.provider.vocabulary();
+            self.turn_hint = Hint {
+                prompt: self.turn_vocab.prompt(v.prompt_tokens),
+                hotwords: self.turn_vocab.hotword_lines(v.hotwords),
+            };
+        }
     }
 
     fn reset_turn(&mut self) {
@@ -324,11 +376,15 @@ impl Worker {
         let max = (self.cfg.max_partial_secs * SAMPLE_RATE as f32) as usize;
         let start = self.buf.len().saturating_sub(max);
         let t0 = Instant::now();
-        let d = self.rec.transcribe(&self.buf[start..]);
+        let d = self
+            .rec
+            .transcribe_hinted(&self.buf[start..], &self.turn_hint);
         let took = t0.elapsed().as_millis() as u64;
         self.last_partial_len = self.buf.len();
         self.speech_since_partial = false;
-        let text = self.post(&d.text);
+        let (text, changes) = self.post(&d.text);
+        self.last_partial_raw = d.text.clone();
+        self.last_partial_changes = changes.clone();
         let changed = self
             .last_partial
             .as_ref()
@@ -341,45 +397,87 @@ impl Worker {
             words: words.clone(),
         });
         if changed && !text.is_empty() {
-            self.emit(false, text, d.confidence, took, 0, Vec::new());
+            self.emit(
+                false,
+                text,
+                d.text,
+                changes,
+                d.confidence,
+                took,
+                0,
+                Vec::new(),
+            );
         }
     }
 
     fn finalize(&mut self, eos: Instant, waited_ms: u64) {
-        let (text, conf, words) = if !self.heard_speech {
-            (String::new(), None, Vec::new())
+        let (text, raw, changes, conf, words) = if !self.heard_speech {
+            (String::new(), String::new(), Vec::new(), None, Vec::new())
         } else if !self.speech_since_partial
             && self.last_partial.is_some()
             && self.last_partial_len > 0
         {
             // No new speech since the last decode: its result already covers the utterance.
             let p = self.last_partial.take().unwrap();
-            (p.text, p.confidence, p.words)
+            (
+                p.text,
+                std::mem::take(&mut self.last_partial_raw),
+                std::mem::take(&mut self.last_partial_changes),
+                p.confidence,
+                p.words,
+            )
         } else {
             // Trim trailing silence (keep 200 ms after the last speech frame).
             let keep_to = ((self.last_speech_pos - self.turn_start_pos) as usize + 200 * MS)
                 .min(self.buf.len());
-            let d = self.rec.transcribe(&self.buf[..keep_to]);
-            let text = self.post(&d.text);
+            let d = self
+                .rec
+                .transcribe_hinted(&self.buf[..keep_to], &self.turn_hint);
+            let (text, changes) = self.post(&d.text);
             let words = align_words(&text, d.words);
-            (text, d.confidence, words)
+            (text, d.text, changes, d.confidence, words)
         };
+        if self.heard_speech && !raw.is_empty() {
+            self.save_turn(&raw, &text);
+        }
         let latency = eos.elapsed().as_millis() as u64;
-        self.emit(true, text, conf, latency, waited_ms, words);
+        self.emit(true, text, raw, changes, conf, latency, waited_ms, words);
         self.reset_turn();
     }
 
-    fn post(&self, text: &str) -> String {
-        match &self.lex {
-            Some(l) => l.correct(text),
-            None => text.to_string(),
+    /// Store the turn's audio when the config asks for it. Failures are logged, never raised.
+    fn save_turn(&self, raw: &str, text: &str) {
+        let Some(dir) = &self.cfg.save_audio_dir else {
+            return;
+        };
+        let keep_to =
+            ((self.last_speech_pos - self.turn_start_pos) as usize + 200 * MS).min(self.buf.len());
+        if let Err(e) = crate::save::save_utterance(dir, self.turn, &self.buf[..keep_to], raw, text)
+        {
+            tracing::warn!("could not save the utterance: {e}");
         }
     }
 
+    /// Correct a recognizer transcript: against the utterance vocabulary when there is one,
+    /// else with the fixed lexicon.
+    fn post(&self, text: &str) -> (String, Vec<nf_vocab::Correction>) {
+        if let Some(v) = &self.vocab {
+            let c = v.corrector.correct(text, &self.turn_vocab);
+            return (c.text, c.changes);
+        }
+        match &self.lex {
+            Some(l) => (l.correct(text), Vec::new()),
+            None => (text.to_string(), Vec::new()),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn emit(
         &self,
         is_final: bool,
         text: String,
+        raw_text: String,
+        corrections: Vec<nf_vocab::Correction>,
         confidence: Option<f32>,
         latency_ms: u64,
         endpoint_wait_ms: u64,
@@ -394,6 +492,8 @@ impl Worker {
         let _ = self.out.send(Transcript {
             turn: self.turn,
             text,
+            raw_text,
+            corrections,
             is_final,
             start_ms,
             end_ms,

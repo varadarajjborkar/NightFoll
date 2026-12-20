@@ -12,6 +12,7 @@ mic = ["dep:cpal"]
 
 [dependencies]
 nf-lexicon = { path = "../nf-lexicon" }
+nf-vocab.workspace = true
 cpal = { version = "0.18", optional = true }
 sherpa-onnx = "2.0.4"
 rubato = "0.16"

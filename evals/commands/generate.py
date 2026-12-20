@@ -19,7 +19,7 @@ import handwritten as H  # noqa: E402
 import lexicon as L  # noqa: E402
 from engine import Ctx, assign_splits, finalize, make_rng  # noqa: E402
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 SPEC = json.loads((HERE.parent.parent / "spec" / "tools.json").read_text())
 RISK = {t["name"]: t["risk"] for t in SPEC["tools"]}
 SCHEMAS = {t["name"]: t["input_schema"] for t in SPEC["tools"]}

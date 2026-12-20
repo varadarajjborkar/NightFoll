@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "request": "Uh could you please click on uh command centre?",
+  "target": "command centre",
+  "tool": "ui_click",
+  "role": "click",
+  "first": [
+    1168,
+    328
+  ],
+  "distance": 0.21,
+  "agree_limit": 0.03,
+  "verify": true,
+  "confirmed_ref": null,
+  "chosen": null,
+  "truth": null,
+  "should_ask": true
+}

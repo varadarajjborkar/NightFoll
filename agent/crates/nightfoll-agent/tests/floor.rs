@@ -17,9 +17,12 @@ async fn agent(
     tweak: impl FnOnce(&mut Config),
 ) -> Agent {
     let mut cfg = Config::default();
+    cfg.pointer.guard_planner_points = false;
     cfg.telemetry.enabled = false;
     cfg.planner.host.timeout_ms = 3000;
     cfg.executor.call_timeout_ms = 3000;
+    // these tests are about the planner's pointer calls; "drag X to Y" has its own route
+    cfg.board.drag = false;
     cfg.planner.host.base_url = model.base_url();
     // keep the other rules quiet unless a test is about them
     cfg.safety.floor.click_pacing_ms = 0;

@@ -1,5 +1,5 @@
 {
-  "version": "0.3.1",
+  "version": "0.3.2",
   "error_codes": [
     "not_found",
     "ambiguous",
@@ -538,7 +538,7 @@
     },
     {
       "name": "settings_open",
-      "description": "Open system settings at a specific pane.",
+      "description": "Open system settings at a pane or sub-pane. Accepts the canonical ids, spoken names (\"battery\", \"screen recording\", \"wi fi\"), a com.apple.*-extension id or an x-apple.systempreferences: link.",
       "risk": "safe",
       "platforms": [
         "macos",
@@ -550,7 +550,7 @@
         "properties": {
           "pane": {
             "type": "string",
-            "description": "canonical pane id (defaults to general when omitted), e.g. bluetooth, wifi, network, displays, sound, notifications, focus, battery, keyboard, mouse, trackpad, privacy, privacy_camera, privacy_microphone, privacy_screen_recording, accessibility, appearance, desktop_dock, general, software_update, storage, users, date_time, language_region, printers",
+            "description": "canonical pane id (defaults to general when omitted), e.g. wifi, bluetooth, network, vpn, displays, sound, notifications, focus, battery, battery_health, keyboard, mouse, trackpad, privacy, privacy_camera, privacy_microphone, privacy_screen_recording, privacy_accessibility, privacy_full_disk, privacy_location, accessibility, accessibility_display, accessibility_zoom, appearance, desktop_dock, control_center, spotlight, siri, wallpaper, lock_screen, touch_id, general, about, software_update, storage, users, date_time, language_region, printers, sharing, time_machine, login_items, screen_time, apple_id, icloud, game_center, family. Unknown names are matched loosely",
             "default": "general"
           }
         },
@@ -1451,6 +1451,154 @@
         "required": [],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "menu_select",
+      "description": "Open a menu of the front app's menu bar, or press an item by its title path (File, Edit, View, Window, Help, the Apple menu). Matches titles loosely (case, ellipsis, sound-alikes). Needs no Automation permission.",
+      "risk": "safe",
+      "platforms": [
+        "macos"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "description": "menu titles from the menu bar item down, as written on screen without the trailing ellipsis or shortcut, e.g. [\"File\", \"Export as PDF\"] or [\"Edit\", \"Find\", \"Find...\"]. A path of one title opens that menu and leaves it open; a longer path presses the last item"
+          },
+          "app": {
+            "type": "string",
+            "description": "app name; defaults to the app in front"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "menu_list",
+      "description": "Read the titles of a menu level without opening anything: the menu bar titles of the front app (no path), the items under a path, or the menu bar extras (Control Center, Wi-Fi, Bluetooth, Battery, Clock) with scope extras.",
+      "risk": "safe",
+      "platforms": [
+        "macos"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0,
+            "maxItems": 6,
+            "description": "menu titles to descend; omit for the top level"
+          },
+          "app": {
+            "type": "string",
+            "description": "app name; defaults to the app in front"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "app",
+              "extras"
+            ],
+            "default": "app",
+            "description": "app: the app's menu bar; extras: the status items at the right of the menu bar"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "menubar_click",
+      "description": "Click a status item at the right of the menu bar to open its menu or panel: control_center, wifi, bluetooth, battery, clock, sound, focus, screen_mirroring, display, airdrop, vpn, time_machine, input_menu, user, siri, spotlight, or any title shown there. Not for the front app's own menus (menu_select).",
+      "risk": "safe",
+      "platforms": [
+        "macos"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "status item name, e.g. control_center, wifi, battery, clock"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "control_center",
+      "description": "Control Center. open or close the panel; toggle one of its tiles (wifi, bluetooth, airdrop, focus, stage_manager, screen_mirroring, dark_mode, night_shift, true_tone, keyboard_brightness, now_playing); list the tiles it shows. With enabled set, toggle only changes the tile when it differs. Brightness and volume have their own tools.",
+      "risk": "safe",
+      "platforms": [
+        "macos"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "open",
+              "close",
+              "toggle",
+              "list"
+            ]
+          },
+          "item": {
+            "type": "string",
+            "description": "tile name for toggle, e.g. airdrop, focus, stage_manager; free text is matched loosely"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "wanted state for toggle; omit to flip the tile"
+          },
+          "keep_open": {
+            "type": "boolean",
+            "default": false,
+            "description": "leave the panel open after toggle or list (default: close it again)"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "risk_rules": [
+        {
+          "risk": "confirm",
+          "reason": "turning Wi-Fi off can cut NightFoll off from its model host",
+          "when": {
+            "action": {
+              "equals": "toggle"
+            },
+            "item": {
+              "equals": "wifi"
+            },
+            "enabled": {
+              "equals": false
+            }
+          }
+        }
+      ]
     }
   ]
 }

@@ -91,3 +91,56 @@ async fn silence_only_yields_empty_final_on_release() {
     assert_eq!(all.len(), 1);
     assert!(all[0].is_final && all[0].text.is_empty());
 }
+
+/// A recognizer that always mishears the same way, to test the vocabulary and save paths.
+struct Mishear;
+
+impl nf_voice::stt::SttBackend for Mishear {
+    fn transcribe(&self, _samples: &[f32]) -> nf_voice::stt::Decoded {
+        nf_voice::stt::Decoded {
+            text: "open the comment browser".into(),
+            confidence: None,
+            words: Vec::new(),
+        }
+    }
+    fn name(&self) -> &str {
+        "mishear"
+    }
+}
+
+#[tokio::test]
+async fn vocabulary_corrects_and_audio_is_saved_when_asked() {
+    use nf_vocab::{Corrector, CorrectorConfig, Source, Vocabulary};
+    let paths = ModelPaths::from_dir(data().join("models"));
+    let wav = data().join("commands/cmd000.wav");
+    if paths.check().is_err() || !wav.exists() {
+        eprintln!("models or audio not present, skipping");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("nf-voice-save-{}", std::process::id()));
+    let mut cfg = VoiceConfig::new(paths);
+    cfg.mode = Mode::Auto;
+    cfg.save_audio_dir = Some(dir.clone());
+    let mut vocab = Vocabulary::new();
+    vocab.add("Comet", Source::Running);
+    let e = VoiceEngine::with_backend(cfg, std::sync::Arc::new(Mishear)).with_vocab(
+        std::sync::Arc::new(vocab),
+        Corrector::new(CorrectorConfig::default()),
+        200,
+        50,
+    );
+    let mut audio = load_wav_16k(&wav).unwrap();
+    audio.extend(std::iter::repeat_n(0.0, 16000 * 2));
+    let (s, stream) = e.open().unwrap();
+    for c in audio.chunks(1600) {
+        s.feed(c).unwrap();
+    }
+    s.close();
+    let all = collect(stream).await;
+    let f = all.iter().find(|t| t.is_final).expect("a final");
+    assert_eq!(f.raw_text, "open the comment browser");
+    assert_eq!(f.text, "open the Comet browser");
+    let saved: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+    assert_eq!(saved.len(), 2, "one wav and one txt");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

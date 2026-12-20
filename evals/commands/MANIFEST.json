@@ -1,14 +1,14 @@
 {
- "suite_version": "1.4.0",
- "spec_version": "0.3.1",
- "rows": 1297,
+ "suite_version": "1.5.0",
+ "spec_version": "0.3.2",
+ "rows": 1337,
  "test_split_sha256": "38c9817e8a71837f666a0c063803ef57ade4f3307e1a87ae84dd4b4b194174c1",
  "split_rows": {
-  "dev": 1091,
+  "dev": 1131,
   "test": 206
  },
  "split_families": {
-  "dev": 121,
+  "dev": 123,
   "test": 25
  },
  "domain_rows": {
@@ -28,7 +28,7 @@
   "settings": 43,
   "system": 77,
   "trials": 22,
-  "ui": 224,
+  "ui": 264,
   "windows": 50
  },
  "domain_by_split": {
@@ -49,7 +49,7 @@
    "settings": 38,
    "system": 69,
    "trials": 11,
-   "ui": 214,
+   "ui": 254,
    "windows": 42
   },
   "test": {
@@ -74,13 +74,13 @@
   }
  },
  "platform_rows": {
-  "any": 1093,
-  "macos": 108,
+  "any": 1095,
+  "macos": 146,
   "windows": 96
  },
  "expect_rows": {
-  "call": 1176,
-  "clarify": 121
+  "call": 1214,
+  "clarify": 123
  },
  "tools_covered": {
   "app_focus": 14,
@@ -100,6 +100,7 @@
   "browser_tab_new": 19,
   "browser_tab_switch": 64,
   "camera_open": 21,
+  "control_center": 14,
   "display_change_brightness": 29,
   "display_get_brightness": 9,
   "display_get_dark_mode": 10,
@@ -115,8 +116,11 @@
   "media_next": 6,
   "media_play_pause": 12,
   "media_previous": 6,
+  "menu_list": 3,
+  "menu_select": 5,
+  "menubar_click": 4,
   "screen_capture": 4,
-  "settings_open": 48,
+  "settings_open": 58,
   "system_get_toggle": 20,
   "system_lock": 16,
   "system_screenshot": 17,
@@ -124,7 +128,7 @@
   "system_toggle": 84,
   "ui_click": 40,
   "ui_drag": 54,
-  "ui_key": 54,
+  "ui_key": 56,
   "ui_move": 18,
   "ui_scroll": 38,
   "ui_tree": 6,
@@ -139,12 +143,13 @@
  "tools_uncovered": [],
  "multi_step_rows": 108,
  "tag_rows": {
-  "abstain": 25,
+  "abstain": 27,
   "ambiguous": 50,
   "asr_error": 85,
   "brand_site": 4,
   "compound": 8,
   "context": 93,
+  "control_center": 10,
   "convention": 165,
   "danger": 50,
   "filler": 297,
@@ -155,6 +160,7 @@
   "indian_english": 75,
   "key_chord": 10,
   "key_hold": 3,
+  "macos_gui": 40,
   "multi_step": 118,
   "noise_or_unsupported": 31,
   "number_words": 43,

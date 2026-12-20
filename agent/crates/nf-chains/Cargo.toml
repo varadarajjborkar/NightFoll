@@ -1,0 +1,22 @@
+[package]
+name = "nf-chains"
+description = "Verified unit actions and chains: command gate, risk table, postconditions, search-then-select"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+nf-core-types.workspace = true
+nf-fuzzy.workspace = true
+nf-screen.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

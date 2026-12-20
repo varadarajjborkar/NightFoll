@@ -128,6 +128,57 @@ final class InputSessionTests: MockInputTestCase {
         }
     }
 
+    func testDragIsPressRestFirstMoveStreamRestRelease() throws {
+        // Order of events and rests that apps which ignore a teleporting drag need.
+        let a = CGPoint(x: 100, y: 100), b = CGPoint(x: 160, y: 100)
+        try Mouse.drag(from: a, to: b, path: [], button: "left", flags: [], durationMs: 300, holdMs: 0)
+        guard case .mouseMove = sink.events[0], case .mouseDown = sink.events[1], case .mouseDrag = sink.events[2] else {
+            return XCTFail("expected move, press, drag first: \(sink.events.prefix(3))")
+        }
+        XCTAssertEqual(sink.events.last, .mouseUp(.left, b, [], 1))
+        XCTAssertEqual(sink.pauses.first, 60, "the pointer rests on the item before the press")
+        XCTAssertEqual(sink.pauses[1], 60, "the press registers before the first move")
+        XCTAssertEqual(sink.pauses.last, 80, "rest over the drop target before the release")
+        // the first drag event is the threshold nudge, 6 points from the start along the way
+        XCTAssertEqual(sink.drags.first, CGPoint(x: 106, y: 100))
+        XCTAssertGreaterThanOrEqual(sink.drags.count, 13, "12 steps of the move proper plus the nudge")
+        // no teleport: every step is at most a few points on a short drag
+        var last = a
+        for q in sink.drags {
+            XCTAssertLessThanOrEqual(hypot(Double(q.x - last.x), Double(q.y - last.y)), 12, "step \(last) to \(q)")
+            last = q
+        }
+    }
+
+    func testDragTimingParametersChangeTheEventStream() {
+        var t = Gesture.DragTiming(durationMs: 1000, holdMs: 250)
+        XCTAssertEqual(t.pressMs, 250, "hold_ms sets the rest after the press")
+        XCTAssertEqual(t.steps(legs: 1), 100, "1000 ms at 10 ms a step")
+        t.stepMs = 50
+        XCTAssertEqual(t.steps(legs: 1), 20)
+        t.minSteps = 30
+        XCTAssertEqual(t.steps(legs: 1), 30, "a short or fast drag still posts the minimum")
+        XCTAssertEqual(t.steps(legs: 40), 40, "never fewer events than legs")
+        XCTAssertEqual(Gesture.DragTiming(durationMs: 100_000).steps(legs: 1), 400, "capped")
+        // and the rests reach the sink
+        t = Gesture.DragTiming(durationMs: 200, holdMs: 0)
+        t.settleMs = 5; t.pressMs = 7; t.dropMs = 9; t.slopPx = 0; t.minSteps = 4
+        InputSystem.withSession { s in
+            Gesture.drag(s, from: CGPoint(x: 0, y: 0), to: CGPoint(x: 80, y: 0), path: [], button: .left, flags: [], timing: t)
+        }
+        XCTAssertEqual(sink.pauses.first, 5)
+        XCTAssertEqual(sink.pauses[1], 7)
+        XCTAssertEqual(sink.pauses.last, 9)
+        XCTAssertEqual(sink.drags.count, 20, "200 ms at 10 ms, no nudge")
+        XCTAssertEqual(sink.drags.first, CGPoint(x: 4, y: 0))
+    }
+
+    func testAZeroDurationDragStillPostsTheMinimumSteps() throws {
+        try Mouse.drag(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 400, y: 10), path: [], button: "left", flags: [], durationMs: 0, holdMs: 0)
+        XCTAssertGreaterThanOrEqual(sink.drags.count, 12)
+        XCTAssertEqual(sink.drags.last, CGPoint(x: 400, y: 10))
+    }
+
     func testButtonIsReleasedWhenTheBodyThrows() {
         struct Boom: Error {}
         do {

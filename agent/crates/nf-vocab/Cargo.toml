@@ -1,0 +1,14 @@
+[package]
+name = "nf-vocab"
+description = "Per-utterance speech vocabulary: ranked terms, recognizer prompt and post-recognition correction"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nf-fuzzy.workspace = true
+
+[lints]
+workspace = true

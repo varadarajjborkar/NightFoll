@@ -279,7 +279,13 @@ mod tests {
         let r = call(&s, r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#);
         let tools = r["result"]["tools"].as_array().unwrap();
         let spec = spec::spec();
-        let spec_tools = spec["tools"].as_array().unwrap();
+        // the macOS-only tools are not served here
+        let spec_tools: Vec<&serde_json::Value> = spec["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["platforms"].as_array().is_none_or(|p| p.iter().any(|x| x == "windows")))
+            .collect();
         assert_eq!(tools.len(), spec_tools.len());
         for (m, t) in tools.iter().zip(spec_tools) {
             assert_eq!(m["name"], t["name"]);

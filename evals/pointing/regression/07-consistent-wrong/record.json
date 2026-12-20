@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "request": "click on the second Close button",
+  "target": "the second Close button",
+  "tool": "ui_click",
+  "role": "click",
+  "first": [
+    200,
+    40
+  ],
+  "distance": 0.002,
+  "agree_limit": 0.03,
+  "verify": true,
+  "confirmed_ref": null,
+  "chosen": null,
+  "truth": [
+    900,
+    40
+  ],
+  "should_ask": null
+}

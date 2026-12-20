@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "request": "click the Docs link",
+  "target": "the Docs link",
+  "tool": "ui_click",
+  "role": "click",
+  "first": [
+    350,
+    150
+  ],
+  "distance": 0.004,
+  "agree_limit": 0.03,
+  "verify": true,
+  "confirmed_ref": null,
+  "chosen": null,
+  "truth": [
+    345,
+    145
+  ],
+  "should_ask": null
+}

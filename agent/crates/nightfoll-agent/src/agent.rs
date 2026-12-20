@@ -1,13 +1,17 @@
 mod appfix;
 mod attention;
+mod board;
 mod chain;
+mod chains;
 mod guard;
 mod history;
 mod perception;
 mod pointer;
+mod pointrec;
 mod repair;
 mod skills;
 mod tone;
+mod vocab;
 use attention::{AttState, AttnOpen};
 use history::HistoryState;
 use perception::{Px, ScreenRoute};
@@ -49,7 +53,7 @@ use nf_safety::{
     Reason, SafetyGate, Verdict,
 };
 use nf_telemetry::Trace;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -66,15 +70,44 @@ struct Shot {
     origin_x: f64,
     origin_y: f64,
     per_pixel: f64,
+    /// Size of the image in pixels and of the captured region in screen units. The two give the
+    /// exact scale per axis (the executor rounds the image size, so `per_pixel` is off by up to
+    /// half a pixel over the width); both are 0 when the executor did not say.
+    px_w: f64,
+    px_h: f64,
+    region_w: f64,
+    region_h: f64,
 }
 
 impl Shot {
-    /// Screen coordinates (whole numbers) of a point in the screenshot's pixels.
+    /// Screen units per image pixel on each axis, the executor's `screen_per_pixel` when the
+    /// sizes are missing.
+    fn scale(&self) -> (f64, f64) {
+        if self.px_w > 0.0 && self.px_h > 0.0 && self.region_w > 0.0 && self.region_h > 0.0 {
+            (self.region_w / self.px_w, self.region_h / self.px_h)
+        } else {
+            (self.per_pixel, self.per_pixel)
+        }
+    }
+
+    /// Screen coordinates (whole numbers) of a point in the screenshot's pixels. Points on a
+    /// Retina display are logical points, never backing pixels (`spec/tools.json` conventions).
     fn to_screen(&self, p: nf_grounder::Point) -> (f64, f64) {
+        let (sx, sy) = self.scale();
         (
-            (self.origin_x + p.x * self.per_pixel).round(),
-            (self.origin_y + p.y * self.per_pixel).round(),
+            (self.origin_x + p.x * sx).round(),
+            (self.origin_y + p.y * sy).round(),
         )
+    }
+
+    /// The captured region on the screen: `(x, y, width, height)`, when known.
+    fn region(&self) -> Option<(f64, f64, f64, f64)> {
+        (self.region_w > 0.0 && self.region_h > 0.0).then_some((
+            self.origin_x,
+            self.origin_y,
+            self.region_w,
+            self.region_h,
+        ))
     }
 }
 
@@ -123,6 +156,17 @@ const FILLERS: &[&str] = &[
     "okay", "ok", "alright", "right", "so", "well", "like", "you", "know", "yeah", "all", "anyway",
     "anyways", "yep",
 ];
+
+/// A person's name as the screen shows it: one to four words, each starting with a capital.
+fn looks_like_name(s: &str) -> bool {
+    let w: Vec<&str> = s.split_whitespace().collect();
+    (1..=4).contains(&w.len())
+        && w.iter().all(|x| {
+            x.chars().next().is_some_and(|c| c.is_uppercase())
+                && x.chars()
+                    .all(|c| c.is_alphabetic() || c == '\'' || c == '.' || c == '-')
+        })
+}
 
 /// True when `text` is only filler words and punctuation ("Uh.", "Um", "You know.", "Mm-hmm").
 fn is_filler(text: &str) -> bool {
@@ -198,9 +242,16 @@ pub struct Agent {
     att: AttState,
     history: HistoryState,
     drafts: Drafts,
+    board: board::BoardState,
     host_apps: Mutex<Vec<String>>,
     /// The last request that was a real one, for "try again".
     last_said: Mutex<Option<String>>,
+    /// Where the last click landed (`ref` or `x`/`y`), for "it requires a double click".
+    last_click: Mutex<Option<(Instant, Value)>>,
+    /// What "his", "that one", "the second one" and "again" can mean (bounded).
+    ents: Mutex<nf_context::entities::Store>,
+    /// Chains layer: the standing "which one?" of a search.
+    chains: chains::ChainState,
 }
 
 #[cfg(feature = "mock")]
@@ -346,8 +397,12 @@ impl Agent {
             px: Px::new(has_stream),
             att: AttState::new(has_att),
             drafts: Drafts::default(),
+            board: board::BoardState::default(),
             host_apps: Mutex::new(host_apps),
             last_said: Mutex::new(None),
+            last_click: Mutex::new(None),
+            ents: Mutex::new(nf_context::entities::Store::default()),
+            chains: chains::ChainState::default(),
             history: HistoryState::open(&cfg),
             cfg,
             platform: opts.platform,
@@ -440,12 +495,45 @@ impl Agent {
     /// One `screen_capture` of the whole screen, decoded, with the fields that place it on the
     /// screen. Shared by the vision click and the `screen:` ref resolver.
     async fn capture_shot(&self, trace: &Trace, cancel: &CancelToken) -> Result<Shot, String> {
+        self.capture_target(trace, cancel, "screen").await
+    }
+
+    /// The capture to ground on when the attended window `els` is on another display than the
+    /// main one `shot` shows: the front window itself (its region carries the display's origin, so
+    /// the point mapping stays right). The shot unchanged when the window is on the captured
+    /// display, when no window capture is possible, or when it still does not hold the elements
+    /// (the locate step then asks).
+    async fn shot_for_window(
+        &self,
+        shot: Shot,
+        els: &[nf_screen::Element],
+        trace: &Trace,
+        cancel: &CancelToken,
+    ) -> Shot {
+        let off = shot
+            .region()
+            .is_some_and(|r| !els.is_empty() && nf_screen::off_capture(els, r));
+        if !off {
+            return shot;
+        }
+        match self.capture_target(trace, cancel, "window").await {
+            Ok(w) if w.region().is_some_and(|r| !nf_screen::off_capture(els, r)) => w,
+            _ => shot,
+        }
+    }
+
+    async fn capture_target(
+        &self,
+        trace: &Trace,
+        cancel: &CancelToken,
+        target: &str,
+    ) -> Result<Shot, String> {
         let g = trace.stage("capture");
         let shot = self
             .mcp
             .call_tool(
                 "screen_capture",
-                json!({"target": "screen", "max_side": CAPTURE_MAX_SIDE}),
+                json!({"target": target, "max_side": CAPTURE_MAX_SIDE}),
                 Self::call_opts(cancel, 5000),
             )
             .await;
@@ -455,18 +543,29 @@ impl Agent {
             Ok(o) => return Err(format!("Could not capture the screen: {}", o.summary)),
             Err(e) => return Err(format!("Could not capture the screen: {e}")),
         };
-        let Some(b64) = shot.data["images"][0]["data"].as_str() else {
+        let Some(b64) = shot.data.get("images").and_then(|i| i[0]["data"].as_str()) else {
             return Err("The screen capture returned no image.".into());
         };
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(b64)
             .map_err(|e| format!("The screen capture image is not base64: {e}"))?;
         let num = |k: &str, d: f64| shot.data.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
+        let region = |k: &str| {
+            shot.data
+                .get("region")
+                .and_then(|r| r.get(k))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+        };
         Ok(Shot {
             bytes,
             origin_x: num("origin_x", 0.0),
             origin_y: num("origin_y", 0.0),
             per_pixel: num("screen_per_pixel", 1.0),
+            px_w: num("image_width", 0.0),
+            px_h: num("image_height", 0.0),
+            region_w: region("width"),
+            region_h: region("height"),
         })
     }
 
@@ -496,6 +595,12 @@ impl Agent {
             rep.route = Route::Error;
             rep.message = msg;
         };
+        // The grounder is asked about the thing named, not about the whole spoken sentence with
+        // its fillers and politeness.
+        let Some(desc) = nf_screen::describe(instruction) else {
+            fail(rep, "I could not tell what to click.".into());
+            return None;
+        };
         let shot = match self.capture_shot(trace, cancel).await {
             Ok(s) => s,
             Err(msg) => {
@@ -503,14 +608,49 @@ impl Agent {
                 return None;
             }
         };
-        let grounded = match self.ground_in(&shot, trace, instruction).await {
-            Ok((gr, _, _)) => gr,
-            Err(msg) => {
+        let els = if self.cfg.perception.enabled {
+            self.px_elements(cancel, rep, Some(Duration::from_millis(1500)))
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let shot = self.shot_for_window(shot, &els, trace, cancel).await;
+        let q = pointer::Query {
+            request: instruction,
+            tool: "ui_click",
+            role: pointer::Role::Click,
+            desc: &desc,
+            instruction: &desc,
+        };
+        let t = Instant::now();
+        let located = match self.locate(&shot, trace, &q, &els).await {
+            Ok(l) => l,
+            Err(pointer::Miss::Unsure(question)) => {
+                rep.route = Route::Reply;
+                rep.message = question.clone();
+                rep.reply = Some(question);
+                return None;
+            }
+            Err(pointer::Miss::Failed(msg)) => {
                 fail(rep, msg);
                 return None;
             }
         };
-        let (x, y) = shot.to_screen(grounded.point);
+        let (x, y) = located.screen;
+        rep.pointer.push(crate::report::PointerResolution {
+            tool: "ui_click".into(),
+            reference: format!("screen:{desc}"),
+            role: "click".into(),
+            point: Some((x.round() as i64, y.round() as i64)),
+            source: "grounder".into(),
+            why: None,
+            ms: t.elapsed().as_secs_f64() * 1000.0,
+            check: Some(located.check.to_string()),
+            distance: located.distance,
+            verify_ms: located.verify_ms,
+        });
+        let grounded = located.grounded;
         let call = ToolCall {
             id: String::new(),
             name: "ui_click".into(),
@@ -875,6 +1015,141 @@ impl Agent {
         g.save_memory();
     }
 
+    /// Replace a reference word ("his chat", "the second one", "click it again") with the thing
+    /// it names, from the entity store. `Some(call)` is a click on a ref of the list in view.
+    fn resolve_entities(&self, tr: &mut Transcript, rep: &mut RequestReport) -> Option<ToolCall> {
+        if !self.cfg.context.entity_refs {
+            return None;
+        }
+        use nf_context::entities::Resolved;
+        let r = self.ents.lock().unwrap_or_else(|e| e.into_inner()).resolve(
+            &tr.text,
+            unix_now(),
+            self.px.epoch(),
+        );
+        match r {
+            Resolved::Rewrite { text, slot } => {
+                tracing::info!(slot, "reference resolved from the entity store");
+                rep.rules.push(format!("ref_store:{slot}"));
+                tr.text = text;
+                tr.words.clear();
+                None
+            }
+            Resolved::Click { r#ref, .. } => {
+                rep.rules.push("ref_store:list".into());
+                Some(ToolCall::new("ui_click", json!({ "ref": r#ref })))
+            }
+            Resolved::None => None,
+        }
+    }
+
+    /// The ambiguity gate for the planner route: a send or destructive request whose target name
+    /// is on the screen in two places is a question, never an action. One cheap read, and only for
+    /// risky verbs.
+    async fn risky_duplicate_gate(
+        &self,
+        tr: &Transcript,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> bool {
+        if !self.cfg.perception.enabled || !nf_screen::is_risky(&tr.text) {
+            return false;
+        }
+        // The read is kept out of the report so the planner's own screen block still reuses it.
+        let mut scratch = RequestReport::new(rep.trace_id.clone(), tr.text.clone());
+        let Some(els) = self
+            .px_elements(cancel, &mut scratch, Some(Duration::from_millis(1500)))
+            .await
+        else {
+            return false;
+        };
+        let choices = nf_screen::risky_duplicates(&tr.text, &els);
+        if choices.len() < 2 {
+            return false;
+        }
+        rep.rules.push("ambiguity_gate".into());
+        self.ask_which(rep, choices, self.px.epoch());
+        true
+    }
+
+    /// Entity store: remember what a finished request touched.
+    fn note_entities(&self, steps: &[PriorStep]) {
+        let now = unix_now();
+        let mut g = self.ents.lock().unwrap_or_else(|e| e.into_inner());
+        for s in steps.iter().filter(|s| s.outcome.ok) {
+            let app = s.call.arguments.get("app").and_then(|a| a.as_str());
+            match s.call.name.as_str() {
+                "app_open" | "app_focus" => {
+                    if let Some(a) = app {
+                        g.note_app(now, a);
+                    }
+                }
+                "browser_open_url" => {
+                    if let Some(u) = s.call.arguments.get("url").and_then(|a| a.as_str()) {
+                        g.note_app(now, u);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Entity store: an element of the screen was chosen to click (its label), and whether it
+    /// names a person.
+    pub(super) fn note_chosen(&self, els: &[nf_screen::Element], r: &str, noun: Option<&str>) {
+        let Some(e) = els.iter().find(|e| e.r#ref == r) else {
+            return;
+        };
+        let lead = e.lead().to_string();
+        let now = unix_now();
+        let mut g = self.ents.lock().unwrap_or_else(|x| x.into_inner());
+        g.note_click(now, &lead);
+        let listy = matches!(e.role.as_str(), "Row" | "ListItem" | "Cell")
+            || matches!(noun, Some("chat" | "contact" | "profile" | "conversation"));
+        if listy && looks_like_name(&lead) {
+            g.note_person(now, &lead);
+        }
+    }
+
+    /// Entity store: the list the user sees now.
+    pub(super) fn note_list(&self, els: &[nf_screen::Element], epoch: u64) {
+        let items: Vec<nf_context::entities::Item> = nf_screen::listing(els)
+            .into_iter()
+            .map(|c| nf_context::entities::Item {
+                label: c.label.split(" | ").next().unwrap_or("").trim().to_string(),
+                r#ref: Some(c.r#ref),
+            })
+            .collect();
+        self.ents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_list(unix_now(), epoch, items);
+    }
+
+    /// Several things fit: say the choices (a numbered list) and keep them for "the second one".
+    pub(super) fn ask_which(
+        &self,
+        rep: &mut RequestReport,
+        choices: Vec<nf_screen::Choice>,
+        epoch: u64,
+    ) {
+        let q = nf_screen::ambiguity_question(&choices);
+        let items = choices
+            .iter()
+            .map(|c| nf_context::entities::Item {
+                label: c.label.split(" | ").next().unwrap_or("").trim().to_string(),
+                r#ref: Some(c.r#ref.clone()),
+            })
+            .collect();
+        self.ents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_list(unix_now(), epoch, items);
+        rep.route = Route::Reply;
+        rep.message = q.clone();
+        rep.reply = Some(q);
+    }
+
     /// Refresh the cached context. Hosts call this when the user starts to
     /// speak (push to talk, wake word) so the request finds it ready.
     pub async fn refresh_context(&self) {
@@ -916,11 +1191,15 @@ impl Agent {
         let trace = Trace::new();
         let cancel = self.hub.arm();
         let mut rep = RequestReport::new(trace.id().to_string(), tr.text.clone());
+        let mut tr = tr;
+        let click = self.resolve_entities(&mut tr, &mut rep);
         if let Some(ms) = tr.stt_latency_ms {
             trace.record("stt", Duration::from_millis(ms));
         }
-        self.pipeline(&tr, &trace, &cancel, &mut rep, started).await;
+        self.pipeline(&tr, click, &trace, &cancel, &mut rep, started)
+            .await;
         self.history_record(&tr, &rep);
+        self.note_request(&rep);
         self.px.mark_request();
         self.hub.disarm();
         rep.stages = trace.stages();
@@ -937,17 +1216,39 @@ impl Agent {
     async fn pipeline(
         &self,
         tr: &Transcript,
+        click: Option<ToolCall>,
         trace: &Trace,
         cancel: &CancelToken,
         rep: &mut RequestReport,
         started: Instant,
     ) {
+        // The speaker narrates ("I'll just pause this"): not a request. A request after it stays.
+        let stripped;
+        let tr = match tone::strip_narration(&tr.text) {
+            tone::Narration::None => tr,
+            tone::Narration::Only => {
+                rep.rules.push("narration".into());
+                rep.route = Route::Ignored;
+                return;
+            }
+            tone::Narration::Rest(text) => {
+                rep.rules.push("narration_dropped".into());
+                stripped = Transcript { text, ..tr.clone() };
+                &stripped
+            }
+        };
+        // 0-. The answer to a standing "which one?" of a search.
+        if self.continue_select(tr, cancel, rep).await {
+            return;
+        }
         // 0. Short answers to an offer, "forget that".
         let pre = match self.pre_route(tr, rep) {
             Some(None) => return,
             Some(Some(c)) => Some(c),
             None => None,
         };
+        // "The second one" of the list in view: the click on that ref.
+        let pre = pre.or_else(|| click.map(|c| vec![c]));
         // "Go to Chrome", "switch to Comet" with that app installed or running: focus it. The
         // screen route would click wherever the word is on the page.
         let pre = pre.or_else(|| {
@@ -966,6 +1267,14 @@ impl Agent {
             && self
                 .attention_actions(tr, trace, cancel, rep, started)
                 .await
+        {
+            return;
+        }
+        // 0c. "drag X to Y", chess commands ("move the horse", "play the first move"): before
+        // the fast path, whose rules would take "play" for media and "move" for windows.
+        if pre.is_none()
+            && self.board_wanted(&tr.text)
+            && self.run_board(tr, trace, cancel, rep, started).await
         {
             return;
         }
@@ -1066,6 +1375,13 @@ impl Agent {
                     if self.compose_plan(tr).is_none() && self.offer_add_to_draft(tr, rep) {
                         return;
                     }
+                    // A remark with no request in it does nothing; a described target is searched.
+                    if self.gate_remark(tr, rep) {
+                        return;
+                    }
+                    if self.search_open_ended(tr, cancel, rep).await {
+                        return;
+                    }
                     let on_screen = if self.att_on() {
                         match self
                             .attention_open(tr, nf_attention::Fast::Nothing, cancel, rep)
@@ -1093,6 +1409,10 @@ impl Agent {
                         rep.rules.push("screen_ref".into());
                         (c, Route::Screen)
                     } else {
+                        // A send or a delete aimed at a name two places answer to: ask first.
+                        if self.risky_duplicate_gate(tr, cancel, rep).await {
+                            return;
+                        }
                         let direct = if self.cfg.context.ref_fast {
                             self.try_ref_fast(tr, cancel, rep).await
                         } else {
@@ -1150,9 +1470,8 @@ impl Agent {
             self.record_reply(tr, rep);
             return;
         }
-        if route == Route::Fast {
-            self.note_typed(&steps);
-        }
+        // Text this agent typed, by any route, is its own draft: "send it" can send it.
+        self.note_typed(&steps);
         // The app is not there: say so and offer the site, no replan.
         if self.cfg.context.machine && !cancel.is_cancelled() {
             if let Some(app) = Self::missing_app(&steps) {
@@ -1187,7 +1506,24 @@ impl Agent {
         if fixable && !cancel.is_cancelled() {
             tracing::info!("a call failed, asking the planner for one retry");
             rep.replanned = true;
-            match self.plan(tr, trace, cancel, rep, &steps, false).await {
+            // A ref that expired (the window changed since the planner read it): read the
+            // screen again first, so the new plan names refs that exist.
+            let mut seen = steps.clone();
+            if seen.iter().any(Self::stale_ref) && !cancel.is_cancelled() {
+                let tree = self
+                    .authorize_and_run(
+                        vec![ToolCall::new("ui_tree", json!({}))],
+                        &tr.text,
+                        false,
+                        trace,
+                        cancel,
+                        rep,
+                        started,
+                    )
+                    .await;
+                seen.extend(tree);
+            }
+            match self.plan(tr, trace, cancel, rep, &seen, false).await {
                 Ok(Some(calls)) => {
                     let retry = self
                         .authorize_and_run(calls, &tr.text, false, trace, cancel, rep, started)
@@ -1204,6 +1540,55 @@ impl Agent {
         }
         self.remember(&tr.text, &steps);
         self.finish_message(rep);
+    }
+
+    /// A click that names no target ("it requires a double click", `ui_click {"count":2}`) goes
+    /// where the last click went, when that was in the last minute.
+    fn fill_click_target(&self, calls: &mut [ToolCall]) {
+        let last = self
+            .last_click
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .filter(|(t, _)| t.elapsed() < Duration::from_secs(60));
+        let Some((_, target)) = last else { return };
+        for c in calls.iter_mut().filter(|c| c.name == "ui_click") {
+            let has = ["ref", "x", "y"]
+                .iter()
+                .any(|k| c.arguments.get(*k).is_some());
+            if has {
+                continue;
+            }
+            if let (Some(o), Some(t)) = (c.arguments.as_object_mut(), target.as_object()) {
+                for (k, v) in t {
+                    o.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+
+    /// Remember where a click landed, so a follow-up click can reuse it.
+    fn note_click(&self, call: &ToolCall) {
+        if call.name != "ui_click" {
+            return;
+        }
+        let a = &call.arguments;
+        let target = if let Some(r) = a.get("ref") {
+            json!({ "ref": r })
+        } else if let (Some(x), Some(y)) = (a.get("x"), a.get("y")) {
+            json!({ "x": x, "y": y })
+        } else {
+            return;
+        };
+        *self.last_click.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), target));
+    }
+
+    /// A step that failed because its element ref is gone.
+    fn stale_ref(s: &PriorStep) -> bool {
+        !s.outcome.ok
+            && s.outcome.error.as_ref().is_some_and(|e| {
+                e.code == ErrorCode::NotFound && e.message.contains("unknown element ref")
+            })
     }
 
     /// Ask the planner. `Ok(None)` means the report is already complete (text
@@ -1322,6 +1707,24 @@ impl Agent {
                     tracing::info!(filled, "browser named in the request filled into the plan");
                     info.repaired = true;
                 }
+                if self.cfg.pointer.guard_planner_points {
+                    let shown = self.px.shown();
+                    match pointer::vet_planner_points(&mut calls, &tr.text, &shown, rep) {
+                        Ok(n) if n > 0 => {
+                            tracing::info!(n, "planner coordinates replaced by descriptions");
+                            rep.planner
+                                .get_or_insert_with(PlannerInfo::default)
+                                .repaired = true;
+                        }
+                        Ok(_) => {}
+                        Err(q) => {
+                            rep.route = Route::Reply;
+                            rep.message = q.clone();
+                            rep.reply = Some(q);
+                            return Ok(None);
+                        }
+                    }
+                }
                 Ok(Some(calls))
             }
             Err(nf_planner::PlannerError::Timeout(_)) => {
@@ -1355,8 +1758,9 @@ impl Agent {
             rep.reply = Some(q);
             return Vec::new();
         }
+        self.fill_click_target(&mut calls);
         let notes = match self
-            .resolve_screen_refs(&mut calls, trace, cancel, rep)
+            .resolve_screen_refs(&mut calls, request, trace, cancel, rep)
             .await
         {
             Ok(n) => n,
@@ -1545,6 +1949,9 @@ impl Agent {
                         ms,
                     });
                     let failed = !outcome.ok;
+                    if outcome.ok {
+                        self.note_click(&call);
+                    }
                     // What may be remembered or shown to the planner never carries a secret.
                     let kept = ToolCall {
                         arguments: logged,
@@ -1589,6 +1996,7 @@ impl Agent {
             }
         }
         g.finish();
+        self.note_acted(&steps);
         steps
     }
 
@@ -1883,6 +2291,7 @@ impl Agent {
     }
 
     fn remember(&self, request: &str, steps: &[PriorStep]) {
+        self.note_entities(steps);
         if self.cfg.context.machine && !steps.is_empty() {
             let recs: Vec<ActionRec<'_>> = steps
                 .iter()
@@ -1923,9 +2332,21 @@ impl Agent {
             .calls
             .iter()
             .all(|c| matches!(c.tool.as_str(), "ui_tree" | "screen_capture"));
+        // After a replan that worked, the failure it fixed is not news: say what finally ran.
+        let fixed_from = if rep.replanned {
+            rep.calls
+                .iter()
+                .rposition(|c| c.ok == Some(false))
+                .filter(|i| rep.calls[i + 1..].iter().any(|c| c.ok == Some(true)))
+        } else {
+            None
+        };
         let parts: Vec<String> = rep
             .calls
             .iter()
+            .enumerate()
+            .filter(|(i, _)| fixed_from.is_none_or(|f| *i > f))
+            .map(|(_, c)| c)
             .filter(|c| only_reads || !matches!(c.tool.as_str(), "ui_tree" | "screen_capture"))
             .map(|c| match c.ok {
                 Some(true) => c.summary.clone(),
@@ -1958,6 +2379,42 @@ impl Agent {
 mod tests {
     use super::*;
     use nf_core_types::ToolOutcome;
+
+    fn shot(px: (f64, f64), region: (f64, f64), per_pixel: f64, origin: (f64, f64)) -> Shot {
+        Shot {
+            bytes: Vec::new(),
+            origin_x: origin.0,
+            origin_y: origin.1,
+            per_pixel,
+            px_w: px.0,
+            px_h: px.1,
+            region_w: region.0,
+            region_h: region.1,
+        }
+    }
+
+    #[test]
+    fn image_pixels_map_to_screen_points_on_retina_and_offset_displays() {
+        let p = |x: f64, y: f64| nf_grounder::Point { x, y };
+        // A 1512x982 point display captured at 1x (scale capped at 1.0): pixels are points.
+        let s = shot((1512.0, 982.0), (1512.0, 982.0), 1.0, (0.0, 0.0));
+        assert_eq!(s.to_screen(p(756.0, 491.0)), (756.0, 491.0));
+        // The same display captured at half size: the far corner still lands on the far corner.
+        let s = shot((756.0, 491.0), (1512.0, 982.0), 2.0, (0.0, 0.0));
+        assert_eq!(s.to_screen(p(756.0, 491.0)), (1512.0, 982.0));
+        // The executor rounds the image height (490.5 -> 491): the per-axis scale keeps the edge exact
+        // where `screen_per_pixel` alone would be off by a point.
+        let s = shot((756.0, 491.0), (1512.0, 981.0), 2.0, (0.0, 0.0));
+        assert_eq!(s.to_screen(p(0.0, 491.0)), (0.0, 981.0));
+        // A display placed left of and above the main one has negative origins.
+        let s = shot((1000.0, 800.0), (1000.0, 800.0), 1.0, (-1920.0, -200.0));
+        assert_eq!(s.to_screen(p(960.0, 200.0)), (-960.0, 0.0));
+        assert_eq!(s.region(), Some((-1920.0, -200.0, 1000.0, 800.0)));
+        // Sizes missing: `screen_per_pixel` alone.
+        let s = shot((0.0, 0.0), (0.0, 0.0), 0.5, (100.0, 50.0));
+        assert_eq!(s.to_screen(p(500.0, 200.0)), (350.0, 150.0));
+        assert_eq!(s.region(), None);
+    }
 
     #[test]
     fn filler_only_turns_are_ignored() {

@@ -62,6 +62,18 @@ final class AliasTests: XCTestCase {
         }
     }
 
+    func testSystemBackgroundProcessesAreNeverAFuzzyAnswer() {
+        // Demo 2026-12-20: "open one server" brought SystemUIServer to the front.
+        let sys = AppInfo(name: "SystemUIServer", bundleID: "com.apple.systemuiserver",
+                          url: URL(fileURLWithPath: "/System/Library/CoreServices/SystemUIServer.app"), pid: 99)
+        let pool = [sys, app("Safari"), app("Notes")]
+        XCTAssertThrowsError(try AppResolver.resolve("Server", in: pool)) {
+            XCTAssertEqual(($0 as? ToolFailure)?.code, .notFound)
+        }
+        XCTAssertThrowsError(try AppResolver.resolve("system ui", in: pool))
+        XCTAssertEqual(try AppResolver.resolve("SystemUIServer", in: pool).name, "SystemUIServer")
+    }
+
     func testRunningWinsOverInstalledDuplicate() throws {
         let a = AppInfo(name: "Notes", bundleID: "com.apple.Notes", url: URL(fileURLWithPath: "/System/Applications/Notes.app"), pid: 10)
         let b = AppInfo(name: "Notes Pro", bundleID: "x.notespro", url: URL(fileURLWithPath: "/Applications/Notes Pro.app"), pid: nil)

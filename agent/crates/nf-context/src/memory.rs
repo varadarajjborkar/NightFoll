@@ -156,7 +156,52 @@ pub struct Memory {
     tab: Option<(String, String)>,
     prev_tab: Option<(String, String)>,
     offer: Option<Offer>,
+    digest: VecDeque<Digest>,
 }
+
+/// Most folded turns kept as one-line digests.
+pub const DIGEST_MAX: usize = 24;
+/// Seconds a digest line stays retrievable.
+const DIGEST_TTL: u64 = 6 * 60 * 60;
+
+/// A folded turn reduced to one short line and the words to find it by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Digest {
+    /// Turn number.
+    pub n: u32,
+    /// Unix seconds.
+    pub at: u64,
+    /// "request -> outcome", at most 90 characters.
+    pub line: String,
+    words: Vec<String>,
+}
+
+const STOP: &[&str] = &[
+    "the", "that", "this", "with", "from", "into", "then", "again", "please", "open", "what",
+    "which", "there", "them", "have", "were", "was", "did", "does", "you", "for", "and", "one",
+    "earlier", "before", "last", "time", "back", "same", "like",
+];
+
+fn content_words(s: &str) -> Vec<String> {
+    let mut v: Vec<String> = s
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| w.chars().count() >= 3 && !STOP.contains(&w.as_str()))
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+const CUES: &[&str] = &[
+    "earlier",
+    "before",
+    "previously",
+    "yesterday",
+    "ago",
+    "remember",
+    "recall",
+];
 
 const SECRET_WORDS: &[&str] = &[
     "password",
@@ -247,6 +292,7 @@ impl Memory {
             tab: None,
             prev_tab: None,
             offer: None,
+            digest: VecDeque::new(),
         }
     }
 
@@ -387,8 +433,9 @@ impl Memory {
     /// expired entities.
     pub fn compact(&mut self, now: u64) {
         while self.turns.len() > self.cfg.keep_turns.max(1) {
-            self.turns.pop_front();
-            self.folded += 1;
+            if let Some(t) = self.turns.pop_front() {
+                self.fold(t);
+            }
         }
         let ttl = self.cfg.turn_ttl_s;
         while self
@@ -396,8 +443,16 @@ impl Memory {
             .front()
             .is_some_and(|t| now.saturating_sub(t.at) > ttl)
         {
-            self.turns.pop_front();
-            self.folded += 1;
+            if let Some(t) = self.turns.pop_front() {
+                self.fold(t);
+            }
+        }
+        while self
+            .digest
+            .front()
+            .is_some_and(|d| now.saturating_sub(d.at) > DIGEST_TTL)
+        {
+            self.digest.pop_front();
         }
         let ettl = self.cfg.entity_ttl_s;
         self.entities.retain(|e| now.saturating_sub(e.at) <= ettl);
@@ -412,6 +467,64 @@ impl Memory {
         {
             self.offer = None;
         }
+    }
+
+    /// A turn leaves the window: keep one short line of it (the background compression of old
+    /// turns), bounded in count and age, so a long session never grows the prompt.
+    fn fold(&mut self, t: TurnRec) {
+        self.folded += 1;
+        if t.request == "[hidden]" {
+            return;
+        }
+        let line = clip(&format!("{} -> {}", t.request, clip(&t.outcome, 30)), 90);
+        let mut words = content_words(&t.request);
+        for a in &t.actions {
+            words.extend(content_words(a));
+        }
+        words.sort();
+        words.dedup();
+        self.digest.push_back(Digest {
+            n: t.n,
+            at: t.at,
+            line,
+            words,
+        });
+        while self.digest.len() > DIGEST_MAX {
+            self.digest.pop_front();
+        }
+    }
+
+    /// Number of one-line digests held.
+    pub fn digest_len(&self) -> usize {
+        self.digest.len()
+    }
+
+    /// Fast retrieval of folded turns the request points back to ("what was that file I opened
+    /// earlier"): needs a recall cue and at least one shared content word, returns at most two
+    /// lines of the best overlap, newer first. Nothing otherwise (the inject-nothing gate).
+    pub fn recall(&self, request: &str, now: u64) -> Vec<&Digest> {
+        let lower = request.to_lowercase();
+        if !lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| CUES.contains(&w))
+        {
+            return Vec::new();
+        }
+        let q = content_words(request);
+        let mut hits: Vec<(usize, &Digest)> = self
+            .digest
+            .iter()
+            .filter(|d| now.saturating_sub(d.at) <= DIGEST_TTL)
+            .map(|d| (q.iter().filter(|w| d.words.contains(w)).count(), d))
+            .filter(|(s, _)| *s > 0)
+            .collect();
+        hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.n.cmp(&a.1.n)));
+        let best = hits.first().map_or(0, |h| h.0);
+        hits.into_iter()
+            .filter(|h| h.0 == best)
+            .take(2)
+            .map(|(_, d)| d)
+            .collect()
     }
 
     fn touch(&mut self, now: u64, n: u32, kind: EntityKind, name: &str, app: Option<&str>) {
@@ -626,6 +739,40 @@ mod tests {
             .map(|e| e.name.clone())
             .collect();
         assert_eq!(names, ["Mail", "Figma", "Slack", "Notes"]);
+    }
+
+    #[test]
+    fn folded_turns_become_bounded_digest_lines_that_recall_finds() {
+        let mut m = Memory::new(MemoryConfig {
+            keep_turns: 2,
+            ..Default::default()
+        });
+        for i in 0..200u64 {
+            let (req, c) = if i == 3 {
+                (
+                    "open the budget spreadsheet".to_string(),
+                    call("file_open", json!({"path": "/Users/x/budget.xlsx"})),
+                )
+            } else {
+                (
+                    format!("open notes number {i}"),
+                    call("app_open", json!({"app": "Notes"})),
+                )
+            };
+            rec(&mut m, 100 + i, &req, &c);
+        }
+        // Bounded however long the session runs.
+        assert!(m.digest_len() <= DIGEST_MAX, "{}", m.digest_len());
+        assert_eq!(m.turn_count(), 2);
+        // Turn 3 aged out of the digest; a recent one is found, and only on a cue.
+        assert!(m.recall("open notes number 190 again", 310).len() <= 2);
+        assert!(m.recall("what was notes number 190", 310).is_empty());
+        let hit = m.recall("which notes number 190 did I open earlier", 310);
+        assert_eq!(hit.len(), 1, "{hit:?}");
+        assert!(hit[0].line.contains("number 190"), "{}", hit[0].line);
+        assert!(hit[0].line.chars().count() <= 90);
+        // A request with a cue and no shared word recalls nothing.
+        assert!(m.recall("what was the weather earlier", 310).is_empty());
     }
 
     #[test]

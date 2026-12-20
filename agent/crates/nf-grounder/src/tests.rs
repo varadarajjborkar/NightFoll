@@ -202,3 +202,41 @@ async fn recorded_replies_map_like_the_python_study() {
         assert_eq!(u64::from(r.window.unwrap().y1), win[3].as_u64().unwrap());
     }
 }
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut buf = Cursor::new(Vec::new());
+    blank(w, h)
+        .write_to(&mut buf, image::ImageFormat::Png)
+        .unwrap();
+    buf.into_inner()
+}
+
+#[tokio::test]
+async fn the_second_pass_reports_agreement() {
+    let mock = MockOpenAi::start().await;
+    // Maps back to (250 + 0.502 * 500, 200 + 0.5 * 400) = (501, 400)
+    mock.push(MockReply::Text(r#"{"x":502,"y":500}"#.into()));
+    // zoom is off in the config: the check still runs
+    let g = Grounder::new(&cfg(&mock.base_url(), ZoomMode::Off)).unwrap();
+    let first = Point { x: 500.0, y: 400.0 };
+    let v = g
+        .verify_encoded(&png(1000, 800), "Pause", first, 0.03)
+        .await
+        .unwrap();
+    assert!(v.agree && v.distance < 0.002);
+    assert_eq!(mock.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn passes_that_disagree_are_reported() {
+    let mock = MockOpenAi::start().await;
+    mock.push(MockReply::Text(r#"{"x":900,"y":100}"#.into()));
+    let g = Grounder::new(&cfg(&mock.base_url(), ZoomMode::Off)).unwrap();
+    let first = Point { x: 500.0, y: 400.0 };
+    let v = g
+        .verify_encoded(&png(1000, 800), "Pause", first, 0.03)
+        .await
+        .unwrap();
+    assert!(!v.agree);
+    assert!(v.distance > 0.1);
+}

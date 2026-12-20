@@ -26,6 +26,13 @@ struct PxInner {
     known: HashSet<String>,
     elements: Vec<Element>,
     elements_at: Option<Instant>,
+    /// Counts what can change the screen: an event of the change stream, an action that ran.
+    epoch: u64,
+    /// The epoch when `elements` was read.
+    elements_epoch: u64,
+    /// The elements the planner saw in the last `[screen]` block (refs and labels; the frames
+    /// stay here). Raw coordinates of a planner call are checked against these.
+    shown: Vec<Element>,
 }
 
 /// Perception state of one agent.
@@ -56,9 +63,36 @@ impl Px {
         )
     }
 
+    /// Labels of the controls read by the newest `ui_tree`, when that read is younger than `max_age`.
+    pub(super) fn labels(&self, max_age: Duration) -> Vec<String> {
+        let g = self.lock();
+        if !g.elements_at.is_some_and(|t| t.elapsed() <= max_age) {
+            return Vec::new();
+        }
+        g.elements
+            .iter()
+            .flat_map(|e| [e.label.clone(), e.value.clone()])
+            .collect()
+    }
+
+    /// The elements the last `[screen]` block showed the planner.
+    pub(super) fn shown(&self) -> Vec<Element> {
+        self.lock().shown.clone()
+    }
+
     /// Whether the executor has a change stream.
     pub(super) fn has_stream(&self) -> bool {
         self.stream
+    }
+
+    /// The screen may have changed (an action ran): reads made before are stale.
+    pub(super) fn bump(&self) {
+        self.lock().epoch += 1;
+    }
+
+    /// The change counter. A read made at this value is still current when the stream is on.
+    pub(super) fn epoch(&self) -> u64 {
+        self.lock().epoch
     }
 
     /// The request was answered: what is new is no longer new.
@@ -185,6 +219,43 @@ fn compact_prior(steps: &[PriorStep]) -> Vec<PriorStep> {
 }
 
 impl Agent {
+    /// A read made at `at` when the change counter was `read_epoch` is still the screen: the
+    /// change stream is on, nothing was reported and no action ran since, and it is not old.
+    /// Event driven: the tree is read again when something changed or the request needs it, not
+    /// on a timer.
+    pub(super) fn tree_current(&self, at: Instant, read_epoch: u64, epoch: u64) -> bool {
+        let max = self.cfg.perception.tree_clean_ms;
+        max > 0
+            && self.px.stream
+            && read_epoch == epoch
+            && at.elapsed() <= Duration::from_millis(max)
+    }
+
+    /// Whether the elements last read are still current, and not older than `max`.
+    pub(super) fn elements_current(&self, max: Duration) -> bool {
+        let g = self.px.lock();
+        g.elements_at
+            .is_some_and(|t| t.elapsed() <= max && g.elements_epoch == g.epoch)
+    }
+
+    /// Keep what the calls just did: a successful call that can change the screen makes earlier
+    /// reads stale; a `ui_tree` the planner asked for is the newest read of the screen.
+    pub(super) fn note_acted(&self, steps: &[PriorStep]) {
+        for s in steps.iter().filter(|s| s.outcome.ok) {
+            if changes_screen(&s.call.name) {
+                self.px.bump();
+            } else if s.call.name == "ui_tree" {
+                if let Some(t) = s.outcome.data.get("tree").and_then(Value::as_str) {
+                    let els = parse_tree(t);
+                    let mut g = self.px.lock();
+                    g.elements = els;
+                    g.elements_at = Some(Instant::now());
+                    g.elements_epoch = g.epoch;
+                }
+            }
+        }
+    }
+
     fn px_cfg(&self) -> SettleCfg {
         let c = &self.cfg.perception;
         SettleCfg {
@@ -235,7 +306,12 @@ impl Agent {
             return None;
         }
         let poll = Poll::from_value(&Value::Object(o.data))?;
-        self.px.lock().state.apply(&poll);
+        let mut g = self.px.lock();
+        let events = g.state.apply(&poll);
+        if !events.is_empty() {
+            g.epoch += 1;
+        }
+        drop(g);
         Some(poll)
     }
 
@@ -285,20 +361,40 @@ impl Agent {
         rep: &mut RequestReport,
         reuse: Option<Duration>,
     ) -> Option<Vec<Element>> {
-        if let Some(max) = reuse {
+        let held = {
             let g = self.px.lock();
-            if g.elements_at.is_some_and(|t| t.elapsed() <= max) {
-                return Some(g.elements.clone());
+            match g.elements_at {
+                Some(t) if reuse.is_some_and(|max| t.elapsed() <= max) => {
+                    return Some(g.elements.clone())
+                }
+                Some(_) => true,
+                None => false,
+            }
+        };
+        // An older read is still the screen when the stream has reported nothing since: ask the
+        // stream (one cheap call) instead of walking the tree.
+        if held && self.px.stream && self.cfg.perception.tree_clean_ms > 0 {
+            self.px_poll(cancel, None).await;
+            let g = self.px.lock();
+            if let Some(t) = g.elements_at {
+                if self.tree_current(t, g.elements_epoch, g.epoch) {
+                    return Some(g.elements.clone());
+                }
             }
         }
         // The window the user attends to, not the host terminal in front of it.
+        let epoch0 = self.px.epoch();
         if let Some(els) = self.attended_elements(cancel, rep, reuse).await {
             let mut g = self.px.lock();
             g.elements.clone_from(&els);
             g.elements_at = Some(Instant::now());
+            g.elements_epoch = epoch0;
+            drop(g);
+            self.note_list(&els, epoch0);
             return Some(els);
         }
         let t = Instant::now();
+        let epoch0 = self.px.epoch();
         let o = self
             .mcp
             .call_tool(
@@ -319,6 +415,9 @@ impl Agent {
         let mut g = self.px.lock();
         g.elements.clone_from(&els);
         g.elements_at = Some(Instant::now());
+        g.elements_epoch = epoch0;
+        drop(g);
+        self.note_list(&els, epoch0);
         Some(els)
     }
 
@@ -358,11 +457,14 @@ impl Agent {
         rep: &mut RequestReport,
         forced: bool,
     ) -> Option<String> {
+        self.px.lock().shown.clear();
         if !self.cfg.perception.enabled || (!forced && !self.screen_wanted(request)) {
             return None;
         }
         self.px_poll(cancel, Some(rep)).await;
-        let reuse = rep.calls.is_empty().then_some(Duration::from_millis(1500));
+        let window = Duration::from_millis(1500);
+        // A read is reused when nothing ran since (context reads do not change the screen).
+        let reuse = (rep.calls.is_empty() || self.elements_current(window)).then_some(window);
         let els = self
             .px_elements(cancel, rep, reuse)
             .await
@@ -376,6 +478,14 @@ impl Agent {
         let known = g.known.clone();
         let r = render_block(&g.state, &els, request, &opts, &known);
         g.known = r.keys.iter().cloned().collect();
+        g.shown = els
+            .iter()
+            .filter(|e| {
+                r.keys
+                    .contains(&format!("{}|{}", e.role, e.label.to_lowercase()))
+            })
+            .cloned()
+            .collect();
         drop(g);
         let info = Self::px_info(rep);
         info.block_tokens = r.tokens;
@@ -415,12 +525,27 @@ impl Agent {
         };
         match pick {
             Pick::Ref { r#ref, .. } => {
+                // Two things with this name: a question, never a pick.
+                let els_ref = els.as_deref().unwrap_or(&[]);
+                let same = nf_screen::same_name(els_ref, &r#ref);
+                if !same.is_empty() {
+                    Self::px_info(rep).target = Some("duplicate".into());
+                    self.ask_which(rep, same, self.px.epoch());
+                    return ScreenRoute::Handled;
+                }
+                self.note_chosen(els_ref, &r#ref, target.noun.as_deref());
                 Self::px_info(rep).target = Some("ref".into());
                 ScreenRoute::Calls(vec![ToolCall::new("ui_click", json!({ "ref": r#ref }))])
             }
-            Pick::Ambiguous(_) => {
+            Pick::Ambiguous(c) => {
                 Self::px_info(rep).target = Some("ambiguous".into());
-                ScreenRoute::Planner
+                let refs: Vec<String> = c.iter().map(|(r, _)| r.clone()).collect();
+                let choices = nf_screen::choices_of(els.as_deref().unwrap_or(&[]), &refs);
+                if choices.len() < 2 {
+                    return ScreenRoute::Planner;
+                }
+                self.ask_which(rep, choices, self.px.epoch());
+                ScreenRoute::Handled
             }
             Pick::None => {
                 // A name that is not in the visible list: search for it before guessing with
@@ -448,7 +573,11 @@ impl Agent {
                 let grounded = self
                     .vision_click(&tr.text, trace, cancel, rep, started)
                     .await;
-                if grounded.is_some() && rep.calls.len() > before {
+                if grounded.is_none() && rep.route == Route::Reply && rep.reply.is_some() {
+                    // The grounder was not sure: that is the answer, a question, not a planner round.
+                    Self::px_info(rep).target = Some("unsure".into());
+                    ScreenRoute::Handled
+                } else if grounded.is_some() && rep.calls.len() > before {
                     rep.route = Route::Screen;
                     Self::px_info(rep).target = Some("vision".into());
                     ScreenRoute::Handled
@@ -536,6 +665,15 @@ impl Agent {
             asked_blocking |= blocking;
             let prior = compact_prior(&all);
             match self.plan(tr, trace, cancel, rep, &prior, true).await {
+                Ok(Some(calls))
+                    if calls.iter().all(|c| c.name == "ui_tree")
+                        && self.elements_current(Duration::from_secs(5)) =>
+                {
+                    // The planner asks for the screen it has just been given (demo 22:14: four
+                    // identical reads of 28 elements for one like): another read cannot help.
+                    tracing::info!("repeated ui_tree skipped, the screen block is current");
+                    break;
+                }
                 Ok(Some(calls)) => {
                     rounds += 1;
                     let steps = self

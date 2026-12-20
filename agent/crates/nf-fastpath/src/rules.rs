@@ -289,6 +289,7 @@ pub(crate) fn all_rules() -> Vec<Rule> {
     crate::instant::instant(&mut r);
     crate::inputrules::input(&mut r);
     crate::osrules::osrules(&mut r);
+    crate::guirules::guirules(&mut r);
     r
 }
 
@@ -1135,7 +1136,7 @@ fn misc(r: &mut Vec<Rule>) {
 
 /// How a rule treats "this", "current", "it" and "the last one" in its app slot.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Refs {
+pub(crate) enum Refs {
     /// References are not resolved: the rule skips them.
     None,
     /// The front app ("this app", "the current one") and the last app target ("it").
@@ -1195,7 +1196,7 @@ const LAST_TARGET_WINDOW_S: u32 = 180;
 
 /// Resolve an app slot: references through the context, names through the
 /// resolver. `Err` carries what the rule should return instead.
-fn app_slot(
+pub(crate) fn app_slot(
     c: &Captures<'_>,
     env: &Env<'_>,
     refs: Refs,

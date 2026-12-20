@@ -86,3 +86,39 @@
 {"source": "demo5", "text": "Open the Messages app.", "expect": ["app_open"], "args": {"app": "*messages*"}}
 {"source": "demo5", "text": "Open Spotify.", "expect": ["app_open"], "args": {"app": "*spotify*"}}
 {"source": "demo5", "text": "Next video.", "expect": ["media_next", "ui_scroll", "ui_key"], "args": {}}
+{"source": "demo4", "text": "I'll just pause this.", "expect": ["ignored"], "args": {}}
+{"source": "demo4", "text": "I need to take a pause because I every Messages which I send, it gets registered.", "expect": ["ignored"], "args": {}}
+{"source": "demo4", "text": "So you and I'll take a pause after this.", "expect": ["ignored"], "args": {}}
+{"source": "demo4", "text": "I'll just pause this. Uh okay, close the Chess Games.", "expect": ["app_quit", "window_close"], "args": {}}
+{"source": "demo4", "text": "Okay, it's it's it's clicking if you could hear, but", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo4", "text": "It won't be able to do two things.", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo4", "text": "Uh close the uh command center.", "expect": ["ui_key"], "args": {"chord": "esc"}}
+{"source": "demo4", "text": "Close the control center.", "expect": ["ui_key"], "args": {"chord": "esc"}}
+{"source": "demo4", "text": "Okay, uh could you type in, hey how are you? Uh WhatsApp?", "expect": ["ui_type"], "args": {"text": "hey how are you"}}
+{"source": "demo4", "text": "Uh in i in in the chat add in that I will be sending him the demo soon. This is from the demo.", "expect": ["ui_type"], "args": {"text": "*sending him the demo soon*"}}
+{"source": "demo4", "text": "I need to take a pause because every message I send gets registered.", "expect": ["ignored"], "args": {}}
+{"source": "demo4", "text": "How could you send this Messages?", "expect": ["ui_key", "ui_click", "skill", "reply"], "args": {}}
+{"source": "demo4", "text": "Uh I asked, could you please send this Messages? Send it.", "expect": ["ui_key", "ui_click", "skill", "reply"], "args": {}}
+{"source": "demo4", "text": "It requires a double click.", "expect": ["ui_click", "reply"], "args": {}}
+{"source": "demo4", "text": "Please open one server one and the same.", "expect": ["reply", "ignored", "app_open"], "args": {}}
+{"source": "macos_gui", "text": "Open command center.", "expect": ["control_center"], "args": {"action": "open"}}
+{"source": "macos_gui", "text": "Uh open the command center please.", "expect": ["control_center"], "args": {"action": "open"}}
+{"source": "macos_gui", "text": "Click on control centre.", "expect": ["control_center"], "args": {"action": "open"}}
+{"source": "macos_gui", "text": "Could you bring up the control center?", "expect": ["control_center"], "args": {"action": "open"}}
+{"source": "macos_gui", "text": "Open quick settings.", "expect": ["control_center"], "args": {"action": "open"}}
+{"source": "macos_gui", "text": "Close the command centre.", "expect": ["ui_key"], "args": {"chord": "esc"}}
+{"source": "macos_gui", "text": "Turn off airdrop.", "expect": ["control_center"], "args": {"action": "toggle", "item": "airdrop", "enabled": false}}
+{"source": "macos_gui", "text": "Turn on stage manager from command center.", "expect": ["control_center"], "args": {"action": "toggle", "item": "stage_manager", "enabled": true}}
+{"source": "macos_gui", "text": "Click the battery icon in the menu bar.", "expect": ["menubar_click"], "args": {"item": "battery"}}
+{"source": "macos_gui", "text": "Open the clock in the menu bar.", "expect": ["menubar_click"], "args": {"item": "clock"}}
+{"source": "macos_gui", "text": "Open the notification center.", "expect": ["menubar_click"], "args": {"item": "clock"}}
+{"source": "macos_gui", "text": "Open the file menu.", "expect": ["menu_select"], "args": {"path": ["File"]}}
+{"source": "macos_gui", "text": "Click edit then find.", "expect": ["menu_select"], "args": {"path": ["Edit", "*find*"]}}
+{"source": "macos_gui", "text": "Choose export as PDF from the file menu.", "expect": ["menu_select"], "args": {"path": ["File", "*export as pdf*"]}}
+{"source": "macos_gui", "text": "Open the apple menu.", "expect": ["menu_select"], "args": {"path": ["Apple"]}}
+{"source": "macos_gui", "text": "Open battery settings.", "expect": ["settings_open"], "args": {"pane": "battery"}}
+{"source": "macos_gui", "text": "Open privacy screen recording settings.", "expect": ["settings_open"], "args": {"pane": "privacy_screen_recording"}}
+{"source": "macos_gui", "text": "Open the login items settings.", "expect": ["settings_open"], "args": {"pane": "login_items"}}
+{"source": "macos_gui", "text": "Show me the wallpaper settings.", "expect": ["settings_open"], "args": {"pane": "wallpaper"}}
+{"source": "macos_gui", "text": "Open blutooth settings.", "expect": ["settings_open"], "args": {"pane": "bluetooth"}}
+{"source": "macos_gui", "text": "Open the lock screen settings.", "expect": ["settings_open"], "args": {"pane": "lock_screen"}}

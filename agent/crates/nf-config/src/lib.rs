@@ -553,6 +553,9 @@ pub struct ContextConfig {
     /// running, so the model does not read the list as proof the app is gone.
     /// Needs `machine`.
     pub hide_unlisted: bool,
+    /// Resolve "his", "that one", "the second one", "again" on the host from the entity store
+    /// and rewrite the request with the thing it names (see `nf_context::entities`).
+    pub entity_refs: bool,
     /// Size limit of the text block, in characters (2000 is about 600 tokens).
     pub budget_chars: usize,
     /// Where the installed-app inventory is kept. Empty means
@@ -575,6 +578,7 @@ impl Default for ContextConfig {
             machine: false,
             ref_fast: false,
             hide_unlisted: false,
+            entity_refs: true,
             budget_chars: 2000,
             inventory_path: String::new(),
             recent_files: false,
@@ -619,6 +623,10 @@ pub struct PerceptionConfig {
     pub direct_click: bool,
     /// Use the vision grounder when no accessibility element matches a screen request.
     pub vision_fallback: bool,
+    /// A screen read is reused for this long while the change stream reports nothing new and no
+    /// action ran since, in milliseconds. 0 turns it off (every request reads the tree again).
+    /// Without a change stream the short fixed reuse windows apply instead.
+    pub tree_clean_ms: u64,
     /// A notification banner counts as recent for this long, in milliseconds.
     pub banner_ttl_ms: u64,
 }
@@ -641,6 +649,7 @@ impl Default for PerceptionConfig {
             verify_fast: true,
             direct_click: true,
             vision_fallback: true,
+            tree_clean_ms: 8000,
             banner_ttl_ms: 10_000,
         }
     }
@@ -688,6 +697,52 @@ impl Default for AttentionConfig {
     }
 }
 
+/// Pointer precision: what may become a click (see `docs/design/pointer-precision.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PointerConfig {
+    /// A planner `ui_click`, `ui_move`, `ui_drag` or `ui_scroll` with raw `x`,`y` is a guess (the
+    /// planner never sees frames). On: such a point is kept only when the user said the numbers or
+    /// it lies in an element the planner was shown whose label fits the request; otherwise it
+    /// becomes a description of the target taken from the request and is looked up on the screen.
+    pub guard_planner_points: bool,
+    /// Check a grounder point before clicking: an accessibility element under it that fits the
+    /// description confirms it, otherwise a second pass (zoom) must agree with the first.
+    /// Disagreement is a question, never a click.
+    pub verify: bool,
+    /// Largest distance between the two passes, as a fraction of the image diagonal.
+    pub agree: f32,
+    /// Smallest first-pass confidence (mean probability of the point's digits, from the grounder's
+    /// log probabilities) at which a point no accessibility element confirms may be clicked;
+    /// below it the agent asks. 0 turns the check off. Servers that send no log probabilities
+    /// skip it. Calibrated live on the GUIrilla clean test split against the served laptop host
+    /// (median confidence 0.71; below 0.62 is the least sure 29 percent of points), together
+    /// with `agree`, by split halves; see `docs/design/pointer-precision.md`. Recalibrate from
+    /// the records when the served model changes.
+    pub min_conf: f32,
+    /// Save one debug record per grounded click under `record_dir` (screenshot, target text,
+    /// candidates, chosen point). Off by default; the demo launcher turns it on.
+    pub record: bool,
+    /// Directory of the records; empty means `~/nightfoll-data/pointing`.
+    pub record_dir: String,
+    /// Longest side of the saved screenshot, in pixels.
+    pub record_max_side: u32,
+}
+
+impl Default for PointerConfig {
+    fn default() -> Self {
+        Self {
+            guard_planner_points: true,
+            verify: true,
+            agree: 0.05,
+            min_conf: 0.62,
+            record: false,
+            record_dir: String::new(),
+            record_max_side: 960,
+        }
+    }
+}
+
 /// Generic app skills: typing into the message box or search box, sending, replying, reacting
 /// (see `docs/design/compose-send.md`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -715,6 +770,119 @@ impl Default for ComposeConfig {
             auto_send_ms: 2500,
             draft_ttl_s: 60,
             max_steps: 14,
+        }
+    }
+}
+
+/// Verified chains and search-then-select.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChainsConfig {
+    /// Command gate: an utterance that is a remark (no request in it) produces no action.
+    pub gate: bool,
+    /// Planner mean token log-probability under which a weakly stated command is treated as a
+    /// remark. Off when the host gives no log-probabilities.
+    pub min_logprob: f32,
+    /// Postcondition checks after each step of a chain (one extra screen read per step).
+    pub verify: bool,
+    /// Search-then-select for requests that describe their target ("the video of ...").
+    pub search: bool,
+    /// Wait after a step before reading the screen, in milliseconds.
+    pub settle_ms: u64,
+}
+
+impl Default for ChainsConfig {
+    fn default() -> Self {
+        Self {
+            gate: true,
+            min_logprob: -1.5,
+            verify: false,
+            search: false,
+            settle_ms: 300,
+        }
+    }
+}
+
+/// A colour of the board or of the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BoardColor {
+    /// Work it out from the screen.
+    #[default]
+    Auto,
+    /// White.
+    White,
+    /// Black.
+    Black,
+}
+
+/// How the board is found on the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BoardLocate {
+    /// The accessibility tree first, then the grounder.
+    #[default]
+    Auto,
+    /// Only the accessibility tree.
+    Ax,
+    /// Only the grounder (two corner points).
+    Grounder,
+}
+
+/// Dragging and board games (see `docs/design/board-games.md`): "drag X to Y" and chess moves
+/// made as drags, and how the drag is paced.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoardConfig {
+    /// "drag X to Y", "move X onto Y", "drop it on Y" are planned as `ui_drag` between two
+    /// described points and checked with a before and after picture. Off: they go to the planner.
+    pub drag: bool,
+    /// Chess commands ("move the pawn forward", "castle", "play a random move", "undo") when a
+    /// chess game is in front.
+    pub chess: bool,
+    /// How long a drag takes from press to release, in milliseconds. Games ignore a drag that
+    /// teleports.
+    pub drag_ms: u64,
+    /// How long the button is held on the piece before the drag starts, in milliseconds.
+    pub hold_ms: u64,
+    /// Wait for the screen to settle after a move before looking at it, in milliseconds.
+    pub settle_ms: u64,
+    /// How long to wait for the opponent's reply after our move, in milliseconds; 0 does not wait.
+    pub reply_wait_ms: u64,
+    /// How often the screen is looked at while waiting for the reply, in milliseconds.
+    pub reply_poll_ms: u64,
+    /// A drag that moved nothing is retried once as a click on the piece and a click on the square.
+    pub click_fallback: bool,
+    /// Look at the picture before and after to say whether a drag or a move worked.
+    pub verify: bool,
+    /// Which colour is at the bottom of the screen. `auto` reads it from the starting position
+    /// and otherwise takes white.
+    pub orientation: BoardColor,
+    /// Which colour the user plays. `auto` is the colour at the bottom of the screen.
+    pub side: BoardColor,
+    /// The side of one square in screen units, when known (0: measure it). A board whose
+    /// squares are far from this is not accepted.
+    pub square_px: u32,
+    /// How the board is found.
+    pub locate: BoardLocate,
+}
+
+impl Default for BoardConfig {
+    fn default() -> Self {
+        Self {
+            drag: true,
+            chess: true,
+            drag_ms: 500,
+            hold_ms: 120,
+            settle_ms: 450,
+            reply_wait_ms: 3500,
+            reply_poll_ms: 450,
+            click_fallback: true,
+            verify: true,
+            orientation: BoardColor::Auto,
+            side: BoardColor::Auto,
+            square_px: 0,
+            locate: BoardLocate::Auto,
         }
     }
 }
@@ -866,6 +1034,153 @@ impl Default for TelemetryConfig {
     }
 }
 
+/// Which speech recognizer runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SttEngine {
+    /// Parakeet-TDT through sherpa-onnx, in process (fast, about 0.4 s, weaker on names).
+    Parakeet,
+    /// whisper.cpp large-v3-turbo through a local `whisper-server` (about 1 s, takes a
+    /// vocabulary prompt, better on names).
+    Whisper,
+    /// Bark 3.0 Pro through the loopback server `evals/stt/bark_server.py` (`bark_url`).
+    Bark,
+}
+
+impl SttEngine {
+    /// Parse `parakeet` or `whisper` (any case).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "parakeet" => Some(Self::Parakeet),
+            "whisper" => Some(Self::Whisper),
+            "bark" => Some(Self::Bark),
+            _ => None,
+        }
+    }
+
+    /// Lowercase name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Parakeet => "parakeet",
+            Self::Whisper => "whisper",
+            Self::Bark => "bark",
+        }
+    }
+}
+
+/// Speech recognition settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SttConfig {
+    /// `"parakeet"` (default), `"bark"` or `"whisper"`. Bark and Whisper fall back to Parakeet,
+    /// with a warning, when the Bark server does not answer or `whisper-server` or its model is
+    /// missing. Override: `NIGHTFOLL_STT_ENGINE`, or
+    /// `nightfoll-agent listen --stt`.
+    pub engine: SttEngine,
+    /// Where the Bark server listens (loopback only).
+    pub bark_url: String,
+    /// How readily a transcript span is replaced by a vocabulary term: 0.0 off, 1.0 aggressive.
+    /// Override: `NIGHTFOLL_STT_FUZZINESS`.
+    pub fuzziness: f64,
+    /// Added to a match score for a term read from the screen now.
+    pub boost_visible: f64,
+    /// Added for a running application.
+    pub boost_running: f64,
+    /// Added for a chat or contact name.
+    pub boost_chat: f64,
+    /// Added for a well-known site or section ("YouTube Shorts").
+    pub boost_site: f64,
+    /// Added for an installed application.
+    pub boost_installed: f64,
+    /// Added for the fixed command vocabulary.
+    pub boost_lexicon: f64,
+    /// Speech models directory (Parakeet folder, Silero VAD, whisper model). Empty means
+    /// `~/nightfoll-data/voice/models`.
+    pub models_dir: String,
+    /// Parakeet folder inside `models_dir`.
+    pub parakeet_model: String,
+    /// ggml model of the whisper engine, a file name inside `models_dir/whisper` or a path.
+    pub whisper_model: String,
+    /// The `whisper-server` binary (name on PATH or Homebrew, or a path).
+    pub whisper_server: String,
+    /// Whisper encoder context in frames (50 per second): 512 is about 10 s and keeps a short
+    /// command near one second; 0 is the full 30 s window (about three times slower).
+    pub whisper_audio_ctx: u32,
+    /// Whisper compute threads.
+    pub whisper_threads: u32,
+    /// Milliseconds between vocabulary refreshes while `listen` runs (reads the app, window
+    /// and tab lists; 0 builds the vocabulary from what is cached and reads nothing).
+    pub vocab_refresh_ms: u64,
+    /// Largest recognizer prompt (names for biasing), in tokens.
+    pub prompt_tokens: usize,
+    /// Store every utterance as a WAV under `~/nightfoll-data/voice/utterances/` (off by
+    /// default) so a later session can compare bigger recognizers on real audio.
+    pub save_audio: bool,
+}
+
+impl Default for SttConfig {
+    fn default() -> Self {
+        Self {
+            engine: SttEngine::Parakeet,
+            bark_url: "http://127.0.0.1:8765".into(),
+            fuzziness: 0.6,
+            boost_visible: 0.10,
+            boost_running: 0.06,
+            boost_chat: 0.04,
+            boost_site: 0.04,
+            boost_installed: 0.0,
+            boost_lexicon: -0.02,
+            models_dir: String::new(),
+            parakeet_model: "parakeet-v3-int8".into(),
+            whisper_model: "ggml-large-v3-turbo-q5_0.bin".into(),
+            whisper_server: "whisper-server".into(),
+            whisper_audio_ctx: 512,
+            whisper_threads: 4,
+            vocab_refresh_ms: 2000,
+            prompt_tokens: 200,
+            save_audio: false,
+        }
+    }
+}
+
+impl SttConfig {
+    /// The per-source score boosts, in the order visible, running, chat, site, installed, lexicon.
+    pub fn corrector_values(&self) -> [f64; 6] {
+        [
+            self.boost_visible,
+            self.boost_running,
+            self.boost_chat,
+            self.boost_site,
+            self.boost_installed,
+            self.boost_lexicon,
+        ]
+    }
+
+    /// Speech models directory after applying the default.
+    pub fn models_path(&self) -> PathBuf {
+        if self.models_dir.is_empty() {
+            Config::data_root().join("voice").join("models")
+        } else {
+            PathBuf::from(&self.models_dir)
+        }
+    }
+
+    /// Whisper model file after applying the default directory.
+    pub fn whisper_model_path(&self) -> PathBuf {
+        let p = PathBuf::from(&self.whisper_model);
+        if p.components().count() > 1 {
+            p
+        } else {
+            self.models_path().join("whisper").join(p)
+        }
+    }
+
+    /// Directory of saved utterances.
+    pub fn audio_dir(&self) -> PathBuf {
+        Config::data_root().join("voice").join("utterances")
+    }
+}
+
 /// The complete configuration.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -888,12 +1203,20 @@ pub struct Config {
     pub perception: PerceptionConfig,
     /// What the user attends to: ranked visible windows, on-screen first, short videos, social.
     pub attention: AttentionConfig,
+    /// Pointer precision: planner coordinates, grounder checks, debug records.
+    pub pointer: PointerConfig,
     /// Generic app skills: compose, send, reply, react, in-app search.
     pub compose: ComposeConfig,
+    /// Dragging and board games.
+    pub board: BoardConfig,
+    /// Command gate, verified chains and search-then-select.
+    pub chains: ChainsConfig,
     /// Long-horizon history (off by default).
     pub history: HistoryConfig,
     /// Telemetry.
     pub telemetry: TelemetryConfig,
+    /// Speech recognition: engine, vocabulary correction, saved audio.
+    pub stt: SttConfig,
     /// Optional path of a `tools.json` replacing the embedded catalogue.
     pub tools_spec: Option<String>,
 }
@@ -1029,6 +1352,12 @@ impl Config {
         }
         if let Some(v) = get("NIGHTFOLL_EXECUTOR") {
             self.executor.path = v;
+        }
+        if let Some(e) = get("NIGHTFOLL_STT_ENGINE").and_then(|v| SttEngine::parse(&v)) {
+            self.stt.engine = e;
+        }
+        if let Some(f) = get("NIGHTFOLL_STT_FUZZINESS").and_then(|v| v.trim().parse().ok()) {
+            self.stt.fuzziness = f;
         }
         if let Some(v) = get("NIGHTFOLL_LOG_DIR") {
             self.telemetry.dir = v;
@@ -1175,6 +1504,15 @@ impl Config {
         if self.telemetry.max_file_mb == 0 || self.telemetry.max_file_mb > 1024 {
             errs.push("telemetry.max_file_mb must be within 1..=1024".into());
         }
+        if !(0.0..=1.0).contains(&self.stt.fuzziness) {
+            errs.push("stt.fuzziness must be within 0.0..=1.0".into());
+        }
+        if !(16..=220).contains(&self.stt.prompt_tokens) {
+            errs.push("stt.prompt_tokens must be within 16..=220".into());
+        }
+        if self.stt.whisper_audio_ctx > 1500 {
+            errs.push("stt.whisper_audio_ctx must be at most 1500".into());
+        }
         if self.telemetry.max_files > 100 {
             errs.push("telemetry.max_files must be at most 100".into());
         }
@@ -1241,6 +1579,40 @@ pub fn validate_chord(chord: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stt_defaults_parse_and_override() {
+        let c = Config::default();
+        assert_eq!(c.stt.engine, SttEngine::Parakeet);
+        assert!(!c.stt.save_audio);
+        // The default is the knee of the curve in evals/stt/fuzziness.md.
+        assert!((c.stt.fuzziness - 0.6).abs() < 1e-9);
+        let c = Config::from_toml(
+            "[stt]\nengine = \"parakeet\"\nfuzziness = 0.3\nsave_audio = true\n",
+            "t",
+        )
+        .unwrap();
+        assert_eq!(c.stt.engine, SttEngine::Parakeet);
+        assert!((c.stt.fuzziness - 0.3).abs() < 1e-9);
+        assert!(c.stt.save_audio);
+        let mut c = Config::default();
+        c.apply_env(|k| match k {
+            "NIGHTFOLL_STT_ENGINE" => Some("Parakeet".into()),
+            "NIGHTFOLL_STT_FUZZINESS" => Some("0.9".into()),
+            _ => None,
+        });
+        assert_eq!(c.stt.engine, SttEngine::Parakeet);
+        assert!((c.stt.fuzziness - 0.9).abs() < 1e-9);
+        c.stt.fuzziness = 1.5;
+        assert!(c.validate().is_err());
+        assert!(Config::from_toml("[stt]\nengine = \"vosk\"\n", "t").is_err());
+        let b = Config::from_toml("[stt]\nengine = \"bark\"\n", "t").unwrap();
+        assert_eq!(b.stt.engine, SttEngine::Bark);
+        assert_eq!(b.stt.bark_url, "http://127.0.0.1:8765");
+        assert!(SttConfig::default()
+            .whisper_model_path()
+            .ends_with("voice/models/whisper/ggml-large-v3-turbo-q5_0.bin"));
+    }
 
     #[test]
     fn defaults_validate() {
@@ -1521,6 +1893,20 @@ mod compose_tests {
 }
 
 #[cfg(test)]
+mod pointer_tests {
+    use super::*;
+
+    #[test]
+    fn pointer_precision_is_on_and_recording_is_opt_in() {
+        let c = Config::default();
+        assert!(c.pointer.guard_planner_points && c.pointer.verify && !c.pointer.record);
+        let c = Config::from_toml("[pointer]\nrecord = true\nagree = 0.05\n", "t").unwrap();
+        assert!(c.pointer.record && c.pointer.verify);
+        assert!((c.pointer.agree - 0.05).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
 mod attention_tests {
     use super::*;
 
@@ -1548,5 +1934,49 @@ mod perception_tests {
         assert!(!c.perception.enabled);
         assert_eq!(c.perception.max_rounds, 2);
         assert_eq!(c.perception.settle_ms, 250);
+    }
+}
+
+#[cfg(test)]
+mod chains_tests {
+    use super::*;
+
+    #[test]
+    fn chains_defaults_and_overrides() {
+        let c = Config::from_toml("", "t").unwrap();
+        assert!(c.chains.gate && !c.chains.verify && !c.chains.search);
+        let c = Config::from_toml("[chains]\nverify = true\nsearch = true\n", "t").unwrap();
+        assert!(c.chains.verify && c.chains.search && c.chains.gate);
+    }
+}
+
+#[cfg(test)]
+mod board_tests {
+    use super::*;
+
+    #[test]
+    fn board_defaults_and_overrides() {
+        let c = Config::default();
+        assert!(c.board.drag && c.board.chess && c.board.verify && c.board.click_fallback);
+        assert_eq!((c.board.drag_ms, c.board.hold_ms), (500, 120));
+        let c = Config::from_toml("[board]\ndrag = false\nreply_wait_ms = 0\n", "t").unwrap();
+        assert!(!c.board.drag && c.board.chess);
+        assert_eq!(c.board.reply_wait_ms, 0);
+    }
+
+    #[test]
+    fn board_orientation_side_and_locate_are_words() {
+        let c = Config::default();
+        assert_eq!(c.board.orientation, BoardColor::Auto);
+        assert_eq!((c.board.square_px, c.board.locate), (0, BoardLocate::Auto));
+        let t = "[board]\norientation = \"black\"\nside = \"white\"\nsquare_px = 64\nlocate = \"grounder\"\n";
+        let c = Config::from_toml(t, "t").unwrap();
+        assert_eq!(c.board.orientation, BoardColor::Black);
+        assert_eq!(c.board.side, BoardColor::White);
+        assert_eq!(
+            (c.board.square_px, c.board.locate),
+            (64, BoardLocate::Grounder)
+        );
+        assert!(Config::from_toml("[board]\norientation = \"green\"\n", "t").is_err());
     }
 }

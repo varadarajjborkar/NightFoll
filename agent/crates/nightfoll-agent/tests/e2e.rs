@@ -14,9 +14,12 @@ use std::time::Duration;
 
 async fn agent_with(mock: MockExecutor, url: Option<String>, answer: Answer) -> Agent {
     let mut cfg = Config::default();
+    cfg.pointer.guard_planner_points = false;
     cfg.telemetry.enabled = false;
     cfg.planner.host.timeout_ms = 3000;
     cfg.executor.call_timeout_ms = 3000;
+    // these tests are about the planner's pointer tools; "drag X to Y" has its own route
+    cfg.board.drag = false;
     if let Some(u) = url {
         cfg.planner.host.base_url = u;
     }
@@ -331,7 +334,7 @@ async fn hidden_tools_are_never_offered_or_matched() {
     let r = say(&a, "mute").await;
     assert_eq!(r.route, Route::Reply);
     let tools = model.requests()[0]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 51);
+    assert_eq!(tools.len(), 55);
 }
 
 #[tokio::test]
@@ -696,12 +699,16 @@ async fn context_read_stays_far_below_two_milliseconds() {
 /// Mock executor whose `screen_capture` returns a blank `w` x `h` PNG placed at (100, 50) with half a
 /// screen point per pixel.
 fn screen_mock(w: u32, h: u32) -> MockExecutor {
+    MockExecutor::with_config(screen_cfg(w, h))
+}
+
+fn screen_cfg(w: u32, h: u32) -> MockConfig {
     use base64::Engine;
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(w, h)
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
-    MockExecutor::with_config(MockConfig {
+    MockConfig {
         screen: Some(MockScreen {
             image_b64: base64::engine::general_purpose::STANDARD.encode(png.into_inner()),
             mime: "image/png".into(),
@@ -711,17 +718,28 @@ fn screen_mock(w: u32, h: u32) -> MockExecutor {
             origin_y: 50.0,
             screen_per_pixel: 0.5,
         }),
+        report_region: true,
         ..MockConfig::default()
-    })
+    }
 }
 
 async fn vision_agent(mock: MockExecutor, grounder: &MockOpenAi, mode: ZoomMode) -> Agent {
+    vision_agent_with(mock, grounder, mode, |c| c.pointer.verify = false).await
+}
+
+async fn vision_agent_with(
+    mock: MockExecutor,
+    grounder: &MockOpenAi,
+    mode: ZoomMode,
+    tune: impl FnOnce(&mut Config),
+) -> Agent {
     let mut cfg = Config::default();
     cfg.telemetry.enabled = false;
     cfg.executor.call_timeout_ms = 3000;
     cfg.grounder.host.base_url = grounder.base_url();
     cfg.grounder.host.timeout_ms = 3000;
     cfg.grounder.zoom.mode = mode;
+    tune(&mut cfg);
     Agent::new(
         cfg,
         AgentOptions {
@@ -756,7 +774,8 @@ async fn vision_click_without_zoom_is_one_grounder_call() {
         .map(|c| c.name.clone())
         .filter(|n| n != "app_list_running" && n != "window_list")
         .collect();
-    assert_eq!(names, ["screen_capture", "ui_click"]);
+    // The accessibility tree is read to confirm the grounded point against an element.
+    assert_eq!(names, ["screen_capture", "ui_tree", "ui_click"]);
 }
 
 #[tokio::test]
@@ -792,4 +811,153 @@ async fn vision_click_reports_failures_without_clicking() {
     let (r, g) = a.click_target("anything").await;
     assert!(g.is_none() && !r.succeeded());
     assert!(mock.state().gestures.is_empty());
+}
+
+#[tokio::test]
+async fn an_expired_ref_rereads_the_screen_and_plans_again() {
+    // Demo v3: a ref from an old read failed as unknown; the retry must see a fresh tree.
+    let model = MockOpenAi::start().await;
+    model.push(MockReply::ToolCalls(vec![(
+        "ui_click".into(),
+        json!({"ref": "e9"}),
+    )]));
+    model.push(MockReply::ToolCalls(vec![(
+        "ui_click".into(),
+        json!({"ref": "e1"}),
+    )]));
+    let mock = MockExecutor::new();
+    mock.with_state(|s| {
+        s.ui_tree = Some("e1 Button \"Reload\" @0,0,20,20".into());
+        s.stale_refs = true;
+    });
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    let r = say(&a, "please press the reload button on the page").await;
+    assert!(r.replanned, "{}", r.render());
+    let names: Vec<String> = mock.calls().into_iter().map(|c| c.name).collect();
+    assert!(
+        names.windows(2).any(|w| w == ["ui_click", "ui_tree"]),
+        "{names:?}"
+    );
+    assert_eq!(
+        names.last().map(String::as_str),
+        Some("ui_click"),
+        "{names:?}"
+    );
+    assert_eq!(r.message, "Clicked", "{}", r.render());
+}
+
+#[tokio::test]
+async fn narration_does_nothing_and_a_request_after_it_still_runs() {
+    let model = MockOpenAi::start().await;
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    for said in [
+        "I'll just pause this.",
+        "I need to take a pause because I every Messages which I send, it gets registered.",
+    ] {
+        let r = say(&a, said).await;
+        assert_eq!(r.route, Route::Ignored, "{said}: {}", r.render());
+    }
+    assert!(model.requests().is_empty());
+    assert!(mock.calls().is_empty());
+    let r = say(&a, "I'll just pause this. Uh turn the volume down 20%.").await;
+    assert_eq!(r.route, Route::Fast, "{}", r.render());
+    assert_eq!(mock.state().volume, 30);
+}
+
+#[tokio::test]
+async fn a_double_click_follow_up_reuses_the_last_click_target() {
+    // Demo 22:11: "it requires a double click" became `ui_click {"count":2}` and failed.
+    let model = MockOpenAi::start().await;
+    model.push(MockReply::ToolCalls(vec![(
+        "ui_click".into(),
+        json!({"x": 300, "y": 400}),
+    )]));
+    model.push(MockReply::ToolCalls(vec![(
+        "ui_click".into(),
+        json!({"count": 2}),
+    )]));
+    let mock = MockExecutor::new();
+    let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
+    let r = say(&a, "please click the chess pawn on the board").await;
+    assert!(r.succeeded(), "{}", r.render());
+    let r = say(&a, "it requires a double click").await;
+    assert!(r.succeeded(), "{}", r.render());
+    let clicks: Vec<_> = mock
+        .calls()
+        .into_iter()
+        .filter(|c| c.name == "ui_click")
+        .collect();
+    assert_eq!(clicks.len(), 2);
+    assert_eq!(clicks[1].arguments["x"], 300);
+    assert_eq!(clicks[1].arguments["count"], 2);
+}
+
+#[tokio::test]
+async fn an_element_under_the_grounded_point_confirms_it_without_a_second_pass() {
+    let grounder = MockOpenAi::start().await;
+    grounder.push(MockReply::Text(r#"{"x":500,"y":250}"#.into()));
+    let mock = screen_mock(1000, 800);
+    mock.with_state(|s| s.ui_tree = Some("e1 Button \"Save\" @300,100,120,100".into()));
+    let a = vision_agent_with(mock.clone(), &grounder, ZoomMode::Off, |_| {}).await;
+    let (r, g) = a.click_target("click on the Save button").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert!(g.is_some());
+    // One grounder call: the Save element at the point settles it, and the click goes to its centre.
+    assert_eq!(grounder.requests().len(), 1);
+    assert_eq!(mock.state().gestures, ["click 360,150 mods= hold=0"]);
+    assert_eq!(r.pointer[0].check.as_deref(), Some("ax"));
+}
+
+#[tokio::test]
+async fn a_point_without_an_element_needs_the_second_pass_to_agree() {
+    let grounder = MockOpenAi::start().await;
+    grounder.push(MockReply::Text(r#"{"x":500,"y":250}"#.into()));
+    grounder.push(MockReply::Text(r#"{"x":900,"y":900}"#.into()));
+    let mock = screen_mock(1000, 800);
+    mock.with_state(|s| s.ui_tree = Some("e1 Button \"Reload\" @120,60,20,20".into()));
+    let a = vision_agent_with(mock.clone(), &grounder, ZoomMode::Off, |_| {}).await;
+    let (r, g) = a.click_target("click on command centre").await;
+    // Demo 2026-12-20: this was clicked at once; now two passes that disagree are a question.
+    assert!(g.is_none(), "{}", r.render());
+    assert!(r.message.contains("command centre"), "{}", r.message);
+    assert!(mock.state().gestures.is_empty());
+}
+
+#[tokio::test]
+async fn a_window_on_another_display_is_a_question_not_a_click() {
+    let grounder = MockOpenAi::start().await;
+    grounder.push(MockReply::Text(r#"{"x":500,"y":250}"#.into()));
+    let mock = screen_mock(1000, 800);
+    mock.with_state(|s| s.ui_tree = Some("e1 Button \"Save\" @3000,100,120,100".into()));
+    let a = vision_agent_with(mock.clone(), &grounder, ZoomMode::Off, |_| {}).await;
+    let (r, g) = a.click_target("click on the Save button").await;
+    assert!(g.is_none(), "{}", r.render());
+    assert!(r.message.contains("another display"), "{}", r.message);
+    assert_eq!(grounder.requests().len(), 0);
+    assert!(mock.state().gestures.is_empty());
+}
+
+#[tokio::test]
+async fn a_window_on_another_display_is_captured_as_a_window_and_clicked() {
+    let grounder = MockOpenAi::start().await;
+    grounder.push(MockReply::Text(r#"{"x":500,"y":250}"#.into()));
+    let mut cfg = screen_cfg(1000, 800);
+    // The window sits on a display to the right of the main one, origin (3000, 100).
+    let win = MockScreen {
+        origin_x: 3000.0,
+        origin_y: 100.0,
+        screen_per_pixel: 1.0,
+        ..cfg.screen.clone().unwrap()
+    };
+    cfg.window_screen = Some(win);
+    let mock = MockExecutor::with_config(cfg);
+    mock.with_state(|s| s.ui_tree = Some("e1 Button \"Save\" @3440,300,120,100".into()));
+    let a = vision_agent_with(mock.clone(), &grounder, ZoomMode::Off, |_| {}).await;
+    let (r, g) = a.click_target("click on the Save button").await;
+    assert!(g.is_some(), "{}", r.render());
+    // Grounder point (500,250) in a 1000x800 window image at origin (3000,100), 1 point per pixel.
+    let clicks = mock.state().gestures.clone();
+    assert_eq!(clicks.len(), 1, "{clicks:?}");
+    assert!(clicks[0].contains("3500,350"), "{clicks:?}");
 }

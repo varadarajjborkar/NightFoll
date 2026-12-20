@@ -45,6 +45,7 @@ async fn agent(
     prev: Option<Vec<String>>,
 ) -> Agent {
     let mut cfg = Config::default();
+    cfg.pointer.guard_planner_points = false;
     cfg.telemetry.enabled = false;
     cfg.planner.host.timeout_ms = 3000;
     cfg.executor.call_timeout_ms = 3000;

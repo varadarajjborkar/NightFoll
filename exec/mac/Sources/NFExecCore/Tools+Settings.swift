@@ -19,7 +19,7 @@ public enum SettingsPanes {
         "privacy": "com.apple.settings.PrivacySecurity.extension", "security": "com.apple.settings.PrivacySecurity.extension?Security",
         "touch_id": "com.apple.Touch-ID-Settings.extension", "users": "com.apple.Users-Groups-Settings.extension",
         "game_center": "com.apple.Game-Center-Settings.extension", "apple_id": "com.apple.systempreferences.AppleIDSettings",
-        "icloud": "com.apple.systempreferences.AppleIDSettings?icloud",
+        "icloud": "com.apple.systempreferences.AppleIDSettings?iCloud",
         "internet_accounts": "com.apple.Internet-Accounts-Settings.extension", "wallet": "com.apple.WalletSettingsExtension",
         "keyboard": "com.apple.Keyboard-Settings.extension", "trackpad": "com.apple.Trackpad-Settings.extension",
         "mouse": "com.apple.Mouse-Settings.extension", "printers": "com.apple.Print-Scan-Settings.extension",
@@ -42,7 +42,85 @@ public enum SettingsPanes {
         "privacy_calendars": "com.apple.settings.PrivacySecurity.extension?Privacy_Calendars",
         "privacy_photos": "com.apple.settings.PrivacySecurity.extension?Privacy_Photos",
         "privacy_bluetooth": "com.apple.settings.PrivacySecurity.extension?Privacy_Bluetooth",
+        "privacy_reminders": "com.apple.settings.PrivacySecurity.extension?Privacy_Reminders",
+        "privacy_speech_recognition": "com.apple.settings.PrivacySecurity.extension?Privacy_SpeechRecognition",
+        "privacy_media": "com.apple.settings.PrivacySecurity.extension?Privacy_Media",
+        "privacy_motion": "com.apple.settings.PrivacySecurity.extension?Privacy_Motion",
+        "privacy_homekit": "com.apple.settings.PrivacySecurity.extension?Privacy_HomeKit",
+        "privacy_focus": "com.apple.settings.PrivacySecurity.extension?Privacy_Focus",
+        "privacy_passkeys": "com.apple.settings.PrivacySecurity.extension?Privacy_PasskeyAccess",
+        "privacy_app_management": "com.apple.settings.PrivacySecurity.extension?Privacy_AppBundles",
+        "privacy_remote_desktop": "com.apple.settings.PrivacySecurity.extension?Privacy_RemoteDesktop",
+        "privacy_developer_tools": "com.apple.settings.PrivacySecurity.extension?Privacy_DevTools",
+        "privacy_advertising": "com.apple.settings.PrivacySecurity.extension?Privacy_Advertising",
+        "privacy_analytics": "com.apple.settings.PrivacySecurity.extension?Privacy_Analytics",
+        "filevault": "com.apple.settings.PrivacySecurity.extension?FileVault",
+        "lockdown_mode": "com.apple.settings.PrivacySecurity.extension?LockdownMode",
+        "family": "com.apple.Family-Settings.extension",
+        "headphones": "com.apple.HeadphoneSettings",
+        "game_controllers": "com.apple.Game-Controller-Settings.extension",
+        "coverage": "com.apple.Coverage-Settings.extension",
+        "security_improvements": "com.apple.SecurityImprovements-Settings.extension",
+        "battery_health": "com.apple.Battery-Settings.extension?batteryhealth",
+        "battery_options": "com.apple.Battery-Settings.extension?options",
+        "spotlight_search_results": "com.apple.Spotlight-Settings.extension?searchResults",
+        "spotlight_privacy": "com.apple.Spotlight-Settings.extension?privacy",
+        "time_zone": "com.apple.Date-Time-Settings.extension?TimeZonePref",
+        "screen_time_app_limits": "com.apple.Screen-Time-Settings.extension?path=app-limits",
+        "screen_time_downtime": "com.apple.Screen-Time-Settings.extension?path=downtime",
+        "screen_time_always_allowed": "com.apple.Screen-Time-Settings.extension?path=always-allowed",
+        "screen_time_content_privacy": "com.apple.Screen-Time-Settings.extension?path=content-and-privacy",
+        "screen_time_communication_limits": "com.apple.Screen-Time-Settings.extension?path=communication-limits",
+        "accessibility_display": "com.apple.Accessibility-Settings.extension?display",
+        "accessibility_pointer": "com.apple.Accessibility-Settings.extension?pointer",
+        "accessibility_zoom": "com.apple.Accessibility-Settings.extension?AX_feature.zoom",
+        "accessibility_voiceover": "com.apple.Accessibility-Settings.extension?AX_feature.voiceOver",
+        "accessibility_voice_control": "com.apple.Accessibility-Settings.extension?AX_feature.voiceControl",
+        "accessibility_switch_control": "com.apple.Accessibility-Settings.extension?AX_feature.switchControl",
+        "accessibility_spoken_content": "com.apple.Accessibility-Settings.extension?AX_FEATURE_SPOKENCONTENT",
+        "accessibility_captions": "com.apple.Accessibility-Settings.extension?AX_FEATURE_CAPTIONS",
+        "accessibility_audio": "com.apple.Accessibility-Settings.extension?AX_FEATURE_AUDIO",
+        "accessibility_keyboard": "com.apple.Accessibility-Settings.extension?AX_FEATURE_KEYBOARD",
+        "accessibility_shortcut": "com.apple.Accessibility-Settings.extension?AX_FEATURE_SHORTCUT",
     ]
+
+    /// Ids whose pane id was found on disk (macOS 27.0.1, Info.plist of the settings extension) and whose
+    /// anchor (the part after `?`) came from the extension's search index or privacy service list but was
+    /// not opened and read back. They open the pane at worst. Trial pending.
+    public static let anchorsFromIndex: Set<String> = [
+        "battery_health", "battery_options", "spotlight_search_results", "spotlight_privacy", "time_zone",
+        "screen_time_app_limits", "screen_time_downtime", "screen_time_always_allowed", "screen_time_content_privacy",
+        "screen_time_communication_limits", "accessibility_display", "accessibility_pointer", "accessibility_zoom",
+        "accessibility_voiceover", "accessibility_voice_control", "accessibility_switch_control",
+        "accessibility_spoken_content", "accessibility_captions", "accessibility_audio", "accessibility_keyboard",
+        "accessibility_shortcut", "filevault", "lockdown_mode",
+    ]
+
+    /// Other extension ids the same pane had on macOS 13 to 15, tried when this Mac does not have the main id.
+    static let alternates: [String: [String]] = [
+        "com.apple.wifi-settings-extension": ["com.apple.Wi-Fi-Settings.extension", "com.apple.wifi-settings-extension"],
+        "com.apple.BluetoothSettings": ["com.apple.Bluetooth-Settings.extension"],
+        "com.apple.Desktop-Settings.extension": ["com.apple.Desktop-Settings.extension"],
+        "com.apple.ControlCenter-Settings.extension": ["com.apple.ControlCenter-Settings.extension", "com.apple.ControlCenter"],
+        "com.apple.Battery-Settings.extension": ["com.apple.Battery-Settings.extension", "com.apple.Battery"],
+        "com.apple.Keyboard-Settings.extension": ["com.apple.Keyboard-Settings.extension", "com.apple.Keyboard"],
+    ]
+
+    /// Bundle ids of the settings extensions installed on this Mac, read from their Info.plist (cached).
+    nonisolated(unsafe) static var installedIDs: Set<String>? = nil
+
+    static func scanInstalled() -> Set<String> {
+        if let c = installedIDs { return c }
+        var out = Set<String>()
+        let root = "/System/Library/ExtensionKit/Extensions"
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? [] where name.hasSuffix(".appex") {
+            let plist = "\(root)/\(name)/Contents/Info.plist"
+            guard let d = NSDictionary(contentsOfFile: plist), let id = d["CFBundleIdentifier"] as? String else { continue }
+            out.insert(id)
+        }
+        installedIDs = out
+        return out
+    }
 
     /// Spoken forms (normalized) -> canonical id.
     static let synonyms: [String: String] = [
@@ -87,6 +165,34 @@ public enum SettingsPanes {
         "sharing": "sharing", "file sharing": "sharing", "airdrop": "airdrop_handoff", "handoff": "airdrop_handoff",
         "time machine": "time_machine", "backup": "time_machine", "login items": "login_items", "startup items": "login_items",
         "transfer or reset": "transfer_reset", "reset": "transfer_reset", "startup disk": "startup_disk", "profiles": "profiles",
+        "vifi": "wifi", "vi fi": "wifi", "why fi": "wifi", "wi fi settings": "wifi", "wifi settings": "wifi", "wi fi network": "wifi",
+        "bluetooth devices": "bluetooth", "airpods": "headphones", "headphones": "headphones", "earphones": "headphones", "earbuds": "headphones",
+        "battery health": "battery_health", "battery options": "battery_options", "charging": "battery", "battery percentage": "battery",
+        "family": "family", "family sharing": "family", "parental controls": "screen_time", "game controller": "game_controllers",
+        "game controllers": "game_controllers", "controllers": "game_controllers", "applecare": "coverage", "warranty": "coverage",
+        "screen recording permission": "privacy_screen_recording", "screen recording privacy": "privacy_screen_recording",
+        "screen record": "privacy_screen_recording", "screen sharing permission": "privacy_screen_recording",
+        "accessibility privacy": "privacy_accessibility", "accessibility access": "privacy_accessibility",
+        "location permission": "privacy_location", "location privacy": "privacy_location", "gps": "privacy_location",
+        "bluetooth permission": "privacy_bluetooth", "bluetooth privacy": "privacy_bluetooth", "reminders access": "privacy_reminders",
+        "calendar access": "privacy_calendars", "calendars access": "privacy_calendars", "speech recognition": "privacy_speech_recognition",
+        "app management": "privacy_app_management", "developer tools": "privacy_developer_tools", "remote desktop": "privacy_remote_desktop",
+        "advertising": "privacy_advertising", "analytics": "privacy_analytics", "analytics and improvements": "privacy_analytics",
+        "filevault": "filevault", "file vault": "filevault", "disk encryption": "filevault", "lockdown mode": "lockdown_mode",
+        "passkeys": "privacy_passkeys", "motion and fitness": "privacy_motion", "homekit": "privacy_homekit",
+        "display accessibility": "accessibility_display", "accessibility display": "accessibility_display", "reduce motion": "accessibility_display",
+        "increase contrast": "accessibility_display", "color filters": "accessibility_display", "zoom accessibility": "accessibility_zoom",
+        "voice over": "accessibility_voiceover", "voice control": "accessibility_voice_control", "switch control": "accessibility_switch_control",
+        "spoken content": "accessibility_spoken_content", "speak selection": "accessibility_spoken_content", "captions": "accessibility_captions",
+        "live captions": "accessibility_captions", "subtitles": "accessibility_captions", "pointer control": "accessibility_pointer",
+        "pointer size": "accessibility_pointer", "cursor size": "accessibility_pointer", "accessibility shortcut": "accessibility_shortcut",
+        "app limits": "screen_time_app_limits", "downtime": "screen_time_downtime", "always allowed": "screen_time_always_allowed",
+        "content and privacy": "screen_time_content_privacy", "communication limits": "screen_time_communication_limits",
+        "search results": "spotlight_search_results", "spotlight privacy": "spotlight_privacy",
+        "time zone settings": "time_zone", "set time zone": "time_zone", "security improvements": "security_improvements",
+        "menu bar settings": "menu_bar", "menu bar items": "menu_bar", "control center settings": "control_center",
+        "notification settings": "notifications", "sound settings": "sound", "display settings": "displays",
+        "dark mode settings": "appearance", "text size": "accessibility_display",
         "settings": "general", "system settings": "general", "preferences": "general", "system preferences": "general",
     ]
 
@@ -96,8 +202,8 @@ public enum SettingsPanes {
         if map[key] != nil { return key }
         var stripped = Fuzzy.normalize(key.replacingOccurrences(of: "_", with: " "))
         if let s = synonyms[stripped] { return s }
-        for prefix in ["open ", "show me ", "show ", "go to ", "the "] where stripped.hasPrefix(prefix) { stripped = String(stripped.dropFirst(prefix.count)) }
-        for suffix in [" settings pane", " settings", " preferences", " pane", " page"] where stripped.hasSuffix(suffix) {
+        for prefix in ["open ", "show me ", "show ", "go to ", "take me to ", "system settings ", "settings for ", "settings ", "the "] where stripped.hasPrefix(prefix) { stripped = String(stripped.dropFirst(prefix.count)) }
+        for suffix in [" settings pane", " settings", " preferences", " pane", " page", " section", " tab"] where stripped.hasSuffix(suffix) {
             stripped = String(stripped.dropLast(suffix.count))
         }
         if let s = synonyms[stripped] { return s }
@@ -107,11 +213,18 @@ public enum SettingsPanes {
         if let b = candidates.map({ ($0, Fuzzy.jaroWinkler(stripped, $0)) }).max(by: { $0.1 < $1.1 }), b.1 >= 0.92 {
             return synonyms[b.0] ?? b.0.replacingOccurrences(of: " ", with: "_")
         }
-        return nil
+        // a sound-alike ("blutooth", "notifikations", "baterry"): act only when one canonical id fits
+        let alike = Set(candidates.filter { SoundKey.near(stripped, $0) }.map { synonyms[$0] ?? $0.replacingOccurrences(of: " ", with: "_") })
+        return alike.count == 1 ? alike.first : nil
     }
 
-    public static func url(for canonical: String) -> URL? {
-        guard let target = map[canonical] else { return nil }
+    public static func url(for canonical: String, installed: Set<String>? = nil) -> URL? {
+        guard var target = map[canonical] else { return nil }
+        let parts = target.split(separator: "?", maxSplits: 1).map(String.init)
+        let have = installed ?? scanInstalled()
+        if !have.isEmpty, !have.contains(parts[0]), let alt = alternates[parts[0]]?.first(where: { have.contains($0) }) {
+            target = parts.count > 1 ? "\(alt)?\(parts[1])" : alt
+        }
         return URL(string: "x-apple.systempreferences:\(target)")
     }
 }
@@ -142,7 +255,7 @@ extension ToolRegistry {
             do { _ = try await NSWorkspace.shared.open([u], withApplicationAt: settingsURL, configuration: cfg) } catch {
                 throw ToolFailure(.failed, "could not open settings: \(error.localizedDescription)")
             }
-            return ToolOutput("Opened System Settings at \(label).", ["pane": .string(canonical), "url": .string(u.absoluteString)])
+            return ToolOutput("Opened System Settings at \(label).", ["pane": .string(canonical), "url": .string(u.absoluteString), "anchor_verified": .bool(!SettingsPanes.anchorsFromIndex.contains(canonical))])
         }
     }
 }

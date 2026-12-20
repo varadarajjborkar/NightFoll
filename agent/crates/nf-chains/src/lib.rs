@@ -1,0 +1,21 @@
+//! Verified unit actions and the chains built from them.
+//!
+//! Layers, in the order a request meets them:
+//!
+//! 1. [`gate`]: command, question or remark, before any planning.
+//! 2. [`risk`]: the one table of which actions ask first.
+//! 3. [`observe`] and [`post`]: typed facts read from the screen and the exact checks on them.
+//! 4. [`unit`]: one action, run, checked, with allow-listed recovery and at most two retries.
+//! 5. [`chain`]: two to four verified units in a row, stopping at the first that fails.
+//! 6. [`search`]: open-ended requests as search, candidates, ranking and one question.
+//!
+//! Nothing here touches the machine: tools run through [`observe::ToolRunner`].
+
+pub mod chain;
+pub mod gate;
+pub mod observe;
+pub mod post;
+pub mod risk;
+pub mod search;
+pub mod sim;
+pub mod unit;

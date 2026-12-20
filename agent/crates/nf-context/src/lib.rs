@@ -6,6 +6,7 @@
 //! folders. `render` turns the buckets, memory and references into the text
 //! block the planner reads.
 
+pub mod entities;
 pub mod inventory;
 pub mod machine;
 pub mod memory;
