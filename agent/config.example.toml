@@ -189,3 +189,21 @@ baton_threshold = 0.5        # score needed to offer an earlier task
 baton_margin = 0.12          # a closer second place makes the agent ask
 # utc_offset_min = 330       # default: ask the operating system
 deny_apps = ["1Password", "Bitwarden", "KeePassXC", "Dashlane", "LastPass", "Keychain Access", "Passwords"]
+
+# The phone as a second executor (docs/design/android.md, the project notes). The agent runs on
+# the Mac; "on my phone, open YouTube", "phone: next reel" or --target phone send a request to
+# nf-exec-android over ADB. The executor starts on the first phone request, so a Mac-only session never
+# needs adb. A request that names no device goes to `default`.
+[devices]
+default = "host"             # "host" or "phone" (--target overrides it)
+
+[devices.phone]
+enabled = true
+spoken = true                # route "on my phone ...", "phone: ...", "... on my phone"
+# executor = ""              # path of nf-exec-android (default: next to the agent, then PATH); NIGHTFOLL_PHONE_EXECUTOR
+# serial = ""                # adb serial, host:port for wireless (default: the only device); NIGHTFOLL_PHONE_SERIAL
+# args = []                  # extra executor arguments; ["--mock"] serves a fake feed phone
+vision_like = true           # likes on a playing Short or Reel: screenshot, grounder, one tap, second screenshot
+like_min_change = 0.08       # share of the button's pixels that must change for a like to count as registered (synthetic frames only)
+tree_cache_ms = 1500         # reuse a ui_tree read this young (it takes about 3 s on a phone)
+volume_step = 10             # percent for "volume up" with no number (one key press is about 7 percent)

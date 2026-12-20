@@ -22,7 +22,18 @@ class GuardCallback(TrainerCallback):
         self.min_free_disk_gb = min_free_disk_gb
         self.stop_reason: str | None = None
 
+    def _stop_at(self) -> float | None:
+        # absolute wall-clock stop (epoch seconds in a file): fits a launched run under the host hard stop
+        try:
+            return float(Path(os.environ.get("NF_STOP_AT_FILE", "/workspace/train/STOP_TRAIN_AT")).read_text().split()[0])
+        except (OSError, ValueError, IndexError):
+            return None
+
     def _check(self, control):
+        at = self._stop_at()
+        if at is not None and time.time() > at:
+            self.stop_reason = "time_budget"
+            control.should_training_stop = True
         if self.max_runtime_s and time.time() - self.t0 > self.max_runtime_s:
             self.stop_reason = "time_budget"
             control.should_training_stop = True

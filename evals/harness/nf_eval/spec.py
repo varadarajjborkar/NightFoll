@@ -1,10 +1,10 @@
-"""Load spec/tools.json and convert it to OpenAI tool format."""
+"""Load spec/versions/tools.0.3.2.json (the contract of the command suite) and convert it to OpenAI tool format."""
 
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SPEC_PATH = ROOT / "spec" / "tools.json"
+SPEC_PATH = ROOT / "spec" / "versions" / "tools.0.3.2.json"
 SUITE_PATH = ROOT / "evals" / "commands" / "suite.v1.jsonl"
 ALIASES_PATH = ROOT / "evals" / "commands" / "aliases.json"
 PROMPT_PATH = ROOT / "evals" / "prompts" / "planner.v1.txt"

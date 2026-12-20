@@ -411,3 +411,66 @@ fn a_mock_adb_records_exactly_the_actions_taken() {
     ok(&s, "device_nav", json!({"target": "back"}));
     assert_eq!(adb.actions(), ["input tap 10 20", "input keyevent 4"]);
 }
+
+#[test]
+fn raw_screencap_is_used_first_and_the_png_path_is_the_fallback() {
+    use nf_exec_android::image::solid_png;
+    let (p, s) = phone();
+    let r = ok(&s, "screen_capture", json!({"max_side": 540}));
+    assert_eq!(
+        (r["width"].as_i64(), r["height"].as_i64()),
+        (Some(243), Some(540))
+    );
+    let cmds = p.commands();
+    assert!(cmds.iter().any(|c| c == "screencap"), "{cmds:?}");
+    assert!(
+        !cmds.iter().any(|c| c == "screencap -p"),
+        "no PNG needed: {cmds:?}"
+    );
+    // a build whose raw frame is not understood (here: a PNG where the raw frame should be)
+    let png = solid_png(100, 200, [1, 2, 3]);
+    let adb = Arc::new(MockAdb::new().on_bytes("screencap", png));
+    let s = server_for(adb.clone());
+    let r = ok(&s, "screen_capture", json!({}));
+    assert_eq!(r["screen_width"], 100);
+    assert!(
+        adb.commands().iter().any(|c| c == "screencap -p"),
+        "{:?}",
+        adb.commands()
+    );
+}
+
+#[test]
+fn the_display_is_read_once_for_a_run_of_swipes_and_taps() {
+    let (p, s) = phone();
+    for _ in 0..3 {
+        ok(&s, "ui_swipe", json!({"direction": "up"}));
+    }
+    ok(&s, "ui_click", json!({"x": 500, "y": 900}));
+    let reads = p
+        .commands()
+        .iter()
+        .filter(|c| c.starts_with("wm size"))
+        .count();
+    assert_eq!(reads, 1, "{:?}", p.commands());
+    // a tree read reuses it too: the dump carries its own rotation
+    ok(&s, "ui_tree", json!({}));
+    let reads = p
+        .commands()
+        .iter()
+        .filter(|c| c.starts_with("wm size"))
+        .count();
+    assert_eq!(reads, 1);
+}
+
+#[test]
+fn a_playing_short_has_no_like_button_in_the_tree_and_a_heart_in_the_picture() {
+    let p = Arc::new(FakePhone::playing_short());
+    let s = server_for(p.clone());
+    let r = ok(&s, "ui_tree", json!({}));
+    let tree = r["tree"].as_str().unwrap();
+    assert!(!tree.to_lowercase().contains("like"), "{tree}");
+    assert!(nf_screen::parse_tree(tree).len() <= 6);
+    ok(&s, "ui_click", json!({"x": 980, "y": 1240}));
+    assert!(p.state().liked);
+}

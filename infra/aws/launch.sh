@@ -37,7 +37,7 @@ mkdir -p "$STAGE/pkg/infra/aws" "$STAGE/pkg/ml"
 cp -R "$NF_ROOT/infra/aws/instance" "$NF_ROOT/infra/aws/jobs" "$STAGE/pkg/infra/aws/"
 mkdir -p "$STAGE/pkg/ml/train"
 tar -C "$NF_ROOT/ml/train" --exclude '__pycache__' --exclude '.pytest_cache' --exclude '*.egg-info' -cf - . | tar -C "$STAGE/pkg/ml/train" -xf -
-mkdir -p "$STAGE/pkg/spec" && cp "$NF_ROOT/spec/tools.json" "$STAGE/pkg/spec/"
+mkdir -p "$STAGE/pkg/spec" && cp "$NF_ROOT/spec/versions/tools.0.3.2.json" "$STAGE/pkg/spec/tools.json"
 mkdir -p "$STAGE/pkg/ml/autoresearch" && cp -R "$NF_ROOT/ml/autoresearch/." "$STAGE/pkg/ml/autoresearch/" 2>/dev/null || true
 # instance/ must sit at /opt/nf/instance
 mv "$STAGE/pkg/infra/aws/instance" "$STAGE/pkg/instance"

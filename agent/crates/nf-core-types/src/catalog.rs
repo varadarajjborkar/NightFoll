@@ -4,7 +4,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-/// The canonical catalogue shipped with the repository, `spec/tools.json`.
+/// The canonical catalogue shipped with the repository, `spec/tools.json` (0.4.0: the 0.3.2
+/// tools, `android` added to the platforms of the ones the phone implements, four phone tools).
 const EMBEDDED_SPEC: &str = include_str!("../../../../spec/tools.json");
 
 /// Failure while loading a catalogue.
@@ -172,8 +173,24 @@ pub struct ToolCatalog {
 }
 
 impl ToolCatalog {
-    /// The catalogue compiled into the binary.
+    /// The catalogue of a computer, compiled into the binary: every tool that macOS or Windows
+    /// implements (the phone-only tools are left out, so a computer's planner prompt and tool
+    /// list are the 0.3.2 ones).
     pub fn embedded() -> Self {
+        let mut c = Self::embedded_android();
+        c.tools
+            .retain(|t| t.supports(Platform::MacOs) || t.supports(Platform::Windows));
+        c.index = c
+            .tools
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.name.clone(), i))
+            .collect();
+        c
+    }
+
+    /// The whole catalogue, phone tools included (the phone agent filters it by platform).
+    pub fn embedded_android() -> Self {
         Self::from_json(EMBEDDED_SPEC).expect("embedded spec/tools.json must be valid")
     }
 
@@ -237,10 +254,44 @@ mod tests {
     fn embedded_spec_loads() {
         let c = ToolCatalog::embedded();
         assert_eq!(c.tools().len(), 56);
-        assert_eq!(c.version, "0.3.2");
+        assert_eq!(c.version, "0.4.0");
+        assert!(
+            c.get("ui_swipe").is_none(),
+            "phone-only tools stay off a computer"
+        );
         assert!(c.get("audio_change_volume").is_some());
         assert_eq!(c.get("system_lock").unwrap().risk, Risk::Confirm);
         assert!(c.get("nope").is_none());
+    }
+
+    #[test]
+    fn the_full_catalogue_adds_the_phone_tools() {
+        let c = ToolCatalog::embedded_android();
+        assert_eq!(c.version, "0.4.0");
+        let names: Vec<&str> = c
+            .for_platform(Platform::Android)
+            .map(|t| t.name.as_str())
+            .collect();
+        for n in [
+            "ui_swipe",
+            "device_nav",
+            "app_open",
+            "ui_tree",
+            "device_info",
+        ] {
+            assert!(names.contains(&n), "{n}");
+        }
+        assert!(!names.contains(&"dock_list"));
+        // additive: every 0.3.2 tool is unchanged for the host
+        let old =
+            ToolCatalog::from_json(include_str!("../../../../spec/versions/tools.0.3.2.json"))
+                .unwrap();
+        assert_eq!(old.tools().len(), ToolCatalog::embedded().tools().len());
+        for t in old.tools() {
+            let d = c.get(&t.name).expect("0.3.2 tool kept");
+            assert_eq!(d.input_schema, t.input_schema, "{}", t.name);
+            assert_eq!(d.risk, t.risk, "{}", t.name);
+        }
     }
 
     #[test]

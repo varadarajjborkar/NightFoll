@@ -34,7 +34,7 @@ _spec.loader.exec_module(_mod)
 from common import ToolCall, core, norm, nhash, validate_call  # noqa: E402
 
 SOURCES = ("demo_patterns", "compose_send", "os_terms", "macos_gui")
-PHONE_INDEX = C.tool_index(json.load(open(C.REPO / "spec" / "proposals" / "tools.0.4.0-android.json")))
+PHONE_INDEX = C.tool_index(json.load(open(C.REPO / "spec" / "tools.json")))
 
 
 def main() -> int:

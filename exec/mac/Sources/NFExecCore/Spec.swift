@@ -41,11 +41,14 @@ public enum Spec {
                   let name = o["name"]?.stringValue,
                   let schema = o["input_schema"]
             else { return nil }
+            let platforms = (o["platforms"]?.arrayValue ?? []).compactMap { $0.stringValue }
+            // spec 0.4.0 also lists the phone-only tools; a Mac does not implement them
+            guard platforms.contains("macos") else { return nil }
             return SpecTool(
                 name: name,
                 description: o["description"]?.stringValue ?? "",
                 risk: o["risk"]?.stringValue ?? "safe",
-                platforms: (o["platforms"]?.arrayValue ?? []).compactMap { $0.stringValue },
+                platforms: platforms,
                 idempotent: o["idempotent"]?.boolValue ?? false,
                 inputSchema: schema
             )

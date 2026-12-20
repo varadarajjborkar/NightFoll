@@ -1448,6 +1448,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-exec-android"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "serde_json",
+]
+
+[[package]]
 name = "nf-fastpath"
 version = "0.1.0"
 dependencies = [
@@ -1629,6 +1637,7 @@ dependencies = [
  "nf-config",
  "nf-context",
  "nf-core-types",
+ "nf-exec-android",
  "nf-fastpath",
  "nf-fuzzy",
  "nf-grounder",

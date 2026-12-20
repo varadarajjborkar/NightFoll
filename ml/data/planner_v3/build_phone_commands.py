@@ -4,7 +4,7 @@ ml-train (nf_android: swipes, navigation, app opens, long presses, volume, media
 "doomscroll" requests, several videos at once and short chains of open, scroll and react.
 
 Rows follow the Android share's format (no `system` field: `data_plan.build_messages` renders `planner_system(android, context)` from the device context;
-the user message is the spoken request), source `nightfoll-android`, tag `phone_commands`. Calls are checked against spec/proposals/tools.0.4.0-android.json.
+the user message is the spoken request), source `nightfoll-android`, tag `phone_commands`. Calls are checked against spec/tools.json.
 Convention: `ui_swipe.direction` is the way the finger moves (next video = up), a button that is not on the ref list is `screen:<description>`.
 
   python3 -I ml/data/planner_v3/build_phone_commands.py [--n 1400] [--seed 0]
@@ -27,7 +27,7 @@ import common as C  # noqa: E402
 from common import Vocab, core, disfluent, h32, norm, pick  # noqa: E402
 from nf_train.toolcalls import ToolCall, tool_index, validate_call  # noqa: E402
 
-SPEC = json.load(open(C.REPO / "spec" / "proposals" / "tools.0.4.0-android.json"))
+SPEC = json.load(open(C.REPO / "spec" / "tools.json"))
 INDEX = tool_index(SPEC)
 
 PHONES = [("Pixel 8 Pro", "1344x2992"), ("Pixel 7", "1080x2400"), ("Pixel 6a", "1080x2400"), ("Galaxy S23", "1080x2340"), ("Galaxy A54", "1080x2340"), ("OnePlus 11", "1440x3216"),

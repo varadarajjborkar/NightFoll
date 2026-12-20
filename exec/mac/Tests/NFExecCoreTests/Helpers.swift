@@ -18,6 +18,13 @@ enum TestEnv {
         return try JSONDecoder().decode([String: Value].self, from: data)
     }
 
+    /// The spec tools of a Mac: spec 0.4.0 also lists the phone-only tools.
+    static func macSpecTools() throws -> [Value] {
+        (try specJSON()["tools"]?.arrayValue ?? []).filter {
+            ($0.objectValue?["platforms"]?.arrayValue ?? []).contains { $0.stringValue == "macos" }
+        }
+    }
+
     static func registry(dry: Bool = true) -> ToolRegistry { ToolRegistry(config: ExecConfig(dryRun: dry)) }
 
     static func call(_ r: ToolRegistry, _ name: String, _ args: [String: Value] = [:]) async -> [String: Value] {

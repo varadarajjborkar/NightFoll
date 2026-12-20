@@ -4,13 +4,14 @@
 //! screens are synthetic (shaped after common feed layouts, not captured from a real app).
 
 use crate::adb::Adb;
-use crate::image::solid_png;
+use crate::image::{rects_png, rects_raw, solid_png};
 use crate::result::ToolError;
 use std::sync::Mutex;
 
 const UNLIKED: &str = include_str!("../tests/fixtures/reels_unliked.xml");
 const LIKED: &str = include_str!("../tests/fixtures/reels_liked.xml");
 const LOGIN: &str = include_str!("../tests/fixtures/login.xml");
+const SHORT: &str = include_str!("../tests/fixtures/short_playing.xml");
 
 #[derive(Debug, Clone, Default)]
 pub struct PhoneState {
@@ -20,11 +21,17 @@ pub struct PhoneState {
     pub taps: Vec<(i64, i64)>,
     pub swipes: Vec<(i64, i64, i64, i64, i64)>,
     pub login_screen: bool,
+    /// A Short that is playing: the tree holds only the bottom tabs and the progress slider (as
+    /// on the real phone), the like button is only in the screenshot, and a tap on its box
+    /// toggles it.
+    pub short_playing: bool,
 }
 
 pub struct FakePhone {
     state: Mutex<PhoneState>,
     log: Mutex<Vec<String>>,
+    /// The focused window (`package/activity`) that `dumpsys window` reports.
+    focus: Mutex<(String, String)>,
 }
 
 const LIKE_BOX: (i64, i64, i64, i64) = (920, 1180, 1040, 1300);
@@ -34,13 +41,31 @@ impl FakePhone {
         FakePhone {
             state: Mutex::new(PhoneState::default()),
             log: Mutex::new(Vec::new()),
+            focus: Mutex::new((
+                "com.demo.reels".to_string(),
+                "com.demo.reels.MainActivity".to_string(),
+            )),
         }
+    }
+
+    /// Report this package and activity as the focused window (to test what the agent does in a
+    /// banking app, a settings screen and so on).
+    pub fn focused(self, package: &str, activity: &str) -> Self {
+        *self.focus.lock().unwrap() = (package.to_string(), activity.to_string());
+        self
     }
 
     /// Start on a login screen with a focused password field instead of the feed.
     pub fn on_login() -> Self {
         let p = Self::new();
         p.state.lock().unwrap().login_screen = true;
+        p
+    }
+
+    /// Start on a playing Short: the like button is not in the tree, only in the screenshot.
+    pub fn playing_short() -> Self {
+        let p = Self::new();
+        p.state.lock().unwrap().short_playing = true;
         p
     }
 
@@ -56,6 +81,9 @@ impl FakePhone {
         let s = self.state.lock().unwrap();
         if s.login_screen {
             return LOGIN.to_string();
+        }
+        if s.short_playing {
+            return SHORT.to_string();
         }
         let base = if s.liked { LIKED } else { UNLIKED };
         base.replace(
@@ -92,7 +120,8 @@ Physical size: 1080x2400\nPhysical density: 420\n  SurfaceOrientation: 0\n    le
             return self.xml();
         }
         if command.starts_with("dumpsys window | grep -m1 mCurrentFocus") {
-            return "  mCurrentFocus=Window{9a1 u0 com.demo.reels/com.demo.reels.MainActivity}\n    * Recent #0: I{cmp=com.demo.reels/com.demo.reels.MainActivity}\n    * Recent #1: I{cmp=com.android.chrome/.Main}\n".to_string();
+            let (pkg, act) = self.focus.lock().unwrap().clone();
+            return format!("  mCurrentFocus=Window{{9a1 u0 {pkg}/{act}}}\n    * Recent #0: I{{cmp={pkg}/{act}}}\n    * Recent #1: I{{cmp=com.android.chrome/.Main}}\n");
         }
         if command.starts_with("pm list packages -3") {
             return "package:com.demo.reels\npackage:com.android.chrome\n".to_string();
@@ -149,10 +178,35 @@ impl Adb for FakePhone {
     fn exec_out(&self, command: &str) -> Result<Vec<u8>, ToolError> {
         self.log.lock().unwrap().push(command.to_string());
         if command.starts_with("screencap") {
-            Ok(solid_png(1080, 2400, [30, 60, 90]))
-        } else {
-            Ok(Vec::new())
+            let raw = command.trim() == "screencap";
+            let s = self.state.lock().unwrap();
+            let (bg, rects) = if s.short_playing {
+                // the heart is drawn in the like box: a small white outline, then a big red fill
+                let (l, t, r, b) = LIKE_BOX;
+                let (cx, cy) = ((l + r) / 2, (t + b) / 2);
+                let (half, colour) = if s.liked {
+                    (50, [230, 30, 50])
+                } else {
+                    (20, [250, 250, 250])
+                };
+                let (x0, y0) = ((cx - half) as u32, (cy - half) as u32);
+                let (x1, y1) = ((cx + half) as u32, (cy + half) as u32);
+                (
+                    [30, 60, 90],
+                    vec![(0, 0, 1080, 160, [20, 20, 20]), (x0, y0, x1, y1, colour)],
+                )
+            } else {
+                ([30, 60, 90], Vec::new())
+            };
+            return Ok(if raw {
+                rects_raw(1080, 2400, bg, &rects)
+            } else if rects.is_empty() {
+                solid_png(1080, 2400, bg)
+            } else {
+                rects_png(1080, 2400, bg, &rects)
+            });
         }
+        Ok(Vec::new())
     }
     fn serial(&self) -> Option<String> {
         Some("fake-phone".to_string())

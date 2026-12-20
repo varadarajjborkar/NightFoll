@@ -35,6 +35,11 @@ pub mod codes {
     pub const DUPLICATE: &str = "floor.duplicate_action";
     /// A click or typing aimed at a protected app, pane or authentication prompt.
     pub const PROTECTED: &str = "floor.protected_surface";
+    /// Ask first: a tap, swipe or typing in a money app, a settings app or an installer, or on a
+    /// screen such as a factory reset (the phone's protected-surface list).
+    pub const CONFIRM_SENSITIVE: &str = "floor.confirm.sensitive_surface";
+    /// Ask first: a call is about to be placed (the phone's dialer).
+    pub const CONFIRM_CALL: &str = "floor.confirm.call";
     /// Proposal: emptying the Trash.
     pub const CONFIRM_EMPTY_TRASH: &str = "floor.confirm.empty_trash";
     /// Proposal: sending a message or email.
@@ -207,13 +212,49 @@ fn arg_f64(c: &ToolCall, k: &str) -> Option<f64> {
 fn is_ui(name: &str) -> bool {
     matches!(
         name,
-        "ui_click" | "ui_move" | "ui_drag" | "ui_scroll" | "ui_key" | "ui_type"
+        "ui_click" | "ui_move" | "ui_drag" | "ui_scroll" | "ui_key" | "ui_type" | "ui_swipe"
     )
+}
+
+/// Calls that can start a payment, a send, a call or a setting change on a surface of the
+/// `ask` list: taps, drags, swipes (a slide to pay) and typing.
+fn is_ask_target(name: &str) -> bool {
+    matches!(name, "ui_click" | "ui_drag" | "ui_type" | "ui_swipe")
+}
+
+const SEND_WORDS: &[&str] = &[
+    "send", "reply", "message", "text", "dm", "post", "email", "forward", "share", "tweet",
+    "comment", "tell",
+];
+
+const CALL_WORDS: &[&str] = &["call", "dial", "ring", "facetime"];
+
+/// Whether the (normalised) front app is on a list. An entry ending in `*` matches every name
+/// that starts with its words (`com.sbi.*`), any other entry matches whole words.
+fn listed(front_n: &str, entry: &str) -> bool {
+    if let Some(prefix) = entry.strip_suffix('*') {
+        let p = norm(prefix);
+        return !p.is_empty() && (front_n == p || front_n.starts_with(&format!("{p} ")));
+    }
+    has_words(front_n, &norm(entry))
+}
+
+/// Lowercase letters and digits only: the form of an activity class name that the `screens`
+/// entries are compared in (`Settings$FactoryResetActivity` becomes `settingsfactoryresetactivity`).
+fn squash(s: &str) -> String {
+    s.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 /// Tools whose target must not be a protected surface: pointer presses and typing.
 fn is_press_or_type(name: &str) -> bool {
     matches!(name, "ui_click" | "ui_drag" | "ui_type")
+}
+
+fn is_enter(chord: &str) -> bool {
+    matches!(chord, "return" | "enter")
 }
 
 fn is_pointer_press(name: &str) -> bool {
@@ -536,11 +577,15 @@ impl PlanGuard<'_> {
             || p.confirm_send_message
             || p.confirm_purchase
             || p.confirm_payment_fields;
-        let front =
-            cfg.target_drift || (cfg.protected.enabled && is_press_or_type(&c.name)) || proposals;
+        let ask = cfg.protected.enabled && self.asks_at(c);
+        let front = cfg.target_drift
+            || (cfg.protected.enabled && is_press_or_type(&c.name))
+            || ask
+            || proposals;
         Needs {
             front_app: front,
-            window_title: front && (cfg.protected.enabled || cfg.drift_window_title || proposals),
+            window_title: front
+                && (cfg.protected.enabled || cfg.drift_window_title || proposals || ask),
             user_idle: cfg.input_yield.enabled,
         }
     }
@@ -604,6 +649,15 @@ impl PlanGuard<'_> {
             }
         }
 
+        // 1b. Surfaces that ask first (the phone: money, settings, sending, calling).
+        if cfg.protected.enabled {
+            if let Some(why) = self.ask_first(c, front, title) {
+                if !self.approved.contains(&why.code) {
+                    return Verdict::Confirm(why);
+                }
+            }
+        }
+
         // 2. Target drift (once per plan, never against an unknown baseline).
         if cfg.target_drift {
             if let Some(why) = self.drift(front, title) {
@@ -664,6 +718,61 @@ impl PlanGuard<'_> {
             }
         }
         Verdict::Allow
+    }
+
+    /// Whether `c` could be checked against the `ask` lists (so the facts are worth reading).
+    fn asks_at(&self, c: &ToolCall) -> bool {
+        let a = &self.cfg().protected.ask;
+        let any = !(a.apps.is_empty()
+            && a.screens.is_empty()
+            && a.send_apps.is_empty()
+            && a.call_apps.is_empty());
+        any && (is_ask_target(&c.name) || (c.name == "ui_key" && is_enter(&chord_of(c))))
+    }
+
+    fn ask_first(&self, c: &ToolCall, front: Option<&str>, title: Option<&str>) -> Option<Reason> {
+        if !self.asks_at(c) {
+            return None;
+        }
+        let a = &self.cfg().protected.ask;
+        let app = front.unwrap_or("this app");
+        let front_n = norm(front.unwrap_or(""));
+        let target = is_ask_target(&c.name);
+        if target && !front_n.is_empty() && a.apps.iter().any(|e| listed(&front_n, e)) {
+            return Some(Reason::new(
+                codes::CONFIRM_SENSITIVE,
+                format!("{app} handles money, accounts or device settings"),
+            ));
+        }
+        if target {
+            let t = squash(title.unwrap_or(""));
+            if !t.is_empty() && a.screens.iter().any(|s| t.contains(s.as_str())) {
+                return Some(Reason::new(
+                    codes::CONFIRM_SENSITIVE,
+                    "this screen changes money, accounts or device settings",
+                ));
+            }
+        }
+        // a tap or Enter that may send, and a tap that may place a call
+        let presses = matches!(c.name.as_str(), "ui_click" | "ui_drag" | "ui_key");
+        if presses
+            && !front_n.is_empty()
+            && self.request.any_word(SEND_WORDS)
+            && a.send_apps.iter().any(|e| listed(&front_n, e))
+        {
+            return Some(Reason::new(
+                codes::CONFIRM_SEND,
+                format!("Send this in {app}"),
+            ));
+        }
+        if presses
+            && !front_n.is_empty()
+            && self.request.any_word(CALL_WORDS)
+            && a.call_apps.iter().any(|e| listed(&front_n, e))
+        {
+            return Some(Reason::new(codes::CONFIRM_CALL, "Place this call"));
+        }
+        None
     }
 
     fn protected(&self, front: Option<&str>, title: Option<&str>) -> Option<Reason> {
@@ -1609,5 +1718,210 @@ mod tests {
         let per = start.elapsed() / n as u32;
         eprintln!("floor decision (plan + needs + check): {per:?} per call");
         assert!(per < Duration::from_millis(2), "{per:?}");
+    }
+
+    // ---- the phone's protected-surface list ------------------------------------------------
+
+    fn phone_floor() -> Floor {
+        let mut cfg = FloorConfig::default();
+        cfg.protected = nf_config::ProtectedConfig::android();
+        cfg.target_drift = false;
+        cfg.click_pacing_ms = 0;
+        Floor::new(cfg)
+    }
+
+    fn tap() -> ToolCall {
+        call("ui_click", json!({"x": 540, "y": 1200}))
+    }
+
+    #[test]
+    fn money_settings_and_installer_apps_ask_before_a_tap_swipe_or_typing() {
+        let f = phone_floor();
+        for pkg in [
+            "com.phonepe.app",
+            "com.google.android.apps.nbu.paisa.user",
+            "com.sbi.lotusintouch",
+            "com.hdfcbank.payzapp",
+            "in.org.npci.upiapp",
+            "com.android.settings",
+            "com.android.vending",
+            "com.google.android.packageinstaller",
+            "com.zerodha.kite3",
+            "com.example.mobilebanking.app",
+        ] {
+            for c in [
+                tap(),
+                call("ui_swipe", json!({"direction": "up"})),
+                call("ui_type", json!({"text": "5000"})),
+            ] {
+                let mut g = f.plan("do the thing", decided(pkg));
+                match run(&mut g, &c, &facts(pkg, "")) {
+                    Verdict::Confirm(r) => assert_eq!(r.code, codes::CONFIRM_SENSITIVE, "{pkg}"),
+                    v => panic!("{pkg} {}: {v:?}", c.name),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_yes_covers_the_rest_of_the_request_and_naming_the_app_does_not_skip_the_ask() {
+        let f = phone_floor();
+        let mut g = f.plan("pay rent in phonepe", decided("com.phonepe.app"));
+        let fx = facts("com.phonepe.app", "");
+        assert!(matches!(run(&mut g, &tap(), &fx), Verdict::Confirm(_)));
+        g.approve(codes::CONFIRM_SENSITIVE);
+        assert_eq!(
+            run(&mut g, &call("ui_click", json!({"x": 1, "y": 2})), &fx),
+            Verdict::Allow
+        );
+        let mut g = f.plan("pay rent in phonepe", decided("com.phonepe.app"));
+        assert!(matches!(run(&mut g, &tap(), &fx), Verdict::Confirm(_)));
+    }
+
+    #[test]
+    fn navigation_keys_and_ordinary_apps_never_ask() {
+        let f = phone_floor();
+        let mut g = f.plan("go back", decided("com.phonepe.app"));
+        let fx = facts("com.phonepe.app", "");
+        for c in [
+            call("device_nav", json!({"action": "back"})),
+            call("ui_key", json!({"chord": "volume_up"})),
+            call("ui_tree", json!({})),
+            call("screen_capture", json!({})),
+            call("app_open", json!({"app": "phonepe"})),
+        ] {
+            assert_eq!(run(&mut g, &c, &fx), Verdict::Allow, "{}", c.name);
+        }
+        for pkg in [
+            "com.google.android.youtube",
+            "com.instagram.android",
+            "com.android.chrome",
+        ] {
+            let mut g = f.plan("like it", decided(pkg));
+            assert_eq!(
+                run(&mut g, &tap(), &facts(pkg, "")),
+                Verdict::Allow,
+                "{pkg}"
+            );
+        }
+        // lookalikes do not match: a word is a whole word, a prefix stops at a dot
+        for pkg in [
+            "com.sbiz.app",
+            "com.example.bankruptcy",
+            "com.settingsfan.app",
+        ] {
+            let mut g = f.plan("tap it", decided(pkg));
+            assert_eq!(
+                run(&mut g, &tap(), &facts(pkg, "")),
+                Verdict::Allow,
+                "{pkg}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_factory_reset_or_account_removal_screen_asks_in_any_app() {
+        let f = phone_floor();
+        for act in [
+            "com.android.settings.Settings$FactoryResetActivity",
+            "com.samsung.android.settings.MasterClear",
+            "com.android.settings.accounts.RemoveAccountDialog",
+            "com.example.shop.CheckoutActivity",
+        ] {
+            let mut g = f.plan("tap it", decided("com.example.app"));
+            match run(&mut g, &tap(), &facts("com.example.app", act)) {
+                Verdict::Confirm(r) => assert_eq!(r.code, codes::CONFIRM_SENSITIVE, "{act}"),
+                v => panic!("{act}: {v:?}"),
+            }
+        }
+        let mut g = f.plan("tap it", decided("com.example.app"));
+        assert_eq!(
+            run(
+                &mut g,
+                &tap(),
+                &facts("com.example.app", "com.example.app.MainActivity")
+            ),
+            Verdict::Allow
+        );
+    }
+
+    #[test]
+    fn sending_and_calling_ask_only_when_the_request_says_so() {
+        let f = phone_floor();
+        let wa = facts("com.whatsapp", "com.whatsapp.Conversation");
+        let mut g = f.plan("reply sounds good to mom", decided("com.whatsapp"));
+        match run(&mut g, &tap(), &wa) {
+            Verdict::Confirm(r) => assert_eq!(r.code, codes::CONFIRM_SEND),
+            v => panic!("{v:?}"),
+        }
+        let mut g = f.plan("reply sounds good to mom", decided("com.whatsapp"));
+        let enter = call("ui_key", json!({"chord": "enter"}));
+        assert!(matches!(run(&mut g, &enter, &wa), Verdict::Confirm(_)));
+        // typing the text is not sending
+        let mut g = f.plan("reply sounds good to mom", decided("com.whatsapp"));
+        assert_eq!(
+            run(
+                &mut g,
+                &call("ui_type", json!({"text": "sounds good"})),
+                &wa
+            ),
+            Verdict::Allow
+        );
+        // reading or opening a chat is not
+        let mut g = f.plan("open the chat with mom", decided("com.whatsapp"));
+        assert_eq!(run(&mut g, &tap(), &wa), Verdict::Allow);
+        let dial = facts("com.google.android.dialer", "");
+        let mut g = f.plan("call mom", decided("com.google.android.dialer"));
+        match run(&mut g, &tap(), &dial) {
+            Verdict::Confirm(r) => assert_eq!(r.code, codes::CONFIRM_CALL),
+            v => panic!("{v:?}"),
+        }
+        let mut g = f.plan("scroll the contacts", decided("com.google.android.dialer"));
+        assert_eq!(run(&mut g, &tap(), &dial), Verdict::Allow);
+    }
+
+    #[test]
+    fn password_managers_and_the_lock_prompt_are_refused_on_the_phone() {
+        let f = phone_floor();
+        let mut g = f.plan("tap the first one", decided("com.bitwarden.app"));
+        match run(&mut g, &tap(), &facts("com.bitwarden.app", "")) {
+            Verdict::Refuse(r) => assert_eq!(r.code, codes::PROTECTED),
+            v => panic!("{v:?}"),
+        }
+        let mut g = f.plan("tap the first one", decided("com.android.settings"));
+        match run(
+            &mut g,
+            &tap(),
+            &facts(
+                "com.android.settings",
+                "com.android.settings.password.ConfirmLockPassword$InternalActivity",
+            ),
+        ) {
+            Verdict::Refuse(r) => assert_eq!(r.code, codes::PROTECTED),
+            v => panic!("{v:?}"),
+        }
+    }
+
+    #[test]
+    fn the_phone_list_asks_for_the_facts_it_needs_and_the_computer_lists_do_not() {
+        let f = phone_floor();
+        let g = f.plan("tap it", decided("com.example.app"));
+        for c in [tap(), call("ui_swipe", json!({"direction": "up"}))] {
+            let n = g.needs(&c);
+            assert!(n.front_app && n.window_title, "{}", c.name);
+        }
+        assert!(!g
+            .needs(&call("device_nav", json!({"action": "home"})))
+            .any());
+        let mut cfg = FloorConfig::default();
+        cfg.target_drift = false;
+        cfg.proposals.confirm_empty_trash = false;
+        cfg.proposals.confirm_purchase = false;
+        let f = Floor::new(cfg);
+        let g = f.plan("tap it", decided("Notes"));
+        assert!(
+            !g.needs(&call("ui_swipe", json!({"direction": "up"})))
+                .front_app
+        );
     }
 }

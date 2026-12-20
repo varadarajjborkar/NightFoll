@@ -1,4 +1,4 @@
-"""Contract tests for spec/tools.json (0.3.2).
+"""Contract tests for spec/versions/tools.0.3.2.json (the computer contract) and for 0.4.0 (spec/tools.json).
 
 Run from the repo root:  python3 -m unittest discover -s spec/tests -v
 Needs the `jsonschema` package; the tests are skipped without it.
@@ -13,7 +13,8 @@ except ImportError:  # pragma: no cover
     Draft202012Validator = None
 
 ROOT = Path(__file__).resolve().parents[2]
-NEW = json.loads((ROOT / "spec" / "tools.json").read_text())
+NEW = json.loads((ROOT / "spec" / "versions" / "tools.0.3.2.json").read_text())
+V040 = json.loads((ROOT / "spec" / "tools.json").read_text())
 OLD = json.loads((ROOT / "spec" / "versions" / "tools.0.2.0.json").read_text())
 NEW_BY = {t["name"]: t for t in NEW["tools"]}
 OLD_BY = {t["name"]: t for t in OLD["tools"]}
@@ -265,3 +266,33 @@ class SpecContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
+class Spec040(unittest.TestCase):
+    """0.4.0 adds the Android tools and nothing else (promoted 2026-12-21)."""
+
+    def test_version_and_shape(self):
+        self.assertEqual(V040["version"], "0.4.0")
+        self.assertNotIn("status", V040)
+        self.assertEqual(len(V040["tools"]), 60)
+        for t in V040["tools"]:
+            Draft202012Validator.check_schema(t["input_schema"])
+            self.assertIs(t["input_schema"].get("additionalProperties"), False, t["name"])
+            self.assertTrue(set(t["platforms"]) <= {"macos", "windows", "android"}, t["name"])
+
+    def test_every_032_tool_is_unchanged_except_the_android_platform(self):
+        by = {t["name"]: t for t in V040["tools"]}
+        for old in NEW["tools"]:
+            new = dict(by[old["name"]])
+            self.assertEqual(new["platforms"][: len(old["platforms"])], old["platforms"], old["name"])
+            self.assertLessEqual(set(new["platforms"]) - set(old["platforms"]), {"android"})
+            new["platforms"] = old["platforms"]
+            self.assertEqual(new, old, old["name"])
+
+    def test_the_new_tools_are_android_only(self):
+        added = [t for t in V040["tools"] if t["name"] not in {o["name"] for o in NEW["tools"]}]
+        self.assertEqual(sorted(t["name"] for t in added),
+                         ["app_list_installed", "device_info", "device_nav", "ui_swipe"])
+        for t in added:
+            self.assertEqual(t["platforms"], ["android"])

@@ -26,6 +26,7 @@ voice = ["dep:nf-voice"]
 anyhow.workspace = true
 async-trait.workspace = true
 base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 clap.workspace = true
 nf-config.workspace = true
 nf-board.workspace = true
@@ -53,7 +54,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
+nf-exec-android = { path = "../../../exec/android" }
 nf-testkit.workspace = true
 tempfile = "3"
 

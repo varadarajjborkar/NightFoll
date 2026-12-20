@@ -11,8 +11,7 @@ final class SpecTests: XCTestCase {
     }
 
     func testToolsListEqualsSpecExactly() throws {
-        let repo = try TestEnv.specJSON()
-        let specTools = try XCTUnwrap(repo["tools"]?.arrayValue)
+        let specTools = try TestEnv.macSpecTools()
         let listed = TestEnv.registry().listTools()
         XCTAssertEqual(listed.count, specTools.count)
         for (spec, tool) in zip(specTools, listed) {
@@ -60,9 +59,12 @@ final class SpecTests: XCTestCase {
 
     func testSpecVersionAndNewContract() throws {
         let repo = try TestEnv.specJSON()
-        XCTAssertEqual(repo["version"]?.stringValue, "0.3.2")
-        XCTAssertEqual(Spec.version, "0.3.2")
-        XCTAssertEqual(repo["tools"]?.arrayValue?.count, 56)
+        XCTAssertEqual(repo["version"]?.stringValue, "0.4.0")
+        XCTAssertEqual(Spec.version, "0.4.0")
+        // the file lists the four phone-only tools too; the Mac keeps the 56 it implements
+        XCTAssertEqual(repo["tools"]?.arrayValue?.count, 60)
+        XCTAssertEqual(Spec.tools.count, 56)
+        XCTAssertFalse(Spec.tools.contains { $0.name == "ui_swipe" })
         XCTAssertNotNil(repo["result_shape"]?.objectValue?["dry_run"])
     }
 

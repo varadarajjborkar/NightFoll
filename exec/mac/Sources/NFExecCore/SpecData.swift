@@ -2,7 +2,7 @@
 enum SpecData {
     static let json = #"""
 {
- "version": "0.3.2",
+ "version": "0.4.0",
  "error_codes": [
   "not_found",
   "ambiguous",
@@ -37,7 +37,13 @@ enum SpecData {
    "note": "the mapping is the same one ui_key chords use, so cmd-click opens a link in a new tab on both systems"
   },
   "holds": "hold_ms, duration_ms and every other time argument are capped at 10000 ms by the schema and again by the executor. Anything pressed during a call (mouse buttons, modifiers, keys) is released before the call returns, also on error, timeout or cancellation, and an executor that is stopped releases whatever it still holds. Held input never outlives the call, so there are no separate key-down or key-up tools.",
-  "risk_rules": "A tool may carry risk_rules, a list of {risk, reason, when}. A call is treated as confirm when its tool risk is confirm or any rule matches. when maps an argument name to conditions that must all hold: equals (value), in (list of strings), ends_with_any (list of suffixes), present (true). Strings compare case-insensitively with spaces ignored."
+  "risk_rules": "A tool may carry risk_rules, a list of {risk, reason, when}. A call is treated as confirm when its tool risk is confirm or any rule matches. when maps an argument name to conditions that must all hold: equals (value), in (list of strings), ends_with_any (list of suffixes), present (true). Strings compare case-insensitively with spaces ignored.",
+  "android": {
+   "coordinates": "Android: physical pixels of the display in its current rotation, origin at the top-left, y downward, one display. A screenshot pixel (px, py) maps with screen_per_pixel as above (1 when the capture is not downscaled). The frames in ui_tree are the same space.",
+   "touch": "A touch screen has no pointer: ui_click is a tap (button left, count up to 3, hold_ms is a long press), ui_move and modifiers are not supported and fail with unsupported, ui_drag is a finger drag (path waypoints are followed by an executor that can dispatch multi-point gestures; the ADB executor may reduce a path to its end points), ui_scroll dy above 0 moves the finger up (content scrolls down).",
+   "keys": "ui_key chords on Android also accept navigation and media key names: back, home, recents, menu, enter, tab, escape, backspace, delete, space, up, down, left, right, pageup, pagedown, volume_up, volume_down, mute, play_pause, next, previous, search. The power key is refused (system_lock is the way to lock). cmd maps to Control, as on Windows.",
+   "device": "device_info tells the agent which platform it is driving; the agent then selects the Android tool list and the Android block of the OS prompt."
+  }
  },
  "tools": [
   {
@@ -46,7 +52,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": true,
    "input_schema": {
@@ -69,7 +76,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": false,
    "input_schema": {
@@ -107,7 +115,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": true,
    "input_schema": {
@@ -153,7 +162,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": true,
    "input_schema": {
@@ -209,7 +219,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": false,
    "input_schema": {
@@ -919,7 +930,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": false,
    "input_schema": {
@@ -935,7 +947,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": false,
    "input_schema": {
@@ -951,7 +964,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": false,
    "input_schema": {
@@ -1084,7 +1098,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": true,
    "input_schema": {
@@ -1109,7 +1124,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": false,
    "input_schema": {
@@ -1174,7 +1190,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": false,
    "input_schema": {
@@ -1199,7 +1216,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": false,
    "input_schema": {
@@ -1246,7 +1264,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": false,
    "input_schema": {
@@ -1333,7 +1352,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": false,
    "input_schema": {
@@ -1432,7 +1452,8 @@ enum SpecData {
    "risk": "safe",
    "platforms": [
     "macos",
-    "windows"
+    "windows",
+    "android"
    ],
    "idempotent": true,
    "input_schema": {
@@ -1602,6 +1623,129 @@ enum SpecData {
      }
     }
    ]
+  },
+  {
+   "name": "ui_swipe",
+   "description": "Swipe a finger across a touch screen in a direction. direction is the way the finger moves: up moves the content up and reveals what is below (next video in a feed), down goes back to what is above, left and right page sideways. Starts at a ref, at a screen point, or at the middle of the screen.",
+   "risk": "safe",
+   "platforms": [
+    "android"
+   ],
+   "idempotent": false,
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "direction": {
+      "type": "string",
+      "enum": [
+       "up",
+       "down",
+       "left",
+       "right"
+      ]
+     },
+     "ref": {
+      "type": "string",
+      "description": "start at the center of this element ref from ui_tree"
+     },
+     "x": {
+      "type": "number",
+      "description": "start x in screen pixels (give both x and y)"
+     },
+     "y": {
+      "type": "number",
+      "description": "start y in screen pixels"
+     },
+     "distance": {
+      "type": "number",
+      "minimum": 0.05,
+      "maximum": 1,
+      "default": 0.5,
+      "description": "length as a fraction of the screen side along the direction"
+     },
+     "duration_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000,
+      "default": 250,
+      "description": "time the finger spends moving; a short swipe flings, a long one scrolls and stops"
+     }
+    },
+    "required": [
+     "direction"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "device_nav",
+   "description": "System navigation on a phone: back, home, recents, pull down the notification shade or the quick settings, or close the shade again.",
+   "risk": "safe",
+   "platforms": [
+    "android"
+   ],
+   "idempotent": false,
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "type": "string",
+      "enum": [
+       "back",
+       "home",
+       "recents",
+       "notifications",
+       "quick_settings",
+       "close_shade"
+      ]
+     }
+    },
+    "required": [
+     "target"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "device_info",
+   "description": "Describe the device this executor drives: platform, model, OS version, screen size and density, rotation, locale, battery, whether the screen is on and locked, and the foreground app.",
+   "risk": "safe",
+   "platforms": [
+    "android"
+   ],
+   "idempotent": true,
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "app_list_installed",
+   "description": "List installed apps (package names and, when known, display names), optionally filtered by a word.",
+   "risk": "safe",
+   "platforms": [
+    "android"
+   ],
+   "idempotent": true,
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "keep apps whose name or package contains this word"
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 50
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
   }
  ]
 }

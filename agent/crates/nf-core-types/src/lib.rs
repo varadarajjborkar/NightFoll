@@ -22,7 +22,7 @@ pub use cancel::{CancelHub, CancelToken};
 pub use catalog::{CatalogError, Condition, RiskRule, ToolCatalog, ToolSpec};
 pub use context::{is_browser, ContextSnapshot, LastCall, LastTarget, TargetKind};
 pub use outcome::{ErrorCode, ToolCall, ToolError, ToolOutcome};
-pub use platform::{Platform, Risk};
+pub use platform::{DeviceTarget, Platform, Risk};
 pub use transcript::{
     ChannelSource, ScriptedSource, SourceError, TraceId, Transcript, TranscriptSource, WordTiming,
 };

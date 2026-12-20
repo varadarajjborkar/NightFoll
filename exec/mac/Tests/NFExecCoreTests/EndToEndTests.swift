@@ -18,7 +18,7 @@ final class EndToEndTests: XCTestCase {
 
         let list = try c.request("tools/list")
         let tools = try XCTUnwrap((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        let spec = try TestEnv.specJSON()["tools"]?.arrayValue ?? []
+        let spec = try TestEnv.macSpecTools()
         // The spec tools in spec order, then the executor extras (perception_*, attention_read), which are outside the spec.
         let names = tools.compactMap { $0["name"] as? String }
         XCTAssertEqual(Array(names.prefix(spec.count)), spec.compactMap { $0.objectValue?["name"]?.stringValue })

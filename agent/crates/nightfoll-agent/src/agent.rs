@@ -6,6 +6,7 @@ mod chains;
 mod guard;
 mod history;
 mod perception;
+mod phone;
 mod pointer;
 mod pointrec;
 mod repair;
@@ -15,6 +16,7 @@ mod vocab;
 use attention::{AttState, AttnOpen};
 use history::HistoryState;
 use perception::{Px, ScreenRoute};
+use phone::{PhoneHub, Routed};
 use skills::Drafts;
 pub use skills::StatusFn;
 
@@ -250,6 +252,8 @@ pub struct Agent {
     last_click: Mutex<Option<(Instant, Value)>>,
     /// What "his", "that one", "the second one" and "again" can mean (bounded).
     ents: Mutex<nf_context::entities::Store>,
+    /// The phone as a second executor (lazy), and the phone-side state.
+    phone: PhoneHub,
     /// Chains layer: the standing "which one?" of a search.
     chains: chains::ChainState,
 }
@@ -284,10 +288,13 @@ impl Agent {
         cfg.validate().map_err(|e| anyhow!("{e}"))?;
         let catalog = match &cfg.tools_spec {
             Some(p) => ToolCatalog::from_path(std::path::Path::new(p))?,
+            None if opts.platform == Platform::Android => ToolCatalog::embedded_android(),
             None => ToolCatalog::embedded(),
         };
         // Only a real executor means a real machine: tests and mocks never look at the process tree.
-        let host_apps = if matches!(opts.executor, ExecutorChoice::Process { .. }) {
+        let host_apps = if matches!(opts.executor, ExecutorChoice::Process { .. })
+            && opts.platform != Platform::Android
+        {
             guard::detect_host_apps()
         } else {
             Vec::new()
@@ -360,13 +367,15 @@ impl Agent {
             planner.with_os_knowledge(opts.platform)
         } else {
             planner
-        };
+        }
+        .with_platform_notes(opts.platform);
         let grounder = Grounder::new(&cfg.grounder).map_err(|e| anyhow!("{e}"))?;
-        let scan_real = opts.installed_override.is_none();
-        let installed = opts
-            .installed_override
-            .clone()
-            .unwrap_or_else(scan_installed);
+        let scan_real = opts.installed_override.is_none() && opts.platform != Platform::Android;
+        let installed = match (&opts.installed_override, opts.platform) {
+            (Some(v), _) => v.clone(),
+            (None, Platform::Android) => phone::installed_names(&mcp).await,
+            (None, _) => scan_installed(),
+        };
         let mstate = MachineState::new(
             &cfg,
             installed.clone(),
@@ -402,6 +411,7 @@ impl Agent {
             last_said: Mutex::new(None),
             last_click: Mutex::new(None),
             ents: Mutex::new(nf_context::entities::Store::default()),
+            phone: PhoneHub::new(&cfg),
             chains: chains::ChainState::default(),
             history: HistoryState::open(&cfg),
             cfg,
@@ -1187,6 +1197,11 @@ impl Agent {
 
     /// Run one request (one step of a chain) end to end.
     async fn handle_one(&self, tr: Transcript) -> RequestReport {
+        // "On my phone, ...", `--target phone`: the phone's own agent serves the request.
+        let tr = match self.phone_route(tr).await {
+            Routed::Host(tr) => tr,
+            Routed::Done(rep) => return *rep,
+        };
         let started = Instant::now();
         let trace = Trace::new();
         let cancel = self.hub.arm();
@@ -1196,8 +1211,13 @@ impl Agent {
         if let Some(ms) = tr.stt_latency_ms {
             trace.record("stt", Duration::from_millis(ms));
         }
-        self.pipeline(&tr, click, &trace, &cancel, &mut rep, started)
-            .await;
+        if self.platform == Platform::Android {
+            self.phone_pipeline(&tr, &trace, &cancel, &mut rep, started)
+                .await;
+        } else {
+            self.pipeline(&tr, click, &trace, &cancel, &mut rep, started)
+                .await;
+        }
         self.history_record(&tr, &rep);
         self.note_request(&rep);
         self.px.mark_request();
@@ -2133,7 +2153,21 @@ impl Agent {
                 .call_tool("app_list_running", json!({}), Self::call_opts(cancel, 800))
                 .await
             {
-                if o.ok {
+                if o.ok && self.platform == Platform::Android {
+                    // The phone lists are keyed by package and activity class name, both in
+                    // this one reply (no `window_list` on the phone).
+                    f.front_app = o
+                        .data
+                        .get("package")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| context::front_from(&o));
+                    f.window_title = o
+                        .data
+                        .get("activity")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                } else if o.ok {
                     f.front_app = context::front_from(&o);
                     // The floor just looked at the real front app: a machine read
                     // that disagrees is stale, so the next block rereads.
@@ -2146,7 +2180,7 @@ impl Agent {
                     }
                 }
             }
-            if needs.window_title {
+            if needs.window_title && self.platform != Platform::Android {
                 if let Some(app) = f.front_app.clone() {
                     if let Ok(o) = self
                         .mcp

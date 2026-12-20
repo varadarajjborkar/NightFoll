@@ -15,6 +15,9 @@ use std::time::Duration;
 
 pub type Args = Map<String, Value>;
 
+/// How long a display read is reused by swipes and taps by coordinates.
+const DISPLAY_TTL: Duration = Duration::from_secs(3);
+
 /// Per-tool wall-clock budget. A tool that exceeds it returns `timeout`.
 pub fn timeout_for(name: &str) -> Duration {
     let secs = match name {
@@ -59,7 +62,7 @@ fn arg_f64(a: &Args, k: &str) -> Option<f64> {
 #[derive(Default)]
 struct State {
     refs: Vec<RefEntry>,
-    display: Option<Display>,
+    display: Option<(std::time::Instant, Display)>,
     packages: Option<(std::time::Instant, Vec<String>)>,
     /// Last point of a path drag in flight; a timeout cancels the touch there.
     touch_at: Option<(i64, i64)>,
@@ -122,8 +125,25 @@ impl Executor {
 
     // ---- display -------------------------------------------------------------------------
 
-    /// One shell call: size, density and rotation.
+    /// Size, density and rotation. Re-read when the last read is older than `DISPLAY_TTL`: a
+    /// swipe, a tap by coordinates and a tree read each need it, and the read is a 0.15 to
+    /// 0.27 s round trip. A phone turned within that window gets one swipe in the old geometry.
     pub fn display(&self) -> Result<Display, ToolError> {
+        self.display_within(DISPLAY_TTL)
+    }
+
+    /// The display read at most `ttl` ago, else a fresh read.
+    fn display_within(&self, ttl: Duration) -> Result<Display, ToolError> {
+        if let Some((at, d)) = self.st().display {
+            if at.elapsed() <= ttl {
+                return Ok(d);
+            }
+        }
+        self.read_display()
+    }
+
+    /// One shell call: size, density and rotation.
+    fn read_display(&self) -> Result<Display, ToolError> {
         let text = self
             .adb
             .shell(
@@ -132,7 +152,7 @@ impl Executor {
         let d = device::parse_display(&text).ok_or_else(|| {
             ToolError::failed(format!("cannot read the screen size from: {}", text.trim()))
         })?;
-        self.st().display = Some(d);
+        self.st().display = Some((std::time::Instant::now(), d));
         Ok(d)
     }
 
@@ -220,7 +240,9 @@ impl Executor {
         let max_depth = arg_i64(a, "max_depth").unwrap_or(12).clamp(1, 40) as usize;
         let max_nodes = arg_i64(a, "max_nodes").unwrap_or(400).clamp(1, 3000) as usize;
         let h = self.dump()?;
-        let mut d = self.display().ok();
+        // The dump carries its own rotation, so a display read up to a minute old is enough
+        // for the size: no second round trip after the 3 s dump.
+        let mut d = self.display_within(Duration::from_secs(60)).ok();
         if let (Some(disp), Some(rot)) = (d.as_mut(), h.rotation) {
             // the dump knows the rotation it was taken in: trust it over the separate query
             if (rot % 2) != (disp.rotation % 2) {
@@ -263,9 +285,19 @@ impl Executor {
 
     fn screen_capture(&self, a: &Args) -> ToolResult {
         let max_side = arg_i64(a, "max_side").unwrap_or(1280).clamp(64, 4096) as u32;
-        let bytes = self.adb.exec_out("screencap -p")?;
-        let img =
-            image::decode_png(&bytes).map_err(|e| ToolError::failed(format!("screencap: {e}")))?;
+        let raw = self
+            .adb
+            .exec_out("screencap")
+            .ok()
+            .and_then(|b| image::decode_raw(&b).ok());
+        let img = match raw {
+            Some(img) => img,
+            None => {
+                let bytes = self.adb.exec_out("screencap -p")?;
+                image::decode_png(&bytes)
+                    .map_err(|e| ToolError::failed(format!("screencap: {e}")))?
+            }
+        };
         let (fw, fh) = (img.width, img.height);
         let blank = img.looks_blank();
         let img = img.fit(max_side);
@@ -615,7 +647,9 @@ impl Executor {
         let text = self.adb.shell(
             "dumpsys window | grep -m1 mCurrentFocus; dumpsys activity recents | grep cmp=",
         )?;
-        let front = device::parse_focus(&text).map(|(p, _)| p);
+        let focus = device::parse_focus(&text);
+        let activity = focus.as_ref().map(|(_, a)| a.clone());
+        let front = focus.map(|(p, _)| p);
         let mut pkgs = apps::parse_recent_packages(&text);
         if let Some(f) = &front {
             pkgs.retain(|p| p != f);
@@ -627,7 +661,9 @@ impl Executor {
             .collect();
         Ok(Out::new(format!("{} apps running or recent.", list.len()))
             .with("apps", list)
-            .with("frontmost", front.map(|p| apps::display_name(&p))))
+            .with("frontmost", front.as_ref().map(|p| apps::display_name(p)))
+            .with("package", front)
+            .with("activity", activity))
     }
 
     fn app_list_installed(&self, a: &Args) -> ToolResult {

@@ -7,7 +7,7 @@ Status: built 2026-12-20 (builder `ml/data/planner_v3/build_phone_commands.py`, 
 Spoken phone commands for the planner that the Android share of ml-train (`nf_android`: swipes, navigation, app opens, long presses, volume, media, app list) does not cover: like, unlike, save, follow, share and open comments by voice
 (`ui_click` on `screen:the like button` and its siblings, the convention of `docs/design/pointer-grounding.md`), "doomscroll for me" and "keep scrolling" (one `ui_swipe up`, the skill loop repeats), "skip three reels" (three swipes),
 pause and play (`media_play_pause`), hold a thing (`hold_ms`), and chains in order: open an app then scroll or like, like then next, like, save and next, go home then open an app, next then comment.
-"Stop scrolling", "that is enough" and "I'm out" end the session with a short friendly reply and no call. Conventions of `spec/proposals/tools.0.4.0-android.json`: `ui_swipe.direction` is the way the finger moves (next video is up), `device_nav` for back and home.
+"Stop scrolling", "that is enough" and "I'm out" end the session with a short friendly reply and no call. Conventions of `spec/tools.json` (0.4.0): `ui_swipe.direction` is the way the finger moves (next video is up), `device_nav` for back and home.
 Per `docs/design/android.md` section 6, follow, share and comment are acted on by the planner and confirmed by the safety gate, not refused by the model.
 
 ## Counts

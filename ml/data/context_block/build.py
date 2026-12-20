@@ -34,7 +34,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-SPEC = REPO / "spec" / "tools.json"
+SPEC = REPO / "spec" / "versions" / "tools.0.3.2.json"
 ROWS43 = REPO / "evals" / "context" / "rows.jsonl"
 
 # ---------------------------------------------------------------- vocabulary

@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""Generate spec/proposals/tools.0.4.0-android.json from spec/tools.json (0.3.1).
+"""Generate spec/tools.json (0.4.0) from spec/versions/tools.0.3.2.json.
 
-The draft is additive: every 0.3.1 tool keeps its schema, risk and rules. Tools the Android
-executor implements gain "android" in `platforms` (descriptions and schemas are untouched, so the macOS and Windows planner prompts stay byte-identical); four tools are new (ui_swipe, device_nav,
-device_info, app_list_installed). Nothing in spec/tools.json changes until the coordinator
-promotes the draft. Run from the repo root:
+The spec is additive over 0.3.2: every 0.3.2 tool keeps its schema, risk and rules. Tools the
+Android executor implements gain "android" in `platforms` (descriptions and schemas are
+untouched, so the macOS and Windows planner prompts stay byte-identical); four tools are new
+(ui_swipe, device_nav, device_info, app_list_installed). Promoted 2026-12-21: spec/tools.json is
+this script's output, so edit the script (or a later version), not the file. Run from the repo
+root, then regenerate the macOS executor's embedded copy:
 
-    python3 -I exec/android/scripts/gen_spec_draft.py
+    python3 -I exec/android/scripts/gen_spec.py
+    python3 -I exec/mac/scripts/gen_spec.py
 """
 import copy
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SRC = ROOT / "spec" / "tools.json"
-OUT = ROOT / "spec" / "proposals" / "tools.0.4.0-android.json"
+SRC = ROOT / "spec" / "versions" / "tools.0.3.2.json"
+OUT = ROOT / "spec" / "tools.json"
 
-# 0.3.1 tools that the Android executor implements (the rest stay macOS and Windows only).
+# 0.3.2 tools that the Android executor implements (the rest stay macOS and Windows only).
 ANDROID_TOOLS = [
     "app_open", "app_quit", "app_focus", "app_list_running",
     "audio_change_volume", "media_play_pause", "media_next", "media_previous",
@@ -95,10 +98,9 @@ ANDROID_CONVENTIONS = {
 
 def main() -> None:
     spec = json.loads(SRC.read_text())
-    assert spec["version"] == "0.3.1", spec["version"]
+    assert spec["version"] == "0.3.2", spec["version"]
     out = copy.deepcopy(spec)
     out["version"] = "0.4.0"
-    out["status"] = "draft: proposed by ws/android, not yet promoted to spec/tools.json"
     by_name = {t["name"]: t for t in out["tools"]}
     for name in ANDROID_TOOLS:
         t = by_name[name]
@@ -107,7 +109,7 @@ def main() -> None:
     out["tools"] = out["tools"] + NEW_TOOLS
     out["conventions"]["android"] = ANDROID_CONVENTIONS
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")
+    OUT.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
     print(f"wrote {OUT.relative_to(ROOT)}: {len(out['tools'])} tools, "
           f"{sum('android' in t['platforms'] for t in out['tools'])} on android")
 

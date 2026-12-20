@@ -17,6 +17,9 @@ pub struct Element {
     pub focused: bool,
     /// Selected.
     pub selected: bool,
+    /// Checked (a toggle that is on: Android `checked`, spec 0.4.0). Always false on macOS and
+    /// Windows, whose trees say `selected` or a value.
+    pub checked: bool,
     /// Indent level in the tree.
     pub depth: usize,
     /// Position in the tree text.
@@ -143,6 +146,7 @@ fn parse_line(line: &str, index: usize) -> Option<Element> {
         enabled: !flags.contains("disabled"),
         focused: flags.contains("focused"),
         selected: flags.contains("selected"),
+        checked: flags.split(',').any(|f| f.trim() == "checked"),
         depth,
         index,
     })
@@ -171,8 +175,18 @@ mod tests {
         assert_eq!(e.label, "Varad");
         assert_eq!(e.value, "x");
         assert_eq!(e.frame, Some((10, 20, 300, 40)));
-        assert!(e.enabled && e.focused && e.selected);
+        assert!(e.enabled && e.focused && e.selected && !e.checked);
         assert_eq!(e.depth, 2);
+    }
+
+    #[test]
+    fn checked_is_read_from_the_android_flag() {
+        let v = parse_tree(
+            "e1 Button \"Like\" @0,0,10,10 [checked]\ne2 Button \"Like\" @0,0,10,10 [selected,checked]\ne3 Button \"Unchecked label\" @0,0,10,10",
+        );
+        assert!(v[0].checked && !v[0].selected);
+        assert!(v[1].checked && v[1].selected);
+        assert!(!v[2].checked);
     }
 
     #[test]

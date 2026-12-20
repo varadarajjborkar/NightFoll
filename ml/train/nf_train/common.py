@@ -12,7 +12,8 @@ from typing import Any, Iterable, Iterator
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-TOOLS_SPEC_PATH = REPO_ROOT / "spec" / "tools.json"
+# pinned to 0.3.2: spec 0.4.0 adds the Android tools, which the planner is not trained on yet
+TOOLS_SPEC_PATH = REPO_ROOT / "spec" / "versions" / "tools.0.3.2.json"
 PAID_API_HOSTS = (
     "api.openai.com",
     "api.anthropic.com",

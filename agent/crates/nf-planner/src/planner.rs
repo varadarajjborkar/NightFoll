@@ -61,6 +61,7 @@ pub struct Planner {
     repair_retries: u32,
     prompt_version: u32,
     os: Option<&'static OsTerms>,
+    notes: Option<&'static str>,
 }
 
 /// Longest extra `os terms:` section added to a request, in characters (about 250 tokens).
@@ -75,6 +76,7 @@ impl Planner {
             repair_retries,
             prompt_version: 3,
             os: None,
+            notes: None,
         }
     }
 
@@ -86,13 +88,25 @@ impl Planner {
         self
     }
 
+    /// Add the notes for a platform that the shared prompt does not fit (the phone). Appended
+    /// after everything else, so the prompt of every other platform stays byte identical.
+    pub fn with_platform_notes(mut self, platform: Platform) -> Self {
+        self.notes = crate::context::platform_notes(platform);
+        self
+    }
+
     /// The system prompt this planner sends.
     pub fn system_text(&self) -> String {
         let base = system_prompt(self.prompt_version);
-        match self.os {
+        let mut text = match self.os {
             Some(os) => format!("{base}\n\n{}", os.core_block()),
             None => base.to_string(),
+        };
+        if let Some(n) = self.notes {
+            text.push_str("\n\n");
+            text.push_str(n);
         }
+        text
     }
 
     /// Use the system prompt of this version (2 or 3, default 3).
@@ -402,6 +416,27 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("os terms:"));
+    }
+
+    #[test]
+    fn phone_notes_are_appended_only_for_android() {
+        let mac = planner(PlannerConfig::default())
+            .with_os_knowledge(Platform::MacOs)
+            .with_platform_notes(Platform::MacOs);
+        let plain = planner(PlannerConfig::default()).with_os_knowledge(Platform::MacOs);
+        assert_eq!(
+            mac.system_text(),
+            plain.system_text(),
+            "mac prompt unchanged"
+        );
+        let phone = planner(PlannerConfig::default())
+            .with_os_knowledge(Platform::Android)
+            .with_platform_notes(Platform::Android);
+        let t = phone.system_text();
+        assert!(t.starts_with(system_prompt(3)));
+        assert!(t.contains("[os] Android"), "{t}");
+        assert!(t.ends_with(crate::context::ANDROID_NOTES));
+        assert!(!t.contains('\u{2014}'));
     }
 
     #[test]

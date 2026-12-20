@@ -162,7 +162,10 @@ pub fn find_like(els: &[Element]) -> LikeState {
             continue;
         };
         // A pressed or selected toggle is on whatever its label says.
-        if e.selected || matches!(lower(&e.value).as_str(), "1" | "true" | "on" | "pressed") {
+        if e.selected
+            || e.checked
+            || matches!(lower(&e.value).as_str(), "1" | "true" | "on" | "pressed")
+        {
             on = true;
         }
         // The control with the shortest label is the button itself, not a wrapper around it.
@@ -196,6 +199,7 @@ mod tests {
             enabled: true,
             focused: false,
             selected: false,
+            checked: false,
             depth: 0,
             index: 0,
         }
@@ -248,6 +252,9 @@ mod tests {
         let mut pressed = el("e6", "Button", "Like");
         pressed.selected = true;
         assert_eq!(find_like(&[pressed]), LikeState::On { r#ref: "e6".into() });
+        let mut checked = el("e7", "Button", "Like");
+        checked.checked = true;
+        assert_eq!(find_like(&[checked]), LikeState::On { r#ref: "e7".into() });
         assert_eq!(
             find_like(&[el("e1", "Button", "Share")]),
             LikeState::NotFound

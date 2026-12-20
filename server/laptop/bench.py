@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Benchmark an OpenAI-compatible llama-server (stdlib only; runs on the Mac or the laptop).
 
-  bench.py plan  --url http://HOST:8080 --model qwen --tools spec/tools.json
+  bench.py plan  --url http://HOST:8080 --model qwen --tools spec/versions/tools.0.3.2.json
   bench.py ground --url http://HOST:8081 --model holo --cases cases.json --widths 960 1280
 
 cases.json: [{"image": "path.png", "instruction": "...", "box": [x0, y0, x1, y1]}] with box in
@@ -122,7 +122,7 @@ def ground(a):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(); s = p.add_subparsers(dest="cmd", required=True)
     a1 = s.add_parser("plan"); a1.add_argument("--url", required=True); a1.add_argument("--model", default="qwen")
-    a1.add_argument("--tools", default="spec/tools.json"); a1.add_argument("--repeat", type=int, default=2)
+    a1.add_argument("--tools", default="spec/versions/tools.0.3.2.json"); a1.add_argument("--repeat", type=int, default=2)
     a2 = s.add_parser("ground"); a2.add_argument("--url", required=True); a2.add_argument("--model", default="holo")
     a2.add_argument("--cases", required=True); a2.add_argument("--widths", type=int, nargs="+", default=[960, 1280])
     a = p.parse_args()

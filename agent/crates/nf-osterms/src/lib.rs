@@ -16,6 +16,8 @@ use std::sync::OnceLock;
 
 const MACOS: &str = include_str!("../../../../spec/os_terms/macos.json");
 const WINDOWS: &str = include_str!("../../../../spec/os_terms/windows.json");
+/// Draft term set of the phone (spec 0.4.0 draft); moves to `spec/os_terms/` with the spec.
+const ANDROID: &str = include_str!("../../../../spec/proposals/os_terms_android.json");
 
 /// Synonyms shown next to a term in the always-on section; the rest are found by the lookup.
 const SHOWN_SYNONYMS: usize = 3;
@@ -142,7 +144,10 @@ impl OsTerms {
     pub fn embedded(platform: Platform) -> &'static OsTerms {
         static MAC: OnceLock<OsTerms> = OnceLock::new();
         static WIN: OnceLock<OsTerms> = OnceLock::new();
+        static DROID: OnceLock<OsTerms> = OnceLock::new();
         match platform {
+            Platform::Android => DROID
+                .get_or_init(|| Self::parse(Platform::Android, ANDROID).expect("os_terms_android")),
             Platform::Windows => {
                 WIN.get_or_init(|| Self::parse(Platform::Windows, WINDOWS).expect("windows.json"))
             }
@@ -226,6 +231,7 @@ impl OsTerms {
         let mut out = String::new();
         let os = match self.platform {
             Platform::Windows => "Windows 10 and 11",
+            Platform::Android => "Android (the user's phone)",
             _ => "macOS",
         };
         out.push_str(&format!(

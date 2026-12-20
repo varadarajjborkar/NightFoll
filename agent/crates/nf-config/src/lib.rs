@@ -12,6 +12,10 @@ use nf_core_types::Platform;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod android_surfaces;
+mod devices;
+pub use devices::{DevicesConfig, PhoneConfig};
+
 /// Failure while loading or validating the configuration.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -426,6 +430,27 @@ pub struct ProtectedConfig {
     pub window_titles: Vec<String>,
     /// More entries added by the user, same syntax as `apps`.
     pub extra_apps: Vec<String>,
+    /// Surfaces that ask before a tap, swipe or typing instead of refusing (empty on a computer).
+    pub ask: AskConfig,
+}
+
+/// Surfaces where a tap, a swipe or typing needs a yes first (one yes covers the rest of the
+/// request). The phone fills it in (see `ProtectedConfig::android`); the computer lists stay
+/// empty. App entries match the front app whole word by whole word, so a package name such as
+/// `com.phonepe.app` matches itself and a trailing `*` (`com.sbi.*`) matches every package that
+/// starts with those words.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AskConfig {
+    /// Apps that always ask: money, brokers, wallets, stores, settings, installers.
+    pub apps: Vec<String>,
+    /// Lowercase fragments of the focused screen's class name (letters and digits only) that
+    /// ask in any app: factory reset, removing an account, device administrators.
+    pub screens: Vec<String>,
+    /// Messaging and mail apps: ask on a tap or Enter when the request says send, reply, post.
+    pub send_apps: Vec<String>,
+    /// Dialer and telephony apps: ask on a tap when the request says call or dial.
+    pub call_apps: Vec<String>,
 }
 
 impl Default for ProtectedConfig {
@@ -473,6 +498,7 @@ impl Default for ProtectedConfig {
                 "Enter administrator",
             ]),
             extra_apps: Vec::new(),
+            ask: AskConfig::default(),
         }
     }
 }
@@ -1217,6 +1243,8 @@ pub struct Config {
     pub telemetry: TelemetryConfig,
     /// Speech recognition: engine, vocabulary correction, saved audio.
     pub stt: SttConfig,
+    /// The phone as a second executor.
+    pub devices: DevicesConfig,
     /// Optional path of a `tools.json` replacing the embedded catalogue.
     pub tools_spec: Option<String>,
 }
@@ -1318,6 +1346,12 @@ impl Config {
         if let Some(v) = get("NIGHTFOLL_PLANNER_MODEL") {
             self.planner.host.model = v;
         }
+        if let Some(v) = get("NIGHTFOLL_PHONE_EXECUTOR").filter(|v| !v.is_empty()) {
+            self.devices.phone.executor = v;
+        }
+        if let Some(v) = get("NIGHTFOLL_PHONE_SERIAL").filter(|v| !v.is_empty()) {
+            self.devices.phone.serial = v;
+        }
         if let Some(v) = get("NIGHTFOLL_GROUNDER_URL") {
             self.grounder.host.base_url = v;
         }
@@ -1379,6 +1413,24 @@ impl Config {
             return PathBuf::from(&self.executor.path);
         }
         let name = platform.executor_binary();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let candidate = dir.join(name);
+                if candidate.exists() {
+                    return candidate;
+                }
+            }
+        }
+        PathBuf::from(name)
+    }
+
+    /// Path of `nf-exec-android`: the configured one, else next to the running executable, else
+    /// the bare name for `PATH` lookup.
+    pub fn phone_executor_path(&self) -> PathBuf {
+        if !self.devices.phone.executor.is_empty() {
+            return PathBuf::from(&self.devices.phone.executor);
+        }
+        let name = Platform::Android.executor_binary();
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
                 let candidate = dir.join(name);
@@ -1519,6 +1571,7 @@ impl Config {
         if let Err(e) = validate_chord(&self.hotkey.push_to_talk) {
             errs.push(format!("hotkey.push_to_talk: {e}"));
         }
+        errs.extend(self.devices.problems());
         if errs.is_empty() {
             Ok(())
         } else {
@@ -1612,6 +1665,21 @@ mod tests {
         assert!(SttConfig::default()
             .whisper_model_path()
             .ends_with("voice/models/whisper/ggml-large-v3-turbo-q5_0.bin"));
+    }
+
+    #[test]
+    fn devices_section_parses_and_validates() {
+        let c = Config::from_toml(
+            "[devices]\ndefault = \"phone\"\n[devices.phone]\nserial = \"RZ8T\"\nargs = [\"--mock\"]\n",
+            "t",
+        )
+        .unwrap();
+        assert_eq!(c.devices.default, "phone");
+        assert_eq!(c.devices.phone.serial, "RZ8T");
+        c.validate().unwrap();
+        let bad = Config::from_toml("[devices]\ndefault = \"x\"\n", "t").unwrap();
+        assert!(bad.validate().is_err());
+        assert!(c.phone_executor_path().ends_with("nf-exec-android"));
     }
 
     #[test]

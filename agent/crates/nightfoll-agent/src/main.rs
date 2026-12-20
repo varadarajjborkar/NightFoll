@@ -43,6 +43,16 @@ struct Cli {
     /// `--os-knowledge=false` to turn it off for one run.
     #[arg(long, global = true, num_args = 0..=1, default_missing_value = "true")]
     os_knowledge: Option<bool>,
+    /// Use the in-process mock for the host's executor only (like `--mock`), and leave the phone
+    /// executor real. For phone trials: the Mac is never touched, the phone is driven (or, with
+    /// `NF_EXEC_DRY_RUN=1`, only read).
+    #[arg(long, global = true)]
+    mock_host: bool,
+    /// Where requests go when they name no device: `host` (this computer) or `phone` (the Android
+    /// phone over ADB; config `[devices] default`). "On my phone, ..." and "on my mac, ..." in the
+    /// request always win.
+    #[arg(long, global = true)]
+    target: Option<String>,
     /// Pretend to run on this platform (macos or windows). Needs --mock; for evals.
     #[arg(long, global = true)]
     platform: Option<String>,
@@ -233,6 +243,17 @@ fn load_config(cli: &Cli) -> Result<Config> {
     if let Some(b) = cli.os_knowledge {
         cfg.planner.os_knowledge = b;
     }
+    if let Some(t) = &cli.target {
+        match nf_core_types::DeviceTarget::parse(t) {
+            Some(nf_core_types::DeviceTarget::Phone) => cfg.devices.default = "phone".into(),
+            Some(nf_core_types::DeviceTarget::Host) => cfg.devices.default = "host".into(),
+            None => return Err(anyhow::anyhow!("--target must be host or phone, not {t:?}")),
+        }
+    }
+    if cli.mock && !cfg.devices.phone.args.iter().any(|a| a == "--mock") {
+        // A mock run never reaches a real phone either: the phone executor serves its fake feed.
+        cfg.devices.phone.args.push("--mock".into());
+    }
     if cli.no_fastpath {
         cfg.fastpath.enabled = false;
     }
@@ -282,7 +303,7 @@ async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
     };
     let mut installed_override = None;
     let mut previous_installed = None;
-    let executor = if cli.mock {
+    let executor = if cli.mock || cli.mock_host {
         #[cfg(feature = "mock")]
         {
             match &cli.mock_state {
@@ -398,7 +419,7 @@ async fn main() -> Result<()> {
     agent.set_status_hook(Arc::new(|line| eprintln!("status: {line}")));
     // Physical-input yield and the double-Escape abort read passive OS counters (no event tap, no
     // permission) and are off by default. Never installed with the mock executor.
-    let _abort_watch = if cli.mock {
+    let _abort_watch = if cli.mock || cli.mock_host {
         None
     } else {
         install_input_guard(&agent, &floor_cfg)

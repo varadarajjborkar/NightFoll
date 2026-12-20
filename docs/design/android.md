@@ -14,7 +14,7 @@ Decisions (details in the sections that follow):
 2. **Development and data-collection path: ADB over Wi-Fi**, implemented now as `exec/android` (phase 0). It speaks the same tool spec on stdio as the Mac and Windows executors, so the existing agent can drive a phone with no new transport.
 3. **Models stay on the host** (laptop 4060 or Mac). The phone is a thin executor plus a voice front end that talks to the host over the LAN (section 3). The phone keeps a small deterministic fallback (fast path and the doomscroll loop) for when the host is unreachable.
 4. **The agent learns the platform from `device_info`**, a new read-only tool, and selects the tool list, the OS prompt block and the safety profile from it (section 4). The agent core keeps running on the host; the *target device* becomes a separate concept from the *host platform*.
-5. **Spec 0.4.0 is additive** (section 5): 15 existing tools gain `android` in `platforms`, four tools are new (`ui_swipe`, `device_nav`, `device_info`, `app_list_installed`). macOS and Windows prompts do not change by a byte, because the new tools are Android-only and no description or schema of an existing tool changes. A draft is in `spec/proposals/tools.0.4.0-android.json`, not in `spec/tools.json`.
+5. **Spec 0.4.0 is additive** (section 5): 15 existing tools gain `android` in `platforms`, four tools are new (`ui_swipe`, `device_nav`, `device_info`, `app_list_installed`). macOS and Windows prompts do not change by a byte, because the new tools are Android-only and no description or schema of an existing tool changes. It was promoted on 2026-12-21: `spec/tools.json` is 0.4.0 and `spec/versions/tools.0.3.2.json` keeps the old contract.
 6. **Doomscroll is a skill, not a model**: a deterministic loop (swipe, dwell, verify) plus the affordance layer for like, save, share and follow (section 6). Likes and saves are instant; comments, follows, DMs, purchases and posts need a spoken yes.
 
 ## 2. Control path on the phone
@@ -158,7 +158,7 @@ Phone app (Kotlin)                                   Host (laptop 4060 or Mac)
 
 ## 5. Spec changes (0.4.0, additive)
 
-The full generated draft is `spec/proposals/tools.0.4.0-android.json`, produced by `exec/android/scripts/gen_spec_draft.py` from `spec/tools.json` so it cannot drift. The Rust test `draft_is_additive_over_0_3_1` fails if any existing tool loses a platform or changes its schema, risk, risk rules, idempotence or description, or if the set of new tools changes.
+`spec/tools.json` (0.4.0, promoted 2026-12-21) is produced by `exec/android/scripts/gen_spec.py` from `spec/versions/tools.0.3.2.json` so it cannot drift. The Rust test `spec_is_additive_over_0_3_2` fails if any existing tool loses a platform or changes its schema, risk, risk rules, idempotence or description, or if the set of new tools changes.
 
 ### 5.1 Existing tools on Android
 
@@ -188,9 +188,9 @@ Not added in this draft, with the reason: `long_press` (`ui_click.hold_ms` alrea
 
 ### 5.3 Versioning, compatibility and the promotion steps
 
-- The draft sets `version: 0.4.0` with a `status` line saying it is not promoted. Android tools carry `platforms: ["android"]` (new) or the old list plus `android`. Conventions gain an `android` object (coordinates, touch semantics, key names).
+- The draft sets `version: 0.4.0` (promoted 2026-12-21, the `status` line is gone). Android tools carry `platforms: ["android"]` (new) or the old list plus `android`. Conventions gain an `android` object (coordinates, touch semantics, key names).
 - macOS and Windows planner prompts are unchanged because no description, schema or risk of an existing tool changed and the four new tools are not on those platforms. Whether the prompt builder prints `conventions` is not checked here; if it does, the added `android` object would change the prompt text and should be filtered out.
-- To promote: copy the draft over `spec/tools.json` (keep `spec/versions/tools.0.3.1.json`), change the pinned strings that assert 52 tools and 0.3.1 (`exec/win/src/spec.rs` test `spec_has_52_tools_for_windows`, the Swift `SpecData.swift`, `spec/tests`, the eval suite manifest), add `Platform::Android`, point `exec/android/src/spec.rs` at `spec/tools.json`. The currently running planner training uses 0.2.0 and is not affected.
+- Promotion (done 2026-12-21): `spec/tools.json` is 0.4.0 and `spec/versions/tools.0.3.2.json` is the old contract. `ToolCatalog::embedded()` keeps only the tools that macOS or Windows implement (so a computer's planner is unchanged) and `embedded_android()` is the whole file; the Windows executor already filtered by platform and the macOS executor now does (`Spec.swift`); the command suite, `ml/` and `infra/aws/launch.sh` are pinned to the 0.3.2 file because the planner is not trained on the phone tools yet; `exec/android/src/spec.rs` embeds `spec/tools.json`.
 - Training the planner on 0.4.0 is phase 3. The warm start W has never seen `ui_swipe` or `device_nav`; before that training, phone requests go through the fast path and the deterministic skills, and the planner only gets requests the fast path declines.
 
 ## 6. Doomscroll mode and social skills
@@ -305,10 +305,10 @@ Perception and affordance (not a neural model): real Reels, Shorts and TikTok tr
 **Phase 0: ADB harness (scaffold done, needs a phone for the trial).**
 - Done here: `exec/android` (Rust, MCP stdio, `Adb` trait, mock ADB, fake feed phone, 69 tests, clippy and fmt clean), spec 0.4.0 draft, Android term starter set, `scripts/smoke.sh` (read-only by default).
 - Needs the user: enable Developer options, USB debugging or Wireless debugging, `adb devices` shows the phone, run `smoke.sh`.
-- Next, host side, ordered: (1) agent: `Platform::Android`, `DeviceTarget`, `[devices]` config, `validate_tool_list` on the Android slice, a `--target phone` flag; (2) measure on the phone: adb round trip, `uiautomator dump` time, `screencap` time, swipe latency, `input` process cost; (3) a recording mode (`nf-exec-android --record`, off by default, writes only trees and action logs under `~/nightfoll-data/android/`, never to git, with screenshots opt-in) to collect real feed trees; (4) first live trial: "open Instagram", "swipe up", "go back", then a supervised like.
+- Next, host side, ordered (items 1 and 2 done in session 2): (1) agent: `Platform::Android`, `DeviceTarget`, `[devices]` config, `validate_tool_list` on the Android slice, a `--target phone` flag; (2) measure on the phone: adb round trip, `uiautomator dump` time, `screencap` time, swipe latency, `input` process cost; (3) a recording mode (`nf-exec-android --record`, off by default, writes only trees and action logs under `~/nightfoll-data/android/`, never to git, with screenshots opt-in) to collect real feed trees; (4) first live trial: "open Instagram", "swipe up", "go back", then a supervised like.
 - Exit: the agent runs a 10-step phone task by voice or text through `nf-exec-android`, every call logged, no stuck touch, no real action outside the trial.
 
-**Phase 1: the Android app (Kotlin).**
+**Phase 1: the Android app (Kotlin).** Ordered work, protocol and risks: `docs/design/android-app-phase1.md`.
 - Modules: `app` (onboarding and permissions), `a11y` (AccessibilityService: tree mapper, gesture dispatcher, global actions, screenshots, event stream), `voice` (push to talk tile, foreground microphone service, VAD, Opus, optional wake word), `link` (WebSocket client, pairing, reconnect), `tools` (the 19 tools with the exact JSON results of `exec/android`), `fallback` (fast path, offline notice).
 - Onboarding asks, in this order, with a plain reason for each: accessibility (with the restricted-settings walkthrough of section 2.2), microphone, notifications (for the foreground service), battery optimisation exemption, optional assistant role, and shows the privacy notice about the system warning for non-accessibility tools. It then detects the device profile and tells the host.
 - Conformance: the same golden fixtures drive both implementations. `exec/android/tests/fixtures/*.xml` and the expected `ui_tree` text become shared golden files; the app's node mapper must produce the same lines (JVM unit tests on a recorded node dump), and `executor.rs` runs against the app through `--link` the way it runs against the fake phone.
@@ -342,4 +342,4 @@ Perception and affordance (not a neural model): real Reels, Shorts and TikTok tr
 ## 10. Files in this change
 
 - `exec/android/` the phase 0 executor and its tests (`cargo test`, `cargo clippy --all-targets -- -D warnings`).
-- `spec/proposals/tools.0.4.0-android.json` (generated by `exec/android/scripts/gen_spec_draft.py`), `spec/proposals/os_terms_android.json`.
+- `spec/tools.json` (generated by `exec/android/scripts/gen_spec.py`), `spec/proposals/os_terms_android.json`.

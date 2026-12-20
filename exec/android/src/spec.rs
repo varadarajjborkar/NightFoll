@@ -1,10 +1,9 @@
-//! The tool catalogue. The 0.4.0 draft (spec/proposals/tools.0.4.0-android.json) is embedded at
-//! build time, so `tools/list` is generated from the contract and cannot drift from it. When the
-//! coordinator promotes the draft into spec/tools.json, change the include path and nothing else.
+//! The tool catalogue. spec/tools.json (0.4.0, which adds the Android tools to 0.3.2) is embedded
+//! at build time, so `tools/list` is generated from the contract and cannot drift from it.
 
 use serde_json::{json, Value};
 
-pub const SPEC_JSON: &str = include_str!("../../../spec/proposals/tools.0.4.0-android.json");
+pub const SPEC_JSON: &str = include_str!("../../../spec/tools.json");
 pub const PLATFORM: &str = "android";
 
 #[derive(Debug, Clone)]
@@ -90,13 +89,14 @@ mod tests {
         }
     }
 
-    /// Backward compatibility: the draft only adds to spec/tools.json (0.3.1). Every existing
+    /// Backward compatibility: 0.4.0 only adds to spec/versions/tools.0.3.2.json. Every existing
     /// tool keeps its schema, risk and rules, and the new tools are the only extra names.
     #[test]
-    fn draft_is_additive_over_0_3_1() {
-        let old: Value = serde_json::from_str(include_str!("../../../spec/tools.json")).unwrap();
+    fn spec_is_additive_over_0_3_2() {
+        let old: Value =
+            serde_json::from_str(include_str!("../../../spec/versions/tools.0.3.2.json")).unwrap();
         let new = spec();
-        assert_eq!(old["version"], "0.3.1");
+        assert_eq!(old["version"], "0.3.2");
         assert_eq!(new["version"], "0.4.0");
         let (o, n) = (by_name(&old), by_name(&new));
         for (name, ot) in &o {

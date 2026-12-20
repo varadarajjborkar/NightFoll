@@ -684,6 +684,7 @@ mod tests {
             enabled: true,
             focused: false,
             selected: false,
+            checked: false,
             depth: 0,
             index: 0,
         }

@@ -1,4 +1,6 @@
-//! `screencap -p` output to an MCP image: decode, area-average downscale, re-encode as RGB PNG.
+//! `screencap` output to an MCP image: decode, area-average downscale, re-encode as RGB PNG.
+//! Raw `screencap` (no `-p`) is used first: the phone's own PNG encoder costs more than the USB
+//! transfer of the raw frame (1.15 s against 2.5 s measured on a Galaxy M13).
 
 pub struct Rgba {
     pub width: u32,
@@ -36,6 +38,51 @@ pub fn decode_png(bytes: &[u8]) -> Result<Rgba, String> {
         height: h,
         data,
     })
+}
+
+/// Decode raw `screencap` output: a header of three (Android 9 and older) or four (Android 10 and
+/// newer) little-endian u32 (width, height, pixel format, and on newer builds the data space),
+/// then width x height x 4 bytes of RGBA. Only format 1 (RGBA 8888) is understood; anything else
+/// is an error and the caller falls back to `screencap -p`.
+pub fn decode_raw(bytes: &[u8]) -> Result<Rgba, String> {
+    if bytes.len() < 12 {
+        return Err("raw screencap is too short".into());
+    }
+    let u = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    let (w, h, format) = (u(0), u(4), u(8));
+    if format != 1 || w == 0 || h == 0 || w > 16384 || h > 16384 {
+        return Err(format!("unsupported raw frame {w}x{h} format {format}"));
+    }
+    let need = w as usize * h as usize * 4;
+    let header = match bytes.len().checked_sub(need) {
+        Some(12) => 12,
+        Some(16) => 16,
+        _ => return Err("raw screencap size does not match its header".into()),
+    };
+    Ok(Rgba {
+        width: w,
+        height: h,
+        data: bytes[header..].to_vec(),
+    })
+}
+
+/// A raw `screencap` frame (16-byte header) of a solid colour with rectangles, for the fake phone.
+pub fn rects_raw(w: u32, h: u32, bg: [u8; 3], rects: &[(u32, u32, u32, u32, [u8; 3])]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16 + w as usize * h as usize * 4);
+    for v in [w, h, 1u32, 1u32] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let c = rects
+                .iter()
+                .rev()
+                .find(|r| x >= r.0 && x < r.2 && y >= r.1 && y < r.3)
+                .map_or(bg, |r| r.4);
+            out.extend_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    out
 }
 
 impl Rgba {
@@ -118,9 +165,49 @@ pub fn solid_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
     img.to_png().expect("encode")
 }
 
+/// A PNG of `w` x `h` in `bg` with filled rectangles `(x0, y0, x1, y1, rgb)` drawn in order.
+pub fn rects_png(w: u32, h: u32, bg: [u8; 3], rects: &[(u32, u32, u32, u32, [u8; 3])]) -> Vec<u8> {
+    let mut data = Vec::with_capacity(w as usize * h as usize * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let c = rects
+                .iter()
+                .rev()
+                .find(|r| x >= r.0 && x < r.2 && y >= r.1 && y < r.3)
+                .map_or(bg, |r| r.4);
+            data.extend_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    Rgba {
+        width: w,
+        height: h,
+        data,
+    }
+    .to_png()
+    .expect("encode")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_frames_decode_with_either_header_and_reject_the_rest() {
+        let raw = rects_raw(4, 3, [1, 2, 3], &[(0, 0, 1, 1, [9, 9, 9])]);
+        let img = decode_raw(&raw).unwrap();
+        assert_eq!((img.width, img.height), (4, 3));
+        assert_eq!(&img.data[..4], &[9, 9, 9, 255]);
+        assert_eq!(&img.data[4..8], &[1, 2, 3, 255]);
+        // the 12-byte header of older Android versions
+        let mut old = raw[..12].to_vec();
+        old.extend_from_slice(&raw[16..]);
+        assert_eq!(decode_raw(&old).unwrap().data, img.data);
+        assert!(decode_raw(&raw[..40]).is_err());
+        let mut other = raw.clone();
+        other[8] = 4; // pixel format 4 is not RGBA 8888
+        assert!(decode_raw(&other).is_err());
+        assert!(decode_raw(b"\x89PNG\r\n\x1a\n").is_err());
+    }
 
     #[test]
     fn round_trip_and_fit() {

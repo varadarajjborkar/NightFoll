@@ -71,7 +71,7 @@ def sha256_file(p: Path) -> str:
 
 
 def code_files() -> list[Path]:
-    fs = [HERE / "run.py", HERE / "frozen_eval.py", HERE / "build_frozen_set.py", REPO / "spec" / "tools.json"]
+    fs = [HERE / "run.py", HERE / "frozen_eval.py", HERE / "build_frozen_set.py", REPO / "spec" / "versions" / "tools.0.3.2.json"]
     fs += sorted((HERE / "base").glob("*.yaml"))
     fs += sorted((TRAIN / "nf_train").glob("*.py"))
     return [f for f in fs if f.exists()]
