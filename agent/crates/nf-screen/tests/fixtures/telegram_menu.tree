@@ -1,0 +1,29 @@
+e1 Window "Telegram" @100,40,1280,800
+ e2 Button "Menu" @116,52,28,28  # toolbar_button
+ e3 TextField "Search" @150,50,260,32  # search_field
+ e4 Row "Vaibhav Naudiyal | see you at 5 | 10:02" @100,100,330,64  # chat_row
+ e5 Row "Priya Sharma | ok see you | 9:40" @100,164,330,64  # chat_row
+ e6 Row "Cricket gang | Rahul: who is bowling | Yesterday" @100,228,330,64  # chat_row
+ e7 Row "Saved Messages | boarding pass.pdf | Mon" @100,292,330,64  # chat_row
+ e8 StaticText "Vaibhav Naudiyal" @480,52,300,24
+ e9 StaticText "last seen recently" @480,76,200,16
+ e10 Cell "Are you coming to the match | 9:30" @470,180,420,52  # message_bubble
+ e11 Cell "yes leaving at 5 | 9:31 | Read" @960,250,300,52  # message_bubble
+ e12 Cell "see you at 5 | 10:02" @470,330,300,52  # message_bubble
+ e13 Cell "bring the tickets | 10:03" @470,400,340,52  # message_bubble
+e14 Group "Reaction bar" @520,330,300,44
+ e15 Button "👍" @530,336,36,32  # reaction
+ e16 Button "❤️" @580,336,36,32  # reaction
+ e17 Button "🔥" @630,336,36,32  # reaction
+ e18 Button "🎉" @680,336,36,32  # reaction
+ e19 Button "😢" @730,336,36,32  # reaction
+e20 Menu @520,380,220,220
+ e21 MenuItem "Reply" @520,380,220,28  # menu_reply
+ e22 MenuItem "Copy Text" @520,408,220,28  # menu_copy
+ e23 MenuItem "Forward" @520,436,220,28  # menu_forward
+ e24 MenuItem "Pin" @520,464,220,28  # menu_other
+ e25 MenuItem "Select" @520,492,220,28  # menu_other
+ e26 MenuItem "Delete" @520,520,220,28  # menu_delete
+ e27 Button "Attach" @450,780,30,30
+ e28 TextField "Write a message..." @490,776,720,40  # message_composer
+ e29 Button "Send" @1230,778,32,32  # send_button

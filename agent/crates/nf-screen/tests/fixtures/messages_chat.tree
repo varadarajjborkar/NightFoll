@@ -1,0 +1,15 @@
+e1 Window "Messages" @100,40,1280,800
+ e2 Button "New Message" @320,52,28,28  # toolbar_button
+ e3 SearchField "Search" @120,90,220,28  # search_field
+ e4 Row "Priya Sharma | Lunch tomorrow? | 12:40 PM" @100,130,240,64  # chat_row
+ e5 Row "Vaibhav Naudiyal | see you at 5 | 10:02 AM" @100,194,240,64  # chat_row
+ e6 Row "Mum | Call me | Yesterday" @100,258,240,64  # chat_row
+ e7 Row "Anita Desai | Thanks! | Mon" @100,322,240,64  # chat_row
+ e8 StaticText "Priya Sharma" @560,52,200,24
+ e9 Button "Details" @1300,52,60,28  # toolbar_button
+ e10 Cell "Message from Priya Sharma, Lunch tomorrow?, 12:40 PM" @400,180,360,52  # message_bubble
+ e11 Cell "Your message, Sure where?, 12:41 PM, Delivered" @900,250,340,52  # message_bubble
+ e12 Cell "Message from Priya Sharma, The new place near office, 12:42 PM" @400,320,420,52  # message_bubble
+ e13 Cell "Your message, running late, 1:15 PM, Delivered" @900,390,340,52  # message_bubble
+ e14 Button "Apps" @410,780,30,30
+ e15 TextArea "iMessage" @450,776,760,40  # message_composer

@@ -190,6 +190,13 @@ pub fn render_block(
         );
         has_info = true;
     }
+    // The controls the generic skills use, found from role, label and position.
+    let ui = crate::afford::controls_line(elements, &crate::afford::classify(elements));
+    if !ui.is_empty() {
+        head.push_str(&ui);
+        head.push('\n');
+        has_info = true;
+    }
     // Candidates: actionable, not duplicated.
     let words = request_words(request);
     let mut seen = HashSet::new();

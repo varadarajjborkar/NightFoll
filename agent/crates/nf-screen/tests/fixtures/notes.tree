@@ -1,0 +1,11 @@
+e1 Window "Notes" @80,40,1100,760
+ e2 Button "New Note" @400,52,36,30  # toolbar_button
+ e3 Button "Delete" @444,52,36,30  # menu_delete
+ e4 SearchField "Search" @940,52,220,30  # search_field
+ e5 Row "All iCloud" @80,120,200,28  # list_row
+ e6 Row "Notes" @80,150,200,28  # list_row
+ e7 Row "Recipes" @80,180,200,28  # list_row
+ e8 Row "Groceries | 12/12/26 | milk, eggs, paneer" @290,110,260,70  # chat_row
+ e9 Row "Meeting notes | 11/12/26 | agenda for Monday" @290,180,260,70  # chat_row
+ e10 Row "Trip plan | 02/12/26 | Goa flights" @290,250,260,70  # chat_row
+ e11 TextArea "Note body" @570,110,590,640

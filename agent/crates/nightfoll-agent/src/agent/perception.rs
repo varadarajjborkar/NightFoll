@@ -47,6 +47,20 @@ impl Px {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Front app and window title as the change stream last reported them.
+    pub(super) fn front(&self) -> (String, String) {
+        let g = self.lock();
+        (
+            g.state.front_app().unwrap_or("").to_string(),
+            g.state.window_title().unwrap_or("").to_string(),
+        )
+    }
+
+    /// Whether the executor has a change stream.
+    pub(super) fn has_stream(&self) -> bool {
+        self.stream
+    }
+
     /// The request was answered: what is new is no longer new.
     pub(super) fn mark_request(&self) {
         self.lock().state.mark_request();
@@ -120,8 +134,13 @@ fn asks_about_screen(request: &str) -> bool {
 }
 
 /// The summary that may go to reports and logs: a screen read names the window, so only its
-/// size is kept.
-pub(super) fn logged_summary(tool: &str, summary: &str) -> String {
+/// size is kept. A failure keeps its text: it says why the read failed ("needs Accessibility
+/// permission", "has no open window") and carries no screen content. Hiding it made the
+/// 2026-12-20 demo report only "Failed: ui_tree read" when Terminal lacked Accessibility.
+pub(super) fn logged_summary(tool: &str, summary: &str, ok: bool) -> String {
+    if !ok {
+        return summary.to_string();
+    }
     match tool {
         "ui_tree" => {
             let n: String = summary.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -138,6 +157,15 @@ pub(super) fn logged_summary(tool: &str, summary: &str) -> String {
 
 /// The ui_tree outcome with the raw tree replaced: the planner gets the ranked `[screen]` block
 /// instead, whose refs come from the newest ui_tree.
+/// Look-ups whose result is a list the planner picks from. Value getters (volume, brightness)
+/// answer the request in their summary and need no second round.
+fn is_list_getter(tool: &str) -> bool {
+    matches!(
+        tool,
+        "dock_list" | "window_list" | "browser_tab_list" | "app_list_running" | "file_search"
+    )
+}
+
 fn compact_prior(steps: &[PriorStep]) -> Vec<PriorStep> {
     steps
         .iter()
@@ -212,7 +240,7 @@ impl Agent {
     }
 
     /// Wait for the screen to react to an action and settle (or for the cap).
-    async fn px_settle(
+    pub(super) async fn px_settle(
         &self,
         cancel: &CancelToken,
         rep: &mut RequestReport,
@@ -251,7 +279,7 @@ impl Agent {
 
     /// Read the elements of the focused window with `ui_tree`. A read younger than `reuse` is
     /// returned as is.
-    async fn px_elements(
+    pub(super) async fn px_elements(
         &self,
         cancel: &CancelToken,
         rep: &mut RequestReport,
@@ -368,6 +396,15 @@ impl Agent {
                 ScreenRoute::Planner
             }
             Pick::None => {
+                // A name that is not in the visible list: search for it before guessing with
+                // the grounder (a wrong click on a person is worse than a question).
+                if let Some(plan) = self.compose_plan(tr) {
+                    if matches!(plan.steps.as_slice(), [nf_screen::Skill::OpenItem { .. }])
+                        && self.run_plan(plan, tr, trace, cancel, rep, started).await
+                    {
+                        return ScreenRoute::Handled;
+                    }
+                }
                 let vague = target.name.is_empty()
                     || target
                         .name
@@ -433,9 +470,13 @@ impl Agent {
                 break;
             }
             let acted = last.iter().any(|s| changes_screen(&s.call.name));
+            // A screen read, or a plan made only of look-ups ("there is an app in my Dock named
+            // bin" gave dock_list and then stopped at "13 apps pinned"): the planner sees the
+            // result and finishes the request.
             let getter = last
                 .iter()
-                .any(|s| matches!(s.call.name.as_str(), "ui_tree" | "screen_capture"));
+                .any(|s| matches!(s.call.name.as_str(), "ui_tree" | "screen_capture"))
+                || last.iter().all(|s| is_list_getter(&s.call.name));
             if !acted && !getter {
                 break;
             }
@@ -499,16 +540,29 @@ mod tests {
         assert_eq!(
             logged_summary(
                 "ui_tree",
-                "12 elements in Google Chrome: Who's using Chrome?."
+                "12 elements in Google Chrome: Who's using Chrome?.",
+                true
             ),
             "12 elements read"
         );
-        assert_eq!(logged_summary("ui_tree", "no window"), "ui_tree read");
+        assert_eq!(logged_summary("ui_tree", "no window", true), "ui_tree read");
+        // A failure says why, so a missing permission is visible in the report.
         assert_eq!(
-            logged_summary("screen_capture", "Captured the screen (1x1 px)."),
+            logged_summary(
+                "ui_tree",
+                "reading the accessibility tree needs Accessibility permission",
+                false
+            ),
+            "reading the accessibility tree needs Accessibility permission"
+        );
+        assert_eq!(
+            logged_summary("screen_capture", "Captured the screen (1x1 px).", true),
             "screen captured"
         );
-        assert_eq!(logged_summary("ui_click", "Clicked e4."), "Clicked e4.");
+        assert_eq!(
+            logged_summary("ui_click", "Clicked e4.", true),
+            "Clicked e4."
+        );
     }
 
     #[test]

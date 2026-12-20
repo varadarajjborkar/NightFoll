@@ -1,0 +1,92 @@
+{"id": "mac-000", "platform": "macos", "text": "open the bin", "expect": ["file_open"], "args": {"path": "*.Trash*"}, "term": "trash", "kind": "plain"}
+{"id": "mac-001", "platform": "macos", "text": "show me the dustbin", "expect": ["file_open"], "args": {"path": "*.Trash*"}, "term": "trash", "kind": "synonym"}
+{"id": "mac-002", "platform": "macos", "text": "open the recycle bin", "expect": ["file_open"], "args": {"path": "*.Trash*"}, "term": "trash", "kind": "synonym"}
+{"id": "mac-003", "platform": "macos", "text": "remove Slack from the taskbar", "expect": ["dock_remove"], "args": {"app": "*slack*"}, "term": "dock", "kind": "synonym"}
+{"id": "mac-004", "platform": "macos", "text": "pin Notes to the launcher bar", "expect": ["dock_add"], "args": {"app": "*notes*"}, "term": "dock", "kind": "synonym"}
+{"id": "mac-005", "platform": "macos", "text": "what apps are in my Dock", "expect": ["dock_list"], "args": {}, "term": "dock", "kind": "plain"}
+{"id": "mac-006", "platform": "macos", "text": "what is on my taskbar", "expect": ["dock_list"], "args": {}, "term": "dock", "kind": "synonym"}
+{"id": "mac-007", "platform": "macos", "text": "hide the dock", "expect": ["ui_key"], "args": {"chord": "*option*d*"}, "term": "dock", "kind": "plain"}
+{"id": "mac-008", "platform": "macos", "text": "turn off wifi from the control center", "expect": ["system_toggle"], "args": {"feature": "wifi", "enabled": false}, "term": "control_center", "kind": "plain"}
+{"id": "mac-009", "platform": "macos", "text": "turn on do not disturb from the control centre", "expect": ["system_toggle"], "args": {"feature": "do_not_disturb", "enabled": true}, "term": "control_center", "kind": "synonym"}
+{"id": "mac-010", "platform": "macos", "text": "open the control center", "expect": ["ui_click", "ui_tree", "screen_capture"], "args": {}, "term": "control_center", "kind": "plain"}
+{"id": "mac-011", "platform": "macos", "text": "open spotlight", "expect": ["ui_key"], "args": {"chord": "cmd+space"}, "term": "spotlight", "kind": "plain"}
+{"id": "mac-012", "platform": "macos", "text": "open mission control", "expect": ["ui_key", "app_open"], "args": {}, "term": "mission_control", "kind": "plain"}
+{"id": "mac-013", "platform": "macos", "text": "show me all my windows", "expect": ["ui_key", "app_open"], "args": {}, "term": "mission_control", "kind": "synonym"}
+{"id": "mac-014", "platform": "macos", "text": "open task view", "expect": ["ui_key", "app_open"], "args": {}, "term": "mission_control", "kind": "synonym"}
+{"id": "mac-015", "platform": "macos", "text": "go to the next desktop", "expect": ["ui_key"], "args": {"chord": "ctrl+right"}, "term": "spaces", "kind": "synonym"}
+{"id": "mac-016", "platform": "macos", "text": "open launchpad", "expect": ["app_open"], "args": {"app": "*"}, "term": "launchpad", "kind": "plain"}
+{"id": "mac-017", "platform": "macos", "text": "open the app grid", "expect": ["app_open"], "args": {"app": "*"}, "term": "launchpad", "kind": "synonym"}
+{"id": "mac-018", "platform": "macos", "text": "show the dock folder downloads", "expect": ["file_open"], "args": {"path": "*Downloads*"}, "term": "downloads", "kind": "synonym"}
+{"id": "mac-019", "platform": "macos", "text": "open the downloads stack in the dock", "expect": ["file_open"], "args": {"path": "*Downloads*"}, "term": "downloads", "kind": "synonym"}
+{"id": "mac-020", "platform": "macos", "text": "open file explorer", "expect": ["app_open"], "args": {"app": "*finder*"}, "term": "finder", "kind": "synonym"}
+{"id": "mac-021", "platform": "macos", "text": "open task manager", "expect": ["app_open"], "args": {"app": "*activity*"}, "term": "activity_monitor", "kind": "synonym"}
+{"id": "mac-022", "platform": "macos", "text": "force quit Safari", "expect": ["app_quit"], "args": {"app": "*safari*", "force": true}, "term": "force_quit", "kind": "plain"}
+{"id": "mac-023", "platform": "macos", "text": "lock the screen", "expect": ["system_lock"], "args": {}, "term": "lock_screen", "kind": "plain"}
+{"id": "mac-024", "platform": "macos", "text": "go full screen", "expect": ["ui_key"], "args": {"chord": "*ctrl*cmd*f*"}, "term": "full_screen", "kind": "plain"}
+{"id": "mac-025", "platform": "macos", "text": "minimise this window", "expect": ["window_minimize"], "args": {}, "term": null, "kind": "synonym"}
+{"id": "mac-026", "platform": "macos", "text": "click the red button", "expect": ["window_close", "ui_click"], "args": {}, "term": "window_buttons", "kind": "synonym"}
+{"id": "mac-027", "platform": "macos", "text": "switch to the last app", "expect": ["ui_key", "app_focus"], "args": {}, "term": null, "kind": "synonym"}
+{"id": "mac-028", "platform": "macos", "text": "show hidden files in finder", "expect": ["ui_key"], "args": {"chord": "*shift*."}, "term": "shortcuts_finder", "kind": "synonym"}
+{"id": "mac-029", "platform": "macos", "text": "take a screenshot", "expect": ["system_screenshot"], "args": {}, "term": "screenshot", "kind": "plain"}
+{"id": "mac-030", "platform": "macos", "text": "open the login items", "expect": ["settings_open"], "args": {"pane": "*login*"}, "term": "login_items", "kind": "synonym"}
+{"id": "mac-031", "platform": "macos", "text": "open wallpaper settings", "expect": ["settings_open"], "args": {"pane": "wallpaper"}, "term": "pane.wallpaper", "kind": "plain"}
+{"id": "mac-032", "platform": "macos", "text": "open the emoji picker", "expect": ["ui_key"], "args": {"chord": "*ctrl*cmd*space*"}, "term": "emoji_picker", "kind": "synonym"}
+{"id": "mac-033", "platform": "macos", "text": "open stage manager settings", "expect": ["settings_open"], "args": {"pane": "desktop_dock"}, "term": "stage_manager", "kind": "synonym"}
+{"id": "mac-034", "platform": "macos", "text": "peek at a file", "expect": ["ui_key"], "args": {"chord": "space"}, "term": "quick_look", "kind": "synonym"}
+{"id": "mac-035", "platform": "macos", "text": "hide the dok", "expect": ["ui_key"], "args": {"chord": "*option*d*"}, "term": "dock", "kind": "stt"}
+{"id": "mac-036", "platform": "macos", "text": "remove Notes from the dog", "expect": ["dock_remove"], "args": {"app": "*notes*"}, "term": "dock", "kind": "stt"}
+{"id": "mac-037", "platform": "macos", "text": "turn off wifi in the contrl centre", "expect": ["system_toggle"], "args": {"feature": "wifi", "enabled": false}, "term": "control_center", "kind": "stt"}
+{"id": "mac-038", "platform": "macos", "text": "open the control centre", "expect": ["ui_click", "ui_tree", "screen_capture"], "args": {}, "term": "control_center", "kind": "stt"}
+{"id": "mac-039", "platform": "macos", "text": "open launch pad", "expect": ["app_open"], "args": {"app": "*"}, "term": "launchpad", "kind": "stt"}
+{"id": "mac-040", "platform": "macos", "text": "open mission controller", "expect": ["ui_key", "app_open"], "args": {}, "term": "mission_control", "kind": "stt"}
+{"id": "mac-041", "platform": "macos", "text": "open the recycling been", "expect": ["file_open"], "args": {"path": "*.Trash*"}, "term": "trash", "kind": "stt"}
+{"id": "mac-042", "platform": "macos", "text": "open the thrash", "expect": ["file_open"], "args": {"path": "*.Trash*"}, "term": "trash", "kind": "stt"}
+{"id": "mac-043", "platform": "macos", "text": "open spot light", "expect": ["ui_key"], "args": {"chord": "cmd+space"}, "term": "spotlight", "kind": "stt"}
+{"id": "mac-044", "platform": "macos", "text": "open the notification centre", "expect": ["ui_click", "ui_tree", "screen_capture"], "args": {}, "term": "notification_center", "kind": "stt"}
+{"id": "mac-045", "platform": "macos", "text": "take a screen shot", "expect": ["system_screenshot"], "args": {}, "term": "screenshot", "kind": "stt"}
+{"id": "mac-046", "platform": "macos", "text": "open air drop", "expect": ["ui_key", "app_open", "ui_click", "ui_tree"], "args": {}, "term": "airdrop", "kind": "stt"}
+{"id": "win-047", "platform": "windows", "text": "open the recycle bin", "expect": ["file_open"], "args": {"path": "*recycle*"}, "term": "recycle_bin", "kind": "plain"}
+{"id": "win-048", "platform": "windows", "text": "open the bin", "expect": ["file_open"], "args": {"path": "*recycle*"}, "term": "recycle_bin", "kind": "synonym"}
+{"id": "win-049", "platform": "windows", "text": "show me the dustbin", "expect": ["file_open"], "args": {"path": "*recycle*"}, "term": "recycle_bin", "kind": "synonym"}
+{"id": "win-050", "platform": "windows", "text": "open the trash", "expect": ["file_open"], "args": {"path": "*recycle*"}, "term": "recycle_bin", "kind": "synonym"}
+{"id": "win-051", "platform": "windows", "text": "pin Notepad to the taskbar", "expect": ["dock_add"], "args": {"app": "*notepad*"}, "term": "taskbar", "kind": "plain"}
+{"id": "win-052", "platform": "windows", "text": "what is on my dock", "expect": ["dock_list"], "args": {}, "term": "taskbar", "kind": "synonym"}
+{"id": "win-053", "platform": "windows", "text": "unpin Edge from the taskbar", "expect": ["dock_remove"], "args": {"app": "*edge*"}, "term": "taskbar", "kind": "plain"}
+{"id": "win-054", "platform": "windows", "text": "open the start menu", "expect": ["ui_key"], "args": {"chord": "win"}, "term": "start", "kind": "plain"}
+{"id": "win-055", "platform": "windows", "text": "open quick settings", "expect": ["ui_key"], "args": {"chord": "win+a"}, "term": "quick_settings", "kind": "plain"}
+{"id": "win-056", "platform": "windows", "text": "open the control centre", "expect": ["ui_key"], "args": {"chord": "win+a"}, "term": "quick_settings", "kind": "synonym"}
+{"id": "win-057", "platform": "windows", "text": "turn off wifi", "expect": ["system_toggle"], "args": {"feature": "wifi", "enabled": false}, "term": "wifi_bt", "kind": "plain"}
+{"id": "win-058", "platform": "windows", "text": "turn on airplane mode", "expect": ["system_toggle"], "args": {"feature": "airplane_mode", "enabled": true}, "term": "wifi_bt", "kind": "synonym"}
+{"id": "win-059", "platform": "windows", "text": "open task view", "expect": ["ui_key"], "args": {"chord": "win+tab"}, "term": "task_view", "kind": "plain"}
+{"id": "win-060", "platform": "windows", "text": "show me all my windows", "expect": ["ui_key"], "args": {"chord": "win+tab"}, "term": "task_view", "kind": "synonym"}
+{"id": "win-061", "platform": "windows", "text": "open task manager", "expect": ["app_open"], "args": {"app": "*task manager*"}, "term": "task_manager", "kind": "plain"}
+{"id": "win-062", "platform": "windows", "text": "open activity monitor", "expect": ["app_open"], "args": {"app": "*task manager*"}, "term": "task_manager", "kind": "synonym"}
+{"id": "win-063", "platform": "windows", "text": "open file explorer", "expect": ["app_open"], "args": {"app": "*file explorer*"}, "term": "file_explorer", "kind": "plain"}
+{"id": "win-064", "platform": "windows", "text": "open finder", "expect": ["app_open"], "args": {"app": "*file explorer*"}, "term": "file_explorer", "kind": "synonym"}
+{"id": "win-065", "platform": "windows", "text": "open the downloads folder", "expect": ["file_open"], "args": {"path": "*ownloads*"}, "term": "downloads", "kind": "plain"}
+{"id": "win-066", "platform": "windows", "text": "snap this window to the left", "expect": ["ui_key"], "args": {"chord": "win+left"}, "term": "snap_layouts", "kind": "plain"}
+{"id": "win-067", "platform": "windows", "text": "snap it to the right", "expect": ["ui_key"], "args": {"chord": "win+right"}, "term": "snap_layouts", "kind": "synonym"}
+{"id": "win-068", "platform": "windows", "text": "show the desktop", "expect": ["ui_key"], "args": {"chord": "win+d"}, "term": "desktop", "kind": "plain"}
+{"id": "win-069", "platform": "windows", "text": "lock the pc", "expect": ["system_lock"], "args": {}, "term": "lock_screen", "kind": "plain"}
+{"id": "win-070", "platform": "windows", "text": "open the run box", "expect": ["ui_key"], "args": {"chord": "win+r"}, "term": "run_dialog", "kind": "synonym"}
+{"id": "win-071", "platform": "windows", "text": "open clipboard history", "expect": ["ui_key"], "args": {"chord": "win+v"}, "term": "clipboard_history", "kind": "plain"}
+{"id": "win-072", "platform": "windows", "text": "take a screenshot", "expect": ["system_screenshot"], "args": {}, "term": "screenshot", "kind": "plain"}
+{"id": "win-073", "platform": "windows", "text": "open the snipping tool", "expect": ["app_open"], "args": {"app": "*snip*"}, "term": "snipping_tool", "kind": "plain"}
+{"id": "win-074", "platform": "windows", "text": "open the emoji panel", "expect": ["ui_key"], "args": {"chord": "win+."}, "term": "emoji_panel", "kind": "synonym"}
+{"id": "win-075", "platform": "windows", "text": "open wallpaper settings", "expect": ["settings_open"], "args": {"pane": "background"}, "term": "pane.background", "kind": "plain"}
+{"id": "win-076", "platform": "windows", "text": "open startup apps", "expect": ["settings_open"], "args": {"pane": "startup_apps"}, "term": "startup_apps", "kind": "synonym"}
+{"id": "win-077", "platform": "windows", "text": "open the notification panel", "expect": ["ui_key"], "args": {"chord": "win+n"}, "term": "notification_center", "kind": "synonym"}
+{"id": "win-078", "platform": "windows", "text": "make a new virtual desktop", "expect": ["ui_key"], "args": {"chord": "win+ctrl+d"}, "term": "virtual_desktops", "kind": "synonym"}
+{"id": "win-079", "platform": "windows", "text": "show hidden icons in the tray", "expect": ["ui_key", "ui_click", "ui_tree", "screen_capture"], "args": {}, "term": "system_tray", "kind": "synonym"}
+{"id": "win-080", "platform": "windows", "text": "open the recycling been", "expect": ["file_open"], "args": {"path": "*recycle*"}, "term": "recycle_bin", "kind": "stt"}
+{"id": "win-081", "platform": "windows", "text": "open the sart menu", "expect": ["ui_key"], "args": {"chord": "win"}, "term": "start", "kind": "stt"}
+{"id": "win-082", "platform": "windows", "text": "open quik settings", "expect": ["ui_key"], "args": {"chord": "win+a"}, "term": "quick_settings", "kind": "stt"}
+{"id": "win-083", "platform": "windows", "text": "open the tusk manager", "expect": ["app_open"], "args": {"app": "*task manager*"}, "term": "task_manager", "kind": "stt"}
+{"id": "win-084", "platform": "windows", "text": "open file explorar", "expect": ["app_open"], "args": {"app": "*file explorer*"}, "term": "file_explorer", "kind": "stt"}
+{"id": "win-085", "platform": "windows", "text": "open the contrl centre", "expect": ["ui_key"], "args": {"chord": "win+a"}, "term": "quick_settings", "kind": "stt"}
+{"id": "win-086", "platform": "windows", "text": "open snap layout", "expect": ["ui_key"], "args": {"chord": "win+z"}, "term": "snap_layouts", "kind": "stt"}
+{"id": "win-087", "platform": "windows", "text": "open the run boks", "expect": ["ui_key"], "args": {"chord": "win+r"}, "term": "run_dialog", "kind": "stt"}
+{"id": "win-088", "platform": "windows", "text": "show the dock settings", "expect": ["settings_open"], "args": {"pane": "desktop_dock"}, "term": "pane.desktop_dock", "kind": "stt"}
+{"id": "win-089", "platform": "windows", "text": "open clip board history", "expect": ["ui_key"], "args": {"chord": "win+v"}, "term": "clipboard_history", "kind": "stt"}
+{"id": "win-090", "platform": "windows", "text": "open task viw", "expect": ["ui_key"], "args": {"chord": "win+tab"}, "term": "task_view", "kind": "stt"}
+{"id": "win-091", "platform": "windows", "text": "open windows setings", "expect": ["settings_open", "app_open"], "args": {}, "term": "settings_app", "kind": "stt"}

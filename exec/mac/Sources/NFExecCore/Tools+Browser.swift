@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import MCP
 
 enum BrowserFamily { case safari, chromium, firefox }
@@ -26,6 +27,43 @@ enum BrowserKit {
     ]
 
     static func isRunning(_ b: Browser) -> Bool { !AppResolver.fresh(bundleID: b.bundleID).isEmpty }
+
+    /// Every installed app that opens both web links and HTML files: the generic definition of
+    /// a browser, so Zen, Orion, Floorp or any new one works without a list entry. Both are
+    /// needed: ChatGPT.app claims https links, while Notes and editors claim HTML files.
+    static func webHandlers() -> [(name: String, bundleID: String, url: URL)] {
+        let urls = NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!)
+        let html = Set(NSWorkspace.shared.urlsForApplications(toOpen: UTType.html).compactMap { Bundle(url: $0)?.bundleIdentifier })
+        var seen = Set<String>()
+        return urls.compactMap { u in
+            guard let b = Bundle(url: u), let id = b.bundleIdentifier, html.contains(id), seen.insert(id).inserted else { return nil }
+            let name = (b.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (b.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? u.deletingPathExtension().lastPathComponent
+            return (name, id, u)
+        }
+    }
+
+    /// A named browser for opening a link: a known one, else any installed web handler whose
+    /// name matches. Families of unknown browsers are guessed for the tab tools.
+    static func pickForOpen(_ name: String) -> Browser? {
+        if let b = try? pick(name, requireRunning: false) { return b }
+        let q = Fuzzy.normalize(name.replacingOccurrences(of: "browser", with: "", options: .caseInsensitive))
+        guard !q.isEmpty else { return nil }
+        let hs = webHandlers()
+        guard let h = hs.first(where: { Fuzzy.normalize($0.name) == q }) ?? hs.first(where: { Fuzzy.normalize($0.name).hasPrefix(q) }) else { return nil }
+        let fam: BrowserFamily = ["zen", "floorp", "librewolf", "waterfox", "mozilla"].contains { h.bundleID.lowercased().contains($0) } ? .firefox : .chromium
+        return Browser(name: h.name, bundleID: h.bundleID, family: fam)
+    }
+
+    /// The frontmost app when it is a web handler: a link with no browser named opens where
+    /// the user already browses, not in the system default (Safari in the 2026-12-20 demo).
+    static func frontmostWebHandler() -> Browser? {
+        guard let front = AppResolver.frontmost(), let id = front.bundleIdentifier else { return nil }
+        if let b = known.first(where: { $0.bundleID == id }) { return b }
+        guard let h = webHandlers().first(where: { $0.bundleID == id }) else { return nil }
+        return Browser(name: h.name, bundleID: id, family: .chromium)
+    }
 
     static func defaultBrowser() -> Browser? {
         guard let url = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!),
@@ -265,8 +303,11 @@ extension ToolRegistry {
 
         register("browser_open_url") { args in
             let url = try BrowserKit.normalizeURL(try args.requireString("url"))
-            let b: Browser? = args.string("browser").flatMap { $0.isEmpty ? nil : $0 }.map { try? BrowserKit.pick($0, requireRunning: false) } ?? nil
-            if let name = args.string("browser"), !name.isEmpty, b == nil { throw ToolFailure(.notFound, "'\(name)' is not a supported browser") }
+            let named = args.string("browser").flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+            let b: Browser? = named.map { BrowserKit.pickForOpen($0) } ?? BrowserKit.frontmostWebHandler()
+            if let name = named, b == nil {
+                throw ToolFailure(.notFound, "'\(name)' is not an installed browser", extra: ["browsers": .strings(BrowserKit.webHandlers().map(\.name))])
+            }
             if args.dry { return args.wouldDo("open \(url.absoluteString) in \(b?.name ?? "the default browser")", ["url": .string(url.absoluteString)]) }
             let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
             if let b {

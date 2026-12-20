@@ -1,0 +1,5 @@
+e1 Window "" @500,300,420,220
+ e2 StaticText "Do you want to save the changes made to the document Report?" @520,330,380,40
+ e3 Button "Delete" @520,460,90,28  # dialog_button
+ e4 Button "Cancel" @700,460,90,28  # dialog_button
+ e5 Button "Save" @810,460,90,28  # dialog_button

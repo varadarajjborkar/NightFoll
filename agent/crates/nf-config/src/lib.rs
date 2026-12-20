@@ -131,6 +131,10 @@ pub struct PlannerConfig {
     /// ask-do-not-act rule and the `now:` line rule; 4 adds a paragraph about
     /// the machine lines of the context block; 2 is kept to repeat runs.
     pub prompt_version: u32,
+    /// Add the OS terms section (Dock, Trash, Start, shortcuts, in the user's everyday words)
+    /// for the current platform to the system prompt, and per-request lookups of rarer
+    /// terms to the context. See `spec/os_terms/` and the project notes.
+    pub os_knowledge: bool,
 }
 
 impl Default for PlannerConfig {
@@ -146,6 +150,7 @@ impl Default for PlannerConfig {
             exclude_tools: Vec::new(),
             recent_actions: 5,
             prompt_version: 3,
+            os_knowledge: false,
         }
     }
 }
@@ -358,8 +363,11 @@ pub struct InputYieldConfig {
     pub quiet_ms: u64,
     /// Time between two re-checks while waiting.
     pub retry_ms: u64,
-    /// Give up (refuse the action) after waiting this long in total.
+    /// Give up (stop the request) when one pause lasts this long: the user kept going.
     pub max_wait_ms: u64,
+    /// Pauses a request may resume from. The next interruption after these stops it (the
+    /// user's rule, 2026-12-20: wait, retry twice, then stop if interrupted again).
+    pub max_resumes: u32,
 }
 
 impl Default for InputYieldConfig {
@@ -368,7 +376,8 @@ impl Default for InputYieldConfig {
             enabled: false,
             quiet_ms: 700,
             retry_ms: 150,
-            max_wait_ms: 1500,
+            max_wait_ms: 8000,
+            max_resumes: 2,
         }
     }
 }
@@ -627,6 +636,37 @@ impl Default for PerceptionConfig {
     }
 }
 
+/// Generic app skills: typing into the message box or search box, sending, replying, reacting
+/// (see `docs/design/compose-send.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComposeConfig {
+    /// Master switch. Off: these requests go to the planner as before.
+    pub enabled: bool,
+    /// Send a message the user explicitly told to send after a short cancellable countdown, when
+    /// every check passed (text read back, right chat, nothing ambiguous). Off: always ask.
+    pub auto_send: bool,
+    /// The countdown before an automatic send, in milliseconds. "stop", double Escape or touching
+    /// the mouse or keyboard cancels it.
+    pub auto_send_ms: u64,
+    /// A draft the agent typed can be sent by a later "send it" for this long, in seconds.
+    pub draft_ttl_s: u64,
+    /// Most moves of one skill.
+    pub max_steps: u32,
+}
+
+impl Default for ComposeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            auto_send: true,
+            auto_send_ms: 2500,
+            draft_ttl_s: 60,
+            max_steps: 14,
+        }
+    }
+}
+
 /// Session memory settings: earlier requests, what they touched and the
 /// compacted history. Local only; never holds window contents or typed text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -655,6 +695,93 @@ impl Default for ContextMemoryConfig {
             entity_ttl_min: 120,
             persist: false,
             path: String::new(),
+        }
+    }
+}
+
+/// Long-horizon history: an on-device diary of app, window title, URL, file and request text
+/// grouped into episodes, and the trail and baton blocks built from it. Off by default.
+/// Never holds pixels or typed text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryConfig {
+    /// Master switch. Off: nothing is recorded, nothing is read, no file is created.
+    pub enabled: bool,
+    /// SQLite file. Empty means `<data root>/context/history.db`.
+    pub path: String,
+    /// Days an episode (its goal, entities and resume state) is kept before it is deleted.
+    pub retention_days: u32,
+    /// Days the raw events of an episode are kept (the episode row outlives them).
+    pub event_days: u32,
+    /// Days a finished episode is kept.
+    pub done_days: u32,
+    /// Days an abandoned episode (suspended with nothing left open) is kept.
+    pub abandoned_days: u32,
+    /// Keep the URL path next to the host (never the query or fragment).
+    pub store_url_paths: bool,
+    /// Keep the text of the user's requests (secrets become `[hidden]` either way).
+    pub store_requests: bool,
+    /// Keep file paths reported by the platform adapter.
+    pub store_paths: bool,
+    /// Minutes of silence that end an episode.
+    pub idle_gap_min: u32,
+    /// Seconds: a short visit to another app that returns to the episode is folded back in.
+    pub detour_secs: u32,
+    /// Minutes of work after which a suspended episode counts as unfinished business.
+    pub substantial_min: u32,
+    /// Windows listed in the trail block.
+    pub trail_windows: usize,
+    /// Requests listed in the trail block.
+    pub trail_requests: usize,
+    /// Hard cap of the trail block, in estimated tokens.
+    pub trail_budget_tokens: usize,
+    /// Hard cap of the baton card, in estimated tokens.
+    pub baton_budget_tokens: usize,
+    /// Score a candidate episode needs to be offered (0 to 1).
+    pub baton_threshold: f64,
+    /// Lead over the second candidate below which the user is asked instead (0 to 1).
+    pub baton_margin: f64,
+    /// Local time zone offset from UTC in minutes, for "this morning". Empty: the agent asks
+    /// the operating system.
+    pub utc_offset_min: Option<i32>,
+    /// Apps never recorded (password managers and the like), matched on the app name.
+    pub deny_apps: Vec<String>,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            path: String::new(),
+            retention_days: 30,
+            event_days: 7,
+            done_days: 7,
+            abandoned_days: 3,
+            store_url_paths: true,
+            store_requests: true,
+            store_paths: true,
+            idle_gap_min: 10,
+            detour_secs: 180,
+            substantial_min: 5,
+            trail_windows: 3,
+            trail_requests: 4,
+            trail_budget_tokens: 600,
+            baton_budget_tokens: 300,
+            baton_threshold: 0.5,
+            baton_margin: 0.12,
+            utc_offset_min: None,
+            deny_apps: [
+                "1Password",
+                "Bitwarden",
+                "KeePassXC",
+                "Dashlane",
+                "LastPass",
+                "Keychain Access",
+                "Passwords",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         }
     }
 }
@@ -707,6 +834,10 @@ pub struct Config {
     pub context: ContextConfig,
     /// Screen perception: the change stream, the `[screen]` block and the observe-act-verify loop.
     pub perception: PerceptionConfig,
+    /// Generic app skills: compose, send, reply, react, in-app search.
+    pub compose: ComposeConfig,
+    /// Long-horizon history (off by default).
+    pub history: HistoryConfig,
     /// Telemetry.
     pub telemetry: TelemetryConfig,
     /// Optional path of a `tools.json` replacing the embedded catalogue.
@@ -747,6 +878,15 @@ impl Config {
             Self::data_root().join("context").join("memory.json")
         } else {
             PathBuf::from(&self.context.memory.path)
+        }
+    }
+
+    /// History database after applying the default.
+    pub fn history_file(&self) -> PathBuf {
+        if self.history.path.is_empty() {
+            Self::data_root().join("context").join("history.db")
+        } else {
+            PathBuf::from(&self.history.path)
         }
     }
 
@@ -910,6 +1050,31 @@ impl Config {
         if self.context.ref_fast && !self.context.machine {
             errs.push("context.ref_fast needs context.machine".into());
         }
+        let h = &self.history;
+        if h.retention_days == 0 || h.event_days == 0 || h.done_days == 0 || h.abandoned_days == 0 {
+            errs.push("history retention days must be greater than 0".into());
+        }
+        if !(1..=240).contains(&h.idle_gap_min) {
+            errs.push("history.idle_gap_min must be within 1..=240".into());
+        }
+        if h.trail_windows > 10 || h.trail_requests > 10 {
+            errs.push("history.trail_windows and trail_requests must be at most 10".into());
+        }
+        if !(50..=2000).contains(&h.trail_budget_tokens)
+            || !(50..=1000).contains(&h.baton_budget_tokens)
+        {
+            errs.push(
+                "history token budgets must be within 50..=2000 (trail), 50..=1000 (baton)".into(),
+            );
+        }
+        if !(0.0..=1.0).contains(&h.baton_threshold) || !(0.0..=1.0).contains(&h.baton_margin) {
+            errs.push("history.baton_threshold and baton_margin must be within 0.0..=1.0".into());
+        }
+        if h.utc_offset_min
+            .is_some_and(|m| !(-14 * 60..=14 * 60).contains(&m))
+        {
+            errs.push("history.utc_offset_min must be within -840..=840".into());
+        }
         if self.planner.recent_actions > 20 {
             errs.push("planner.recent_actions must be at most 20".into());
         }
@@ -943,6 +1108,9 @@ impl Config {
                 "safety.floor.input_yield retry_ms must be above 0 and max_wait_ms at most 30000"
                     .into(),
             );
+        }
+        if f.input_yield.max_resumes > 10 {
+            errs.push("safety.floor.input_yield.max_resumes must be at most 10".into());
         }
         if f.emergency_abort.window_ms == 0 || f.emergency_abort.window_ms > 5000 {
             errs.push("safety.floor.emergency_abort.window_ms must be within 1..=5000".into());
@@ -1107,6 +1275,24 @@ mod tests {
     }
 
     #[test]
+    fn history_is_off_by_default_and_validated() {
+        let c = Config::default();
+        assert!(!c.history.enabled);
+        assert!(c.history_file().ends_with("context/history.db"));
+        let mut bad = c.clone();
+        bad.history.baton_threshold = 2.0;
+        bad.history.idle_gap_min = 0;
+        let err = bad.validate().unwrap_err().to_string();
+        assert!(
+            err.contains("baton_threshold") && err.contains("idle_gap_min"),
+            "{err}"
+        );
+        let on = Config::from_toml("[history]\nenabled = true\nutc_offset_min = 330", "t").unwrap();
+        assert!(on.history.enabled && on.history.utc_offset_min == Some(330));
+        on.validate().unwrap();
+    }
+
+    #[test]
     fn unknown_keys_are_rejected() {
         assert!(Config::from_toml("bogus = 1", "t").is_err());
     }
@@ -1255,6 +1441,21 @@ mod tests {
         let c = Config::default();
         let text = toml::to_string(&c).unwrap();
         assert_eq!(Config::from_toml(&text, "t").unwrap(), c);
+    }
+}
+
+#[cfg(test)]
+mod compose_tests {
+    use super::*;
+
+    #[test]
+    fn compose_defaults_and_overrides() {
+        let c = Config::default();
+        assert!(c.compose.enabled && c.compose.auto_send);
+        assert_eq!(c.compose.auto_send_ms, 2500);
+        assert_eq!(c.compose.draft_ttl_s, 60);
+        let c = Config::from_toml("[compose]\nauto_send = false\n", "t").unwrap();
+        assert!(!c.compose.auto_send && c.compose.enabled);
     }
 }
 

@@ -4,6 +4,7 @@ members = [
     "crates/nf-core-types",
     "crates/nf-config",
     "crates/nf-context",
+    "crates/nf-history",
     "crates/nf-screen",
     "crates/nf-telemetry",
     "crates/nf-mcp",
@@ -11,6 +12,8 @@ members = [
     "crates/nf-grounder",
     "crates/nf-fastpath",
     "crates/nf-lexicon",
+    "crates/nf-fuzzy",
+    "crates/nf-osterms",
     "crates/nf-safety",
     "crates/nf-input",
     "crates/nf-testkit",
@@ -44,10 +47,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "fmt", "std", "env-filter"] }
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 nf-core-types = { path = "crates/nf-core-types" }
 nf-config = { path = "crates/nf-config" }
 nf-context = { path = "crates/nf-context" }
+nf-history = { path = "crates/nf-history" }
 nf-screen = { path = "crates/nf-screen" }
 nf-telemetry = { path = "crates/nf-telemetry" }
 nf-mcp = { path = "crates/nf-mcp" }
@@ -55,6 +60,8 @@ nf-planner = { path = "crates/nf-planner" }
 nf-grounder = { path = "crates/nf-grounder" }
 nf-fastpath = { path = "crates/nf-fastpath" }
 nf-lexicon = { path = "crates/nf-lexicon" }
+nf-fuzzy = { path = "crates/nf-fuzzy" }
+nf-osterms = { path = "crates/nf-osterms" }
 nf-safety = { path = "crates/nf-safety" }
 nf-input = { path = "crates/nf-input" }
 nf-testkit = { path = "crates/nf-testkit" }

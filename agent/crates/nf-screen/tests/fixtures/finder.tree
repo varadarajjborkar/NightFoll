@@ -1,0 +1,12 @@
+e1 Window "Downloads" @60,40,1200,760
+ e2 Button "Back" @300,52,28,28  # toolbar_button
+ e3 Button "Forward" @334,52,28,28  # toolbar_button
+ e4 PopUpButton "View" @500,52,60,28  # toolbar_button
+ e5 SearchField "Search" @1040,52,200,28  # search_field
+ e6 Row "Desktop" @60,120,200,28  # list_row
+ e7 Row "Documents" @60,150,200,28  # list_row
+ e8 Row "Downloads" @60,180,200,28  # list_row
+ e9 Row "Applications" @60,210,200,28  # list_row
+ e10 Row "Report.pdf | Today at 10:30 | 2 MB" @280,120,960,28  # list_row
+ e11 Row "invoice_dec.pdf | Yesterday | 180 KB" @280,150,960,28  # list_row
+ e12 Row "photo_001.jpg | 12 Dec 2026 | 3.1 MB" @280,180,960,28  # list_row

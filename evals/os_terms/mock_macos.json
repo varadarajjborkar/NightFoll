@@ -1,0 +1,5 @@
+{
+ "running": ["Safari", "Finder"],
+ "dock": ["Finder", "Safari", "Notes", "Slack"],
+ "installed": ["Safari", "Finder", "Notes", "Mail", "Slack", "Spotify", "Google Chrome", "System Settings", "Activity Monitor", "Apps", "Terminal", "Photo Booth", "Calendar", "Messages", "Music"]
+}

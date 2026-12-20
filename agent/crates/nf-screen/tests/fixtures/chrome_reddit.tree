@@ -1,0 +1,11 @@
+e1 Window "Reddit - Dive into anything - Google Chrome" @0,30,1440,870
+ e2 TabGroup @80,34,1100,36
+  e3 Tab "Reddit - Dive into anything" @84,36,220,32  # tab
+  e4 Tab "Inbox (3) - mail" @308,36,200,32  # tab
+ e5 Button "Back" @20,80,28,28  # toolbar_button
+ e6 Button "Reload" @90,80,28,28  # toolbar_button
+ e7 TextField "Address and search bar" @130,78,900,32
+ e8 TextField "Search Reddit" @420,130,520,36  # search_field
+ e9 Button "Log In" @1260,130,80,36
+ e10 Link "r/cricket" @60,220,100,24
+ e11 Link "Why did the meeting run so long?" @320,260,500,28

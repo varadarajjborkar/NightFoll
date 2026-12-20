@@ -12,7 +12,7 @@ use crate::config::{Mode, VoiceConfig};
 use crate::error::{Result, VoiceError};
 use crate::lexicon::Lexicon;
 use crate::source::TranscriptStream;
-use crate::stt::{Decoded, Recognizer, SttBackend};
+use crate::stt::{Decoded, Recognizer, SttBackend, WordSpan};
 use crate::turn::TurnDetector;
 use crate::types::Transcript;
 use crate::vad::{Vad, WINDOW};
@@ -334,34 +334,38 @@ impl Worker {
             .as_ref()
             .map(|p| p.text != text)
             .unwrap_or(true);
+        let words = align_words(&text, d.words);
         self.last_partial = Some(Decoded {
             text: text.clone(),
             confidence: d.confidence,
+            words: words.clone(),
         });
         if changed && !text.is_empty() {
-            self.emit(false, text, d.confidence, took, 0);
+            self.emit(false, text, d.confidence, took, 0, Vec::new());
         }
     }
 
     fn finalize(&mut self, eos: Instant, waited_ms: u64) {
-        let (text, conf) = if !self.heard_speech {
-            (String::new(), None)
+        let (text, conf, words) = if !self.heard_speech {
+            (String::new(), None, Vec::new())
         } else if !self.speech_since_partial
             && self.last_partial.is_some()
             && self.last_partial_len > 0
         {
             // No new speech since the last decode: its result already covers the utterance.
             let p = self.last_partial.take().unwrap();
-            (p.text, p.confidence)
+            (p.text, p.confidence, p.words)
         } else {
             // Trim trailing silence (keep 200 ms after the last speech frame).
             let keep_to = ((self.last_speech_pos - self.turn_start_pos) as usize + 200 * MS)
                 .min(self.buf.len());
             let d = self.rec.transcribe(&self.buf[..keep_to]);
-            (self.post(&d.text), d.confidence)
+            let text = self.post(&d.text);
+            let words = align_words(&text, d.words);
+            (text, d.confidence, words)
         };
         let latency = eos.elapsed().as_millis() as u64;
-        self.emit(true, text, conf, latency, waited_ms);
+        self.emit(true, text, conf, latency, waited_ms, words);
         self.reset_turn();
     }
 
@@ -379,6 +383,7 @@ impl Worker {
         confidence: Option<f32>,
         latency_ms: u64,
         endpoint_wait_ms: u64,
+        words: Vec<WordSpan>,
     ) {
         let start_ms = self.turn_start_pos / MS as u64;
         let end_ms = if is_final {
@@ -395,7 +400,47 @@ impl Worker {
             latency_ms,
             endpoint_wait_ms,
             confidence,
+            words,
             emitted_at: Instant::now(),
         });
+    }
+}
+
+/// Keep the word timings only when the corrected text still has the same words in the same
+/// places (the lexicon may merge or split words); the corrected spelling wins.
+fn align_words(text: &str, words: Vec<WordSpan>) -> Vec<WordSpan> {
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    if parts.len() != words.len() {
+        return Vec::new();
+    }
+    words
+        .into_iter()
+        .zip(parts)
+        .map(|(mut w, p)| {
+            w.word = p.to_string();
+            w
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod word_tests {
+    use super::*;
+
+    fn w(word: &str, a: u64, b: u64) -> WordSpan {
+        WordSpan {
+            word: word.into(),
+            start_ms: a,
+            end_ms: b,
+        }
+    }
+
+    #[test]
+    fn corrected_text_keeps_the_timings_only_when_the_words_line_up() {
+        let ws = vec![w("hi", 0, 100), w("vaibav", 200, 500)];
+        let kept = align_words("Hi Vaibhav", ws.clone());
+        assert_eq!(kept[1].word, "Vaibhav");
+        assert_eq!(kept[1].start_ms, 200);
+        assert!(align_words("Hi Vai bhav", ws).is_empty());
     }
 }

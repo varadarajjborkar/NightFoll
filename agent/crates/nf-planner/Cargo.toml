@@ -13,6 +13,7 @@ futures-util.workspace = true
 jsonschema.workspace = true
 nf-config.workspace = true
 nf-core-types.workspace = true
+nf-osterms.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 serde_json.workspace = true

@@ -39,6 +39,13 @@ struct Cli {
     /// Planner system prompt version, 2, 3 or 4 (default 3).
     #[arg(long, global = true)]
     prompt_version: Option<u32>,
+    /// Add the OS terms section to the planner prompt (config planner.os_knowledge). Use
+    /// `--os-knowledge=false` to turn it off for one run.
+    #[arg(long, global = true, num_args = 0..=1, default_missing_value = "true")]
+    os_knowledge: Option<bool>,
+    /// Pretend to run on this platform (macos or windows). Needs --mock; for evals.
+    #[arg(long, global = true)]
+    platform: Option<String>,
     /// Describe the mock machine in a JSON file (windows, tabs, installed
     /// apps; see MockState). Needs --mock.
     #[arg(long, global = true)]
@@ -111,16 +118,79 @@ enum Command {
     },
     /// List the tools the planner is offered.
     Tools,
+    /// Print the OS terms section of the system prompt and, with --lookup, the extra lines
+    /// a request would get.
+    OsTerms {
+        /// A request to look terms up for.
+        #[arg(long)]
+        lookup: Option<String>,
+    },
     /// Measure the core's own overhead (fast path, schema validation).
     Bench {
         /// Passes over the phrase corpus.
         #[arg(long, default_value_t = 2000)]
         iterations: usize,
     },
+    /// Inspect or clear the long-horizon history diary (works even when `[history]` is off, so a
+    /// diary written earlier can still be wiped).
+    History {
+        #[command(subcommand)]
+        action: HistoryCmd,
+    },
     /// Serve the mock executor over stdio (used by tests and demos).
     #[cfg(feature = "mock")]
     #[command(hide = true)]
     MockExec,
+}
+
+#[derive(Subcommand)]
+enum HistoryCmd {
+    /// Rows stored and where the file is.
+    Stats,
+    /// Delete the whole diary.
+    Clear,
+    /// Delete what has outlived its retention.
+    Prune,
+    /// Forget the last N minutes.
+    ForgetLast {
+        /// Minutes to forget.
+        minutes: u32,
+    },
+}
+
+fn history_cmd(cfg: &Config, action: &HistoryCmd) -> Result<()> {
+    let path = cfg.history_file();
+    if !path.exists() {
+        println!("no history file at {}", path.display());
+        return Ok(());
+    }
+    let mut h = nf_history::History::open(&cfg.history, &path)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    match action {
+        HistoryCmd::Stats => {
+            let (events, episodes) = h.store().counts()?;
+            println!(
+                "{}: {events} events, {episodes} episodes (history is {})",
+                path.display(),
+                if cfg.history.enabled { "on" } else { "off" }
+            );
+        }
+        HistoryCmd::Clear => {
+            h.clear()?;
+            println!("history cleared");
+        }
+        HistoryCmd::Prune => {
+            let (e, p) = h.prune(now)?;
+            println!("removed {e} events and {p} episodes");
+        }
+        HistoryCmd::ForgetLast { minutes } => {
+            let n = h.forget_last(now, i64::from(*minutes) * 60)?;
+            println!("removed {n} rows");
+        }
+    }
+    Ok(())
 }
 
 fn load_config(cli: &Cli) -> Result<Config> {
@@ -139,6 +209,9 @@ fn load_config(cli: &Cli) -> Result<Config> {
     }
     if let Some(v) = cli.prompt_version {
         cfg.planner.prompt_version = v;
+    }
+    if let Some(b) = cli.os_knowledge {
+        cfg.planner.os_knowledge = b;
     }
     if cli.no_fastpath {
         cfg.fastpath.enabled = false;
@@ -160,7 +233,13 @@ fn load_config(cli: &Cli) -> Result<Config> {
 }
 
 async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
-    let platform = Platform::current();
+    let platform = match cli.platform.as_deref() {
+        None => Platform::current(),
+        Some(p) if cli.mock => {
+            Platform::parse(p).ok_or_else(|| anyhow::anyhow!("unknown platform {p:?}"))?
+        }
+        Some(_) => return Err(anyhow::anyhow!("--platform needs --mock")),
+    };
     let confirmer: Arc<dyn Confirmer> = if cli.yes {
         Arc::new(FixedConfirmer(Answer::Yes))
     } else {
@@ -235,7 +314,24 @@ async fn main() -> Result<()> {
         println!("{}", nightfoll_agent::run_context_cpu(*iterations));
         return Ok(());
     }
+    if let Command::OsTerms { lookup } = &cli.command {
+        let platform = match cli.platform.as_deref() {
+            Some(p) => {
+                Platform::parse(p).ok_or_else(|| anyhow::anyhow!("unknown platform {p:?}"))?
+            }
+            None => Platform::current(),
+        };
+        let t = nf_osterms::OsTerms::embedded(platform);
+        match lookup {
+            Some(r) => println!("{}", t.lookup(r, 900).unwrap_or_default()),
+            None => println!("{}", t.core_block()),
+        }
+        return Ok(());
+    }
     let cfg = load_config(&cli)?;
+    if let Command::History { action } = &cli.command {
+        return history_cmd(&cfg, action);
+    }
     let _telemetry = if cfg.telemetry.enabled && !matches!(cli.command, Command::Tools) {
         match nf_telemetry::init(
             &cfg.log_dir(),
@@ -263,6 +359,8 @@ async fn main() -> Result<()> {
     }
     let floor_cfg = cfg.safety.floor.clone();
     let agent = build_agent(&cli, cfg).await?;
+    // Until the app shows a status line, a skill's countdown goes to stderr.
+    agent.set_status_hook(Arc::new(|line| eprintln!("status: {line}")));
     // Physical-input yield and the double-Escape abort read passive OS counters (no event tap, no
     // permission) and are off by default. Never installed with the mock executor.
     let _abort_watch = if cli.mock {
@@ -359,6 +457,7 @@ async fn dispatch(cli: &Cli, agent: &Agent) -> Result<i32> {
             let r = nightfoll_agent::check_agent(agent, *require_grounder).await?;
             code = finish_check(&r, cli.json)?;
         }
+        Command::OsTerms { .. } => {}
         Command::Tools => {
             for n in agent.planner().tools().names() {
                 println!("{n}");
@@ -373,7 +472,7 @@ async fn dispatch(cli: &Cli, agent: &Agent) -> Result<i32> {
         } => {
             voice::listen(agent, models, stt_model, lexicon, wav, cli.json).await?;
         }
-        Command::Bench { .. } => {}
+        Command::Bench { .. } | Command::History { .. } => {}
         #[cfg(feature = "mock")]
         Command::MockExec => {}
     }
@@ -514,6 +613,15 @@ mod voice {
                         text: text.to_string(),
                         confidence: t.confidence,
                         stt_latency_ms: Some(t.endpoint_wait_ms + t.latency_ms),
+                        words: t
+                            .words
+                            .iter()
+                            .map(|w| nf_core_types::WordTiming {
+                                word: w.word.clone(),
+                                start_ms: w.start_ms,
+                                end_ms: w.end_ms,
+                            })
+                            .collect(),
                     };
                     print_report(&agent.handle(req).await, json);
                 }

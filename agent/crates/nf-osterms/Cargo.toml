@@ -1,0 +1,16 @@
+[package]
+name = "nf-osterms"
+description = "Operating system terms (Dock, Trash, Start, ...) for the planner prompt and the fast path"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nf-core-types.workspace = true
+nf-fuzzy.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

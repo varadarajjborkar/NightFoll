@@ -7,18 +7,33 @@
 //! Window titles and element labels pass through here as data; nothing in
 //! this crate logs or stores them beyond the in-memory state.
 
+mod afford;
+mod bubble;
 mod events;
+mod names;
 mod render;
+mod request;
 mod route;
 mod settle;
+mod skills;
 mod state;
+mod text;
 mod tree;
 
+pub use afford::{
+    classify, controls_line, Affordance, Analysis, Classified, MenuAction, ALL as ALL_AFFORDANCES,
+};
+pub use bubble::{
+    bubbles_of, match_message, parse_bubble, parse_message_query, Author, Bubble, MessageQuery,
+    MsgPick, Parsed, Which,
+};
 pub use events::{ChangeEvent, Kind, Poll, PollState};
 pub use render::{est_tokens, render_block, BlockOpts, Rendered};
+pub use request::{is_verbatim_span, plan_request, Decision, Plan, WordTime, PAUSE_MS};
 pub use route::{
     has_verb, is_screen_request, match_target, parse_target, Pick, Quantifier, Target,
 };
 pub use settle::{SettleCfg, SettleResult, Settler, Step};
+pub use skills::{ActResult, Do, Draft, Next, Runner, Scene, Scope, SendHow, Skill, Who};
 pub use state::{ScreenState, Surface};
 pub use tree::{parse_tree, Element};

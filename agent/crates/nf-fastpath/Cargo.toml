@@ -11,6 +11,8 @@ rust-version.workspace = true
 nf-config.workspace = true
 nf-core-types.workspace = true
 nf-lexicon.workspace = true
+nf-fuzzy.workspace = true
+nf-osterms.workspace = true
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 serde_json.workspace = true
 

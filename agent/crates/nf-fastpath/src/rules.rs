@@ -291,6 +291,7 @@ pub(crate) fn all_rules() -> Vec<Rule> {
     crate::webrules::web(&mut r);
     crate::instant::instant(&mut r);
     crate::inputrules::input(&mut r);
+    crate::osrules::osrules(&mut r);
     r
 }
 
@@ -1200,6 +1201,22 @@ fn app_call_refs(
 }
 
 fn apps(r: &mut Vec<Rule>) {
+    // The Dock's Trash is not an app ("open trash", "open the bin" in the 2026-12-20 demo).
+    // Opening it only shows it; emptying stays a confirmed planner action.
+    r.push(rule(
+        "trash.open",
+        1,
+        View::Plain,
+        r"(?:open|show|show me|go to|bring up)(?: up)? (?:the |my )?(?:trash(?: can| bin| folder)?|bin|recycle bin|recycling bin|rubbish bin|dustbin|dust bin)(?: app| folder)?(?: (?:in|on|from) (?:the |my )?(?:dock|taskbar|task bar|desktop|finder))?",
+        |_, env| {
+            if env.platform == Platform::MacOs {
+                one("file_open", json!({"path": "~/.Trash"}))
+            } else {
+                // the Windows executor knows this name (exec/win files.rs)
+                one("file_open", json!({"path": "recycle bin"}))
+            }
+        },
+    ));
     r.push(rule(
         "app.open",
         1,

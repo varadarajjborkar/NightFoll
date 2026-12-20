@@ -1,0 +1,8 @@
+e1 Window "WhatsApp" @100,40,1280,800
+ e2 Button "New chat" @120,60,32,32  # toolbar_button
+ e3 Button "Menu" @160,60,32,32  # toolbar_button
+ e4 TextField "Search or start a new chat" ="Anita Desai" @120,110,300,36  # search_field
+ e5 Button "Unread" @120,160,70,28
+ e6 Button "Groups" @200,160,70,28
+ e7 Row "Anita Desai | Sent the invoice | Mon" @100,200,320,72  # chat_row
+ e8 StaticText "Select a chat to start messaging" @700,400,300,24

@@ -26,6 +26,17 @@ impl fmt::Display for TraceId {
     }
 }
 
+/// When one word of an utterance was spoken, from the engine's token timestamps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WordTiming {
+    /// The word as the engine wrote it.
+    pub word: String,
+    /// Start, in milliseconds from the start of the utterance.
+    pub start_ms: u64,
+    /// End, in milliseconds from the start of the utterance.
+    pub end_ms: u64,
+}
+
 /// One user utterance as text, produced by a [`TranscriptSource`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Transcript {
@@ -36,6 +47,10 @@ pub struct Transcript {
     /// Milliseconds from end of speech to this final text, when known. The
     /// pipeline adds it to the request's timing breakdown.
     pub stt_latency_ms: Option<u64>,
+    /// Word timings when the engine gives them (text mode has none). A pause before "and send
+    /// it" tells a command from content.
+    #[serde(default)]
+    pub words: Vec<WordTiming>,
 }
 
 impl Transcript {
@@ -45,6 +60,7 @@ impl Transcript {
             text: text.into(),
             confidence: None,
             stt_latency_ms: None,
+            words: Vec::new(),
         }
     }
 }
@@ -142,6 +158,7 @@ mod tests {
             text: "mute".into(),
             confidence: Some(0.9),
             stt_latency_ms: Some(60),
+            words: Vec::new(),
         })
         .await
         .unwrap();

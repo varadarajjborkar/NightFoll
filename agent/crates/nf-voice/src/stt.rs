@@ -27,6 +27,58 @@ pub struct Decoded {
     pub text: String,
     /// exp(mean token log probability), when the decoder reports it.
     pub confidence: Option<f32>,
+    /// Words with start and end in milliseconds from the start of the decoded samples, when the
+    /// decoder reports token timestamps (empty otherwise).
+    pub words: Vec<WordSpan>,
+}
+
+/// One recognised word and when it was spoken.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordSpan {
+    /// The word as the decoder wrote it.
+    pub word: String,
+    /// Start in milliseconds.
+    pub start_ms: u64,
+    /// End in milliseconds.
+    pub end_ms: u64,
+}
+
+/// Group sentencepiece tokens into words. A token that starts with the word marker (`\u{2581}`)
+/// or a space begins a new word; `starts` are token start times in seconds and `durs` token
+/// durations in seconds when the decoder gives them (otherwise a token lasts 80 ms).
+pub fn words_from_tokens(tokens: &[String], starts: &[f32], durs: Option<&[f32]>) -> Vec<WordSpan> {
+    if tokens.is_empty() || starts.len() != tokens.len() {
+        return Vec::new();
+    }
+    let ms = |x: f32| (x.max(0.0) * 1000.0).round() as u64;
+    let mut out: Vec<WordSpan> = Vec::new();
+    for (i, tok) in tokens.iter().enumerate() {
+        let begins = tok.starts_with('\u{2581}') || tok.starts_with(' ');
+        let piece = tok.trim_start_matches(['\u{2581}', ' ']);
+        let start = ms(starts[i]);
+        let dur = durs
+            .and_then(|d| d.get(i).copied())
+            .filter(|d| *d > 0.0)
+            .unwrap_or(0.08);
+        let end = start + ms(dur);
+        match out.last_mut() {
+            Some(w) if !begins => {
+                w.word.push_str(piece);
+                w.end_ms = end.max(w.end_ms);
+            }
+            _ => {
+                if piece.is_empty() {
+                    continue;
+                }
+                out.push(WordSpan {
+                    word: piece.to_string(),
+                    start_ms: start,
+                    end_ms: end,
+                });
+            }
+        }
+    }
+    out
 }
 
 impl Recognizer {
@@ -54,6 +106,7 @@ impl Recognizer {
             return Decoded {
                 text: String::new(),
                 confidence: None,
+                words: Vec::new(),
             };
         }
         let stream = self.inner.create_stream();
@@ -67,14 +120,21 @@ impl Recognizer {
                     let mean = r.ys_log_probs.iter().sum::<f32>() / r.ys_log_probs.len() as f32;
                     Some(mean.exp())
                 };
+                let words = words_from_tokens(
+                    &r.tokens,
+                    r.timestamps.as_deref().unwrap_or(&[]),
+                    r.durations.as_deref(),
+                );
                 Decoded {
                     text: r.text.trim().to_string(),
                     confidence,
+                    words,
                 }
             }
             None => Decoded {
                 text: String::new(),
                 confidence: None,
+                words: Vec::new(),
             },
         }
     }
@@ -120,6 +180,7 @@ impl SttBackend for HttpBackend {
             return Decoded {
                 text: String::new(),
                 confidence: None,
+                words: Vec::new(),
             };
         }
         let mut body = Vec::with_capacity(samples.len() * 4);
@@ -138,9 +199,41 @@ impl SttBackend for HttpBackend {
         Decoded {
             text,
             confidence: None,
+            words: Vec::new(),
         }
     }
     fn name(&self) -> &str {
         "http sidecar"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_group_into_words_with_times() {
+        let t: Vec<String> = [
+            "\u{2581}can",
+            "\u{2581}you",
+            "\u{2581}se",
+            "nd",
+            "\u{2581}it",
+        ]
+        .iter()
+        .map(|x| x.to_string())
+        .collect();
+        let st = [0.1, 0.4, 0.6, 0.8, 1.5];
+        let w = words_from_tokens(&t, &st, None);
+        let names: Vec<_> = w.iter().map(|x| x.word.as_str()).collect();
+        assert_eq!(names, ["can", "you", "send", "it"]);
+        assert_eq!(w[2].start_ms, 600);
+        assert_eq!(w[2].end_ms, 880);
+        // The gap before "it" is what the send rule looks at.
+        assert!(w[3].start_ms - w[2].end_ms >= 400);
+        // With durations the end is the real end.
+        let d = [0.2, 0.2, 0.1, 0.3, 0.2];
+        assert_eq!(words_from_tokens(&t, &st, Some(&d))[2].end_ms, 1100);
+        assert!(words_from_tokens(&t, &st[..2], None).is_empty());
     }
 }

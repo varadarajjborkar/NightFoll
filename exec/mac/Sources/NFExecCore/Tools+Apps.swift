@@ -45,6 +45,17 @@ extension ToolRegistry {
     func registerApps() {
         register("app_open") { args in
             let q = try args.requireString("app")
+            // The Dock's Trash is a folder, not an app; users call it trash or bin.
+            let trashNames: Set<String> = ["trash", "the trash", "bin", "trash can", "trash bin", "recycle bin", "recycling bin", "rubbish bin", "dustbin"]
+            if trashNames.contains(q.lowercased().trimmingCharacters(in: .whitespaces)) {
+                let trash = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
+                if args.dry { return args.wouldDo("show the Trash in Finder", ["path": .string(trash.path)]) }
+                let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+                do { _ = try await NSWorkspace.shared.open(trash, configuration: cfg) } catch {
+                    throw ToolFailure(.failed, "could not open the Trash: \(error.localizedDescription)")
+                }
+                return ToolOutput("Opened the Trash.", ["path": .string(trash.path)])
+            }
             let app = try AppResolver.resolve(q)
             let wasRunning = AppResolver.runningApp(app) != nil
             guard let url = app.url else { throw ToolFailure(.failed, "no bundle URL for \(app.name)") }

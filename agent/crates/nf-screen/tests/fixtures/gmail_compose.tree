@@ -1,0 +1,12 @@
+e1 Window "Inbox (14) - Gmail - Google Chrome" @0,30,1440,870
+ e2 Tab "Inbox (14) - Gmail" @84,36,240,32  # tab
+ e3 TextField "Address and search bar" @130,78,900,32
+ e4 TextField "Search mail" @260,120,700,36  # search_field
+ e5 Row "Anita Desai | Quarterly report | 10:30 AM" @260,240,1100,44  # chat_row
+ e6 Group "New Message" @900,420,500,470
+  e7 Button "Minimize" @1260,426,24,24
+  e8 ComboBox "To recipients" @910,460,480,28
+  e9 TextField "Subject" @910,496,480,28
+  e10 TextArea "Message Body" @910,540,480,260  # message_composer
+  e11 Button "Send (Cmd+Enter)" @910,820,80,34  # send_button
+  e12 Button "Formatting options" @1000,820,34,34

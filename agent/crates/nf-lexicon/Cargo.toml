@@ -6,5 +6,8 @@ description = "Vocabulary snapping: replace near-miss spoken names with known na
 license = "MIT"
 publish = false
 
+[dependencies]
+nf-fuzzy = { path = "../nf-fuzzy" }
+
 [lints.clippy]
 all = { level = "warn", priority = -1 }

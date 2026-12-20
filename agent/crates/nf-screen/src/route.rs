@@ -1,4 +1,5 @@
 use crate::tree::Element;
+use nf_fuzzy::{similarity, skeleton, sound_key};
 
 /// Which of several matching things the user meant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +69,7 @@ const NOUNS: &[&str] = &[
 ];
 const DROP: &[&str] = &[
     "the", "a", "an", "my", "that", "this", "on", "up", "of", "for", "please", "one", "ones",
-    "and", "then", "to", "in",
+    "and", "then", "to", "in", "from", "here", "there", "list", "screen", "uh", "um",
 ];
 
 fn singular(w: &str) -> &str {
@@ -232,6 +233,36 @@ fn role_pool(noun: Option<&str>) -> &'static [&'static str] {
     }
 }
 
+/// Score a sound-alike name, or `None`. Guards against picking the wrong person: the
+/// spoken name is at least 6 letters, the first sounds agree, and both the folded spelling
+/// and the consonant skeleton are close. Only the row's leading words are compared, as many
+/// as were spoken, so a long preview line does not dilute or inflate the match.
+fn sound_alike(name: &[String], lead: &[String]) -> Option<u32> {
+    let spoken = sound_key(&name.concat());
+    if spoken.chars().count() < 6 || lead.is_empty() {
+        return None;
+    }
+    let take = name.len().max(1).min(lead.len());
+    let mut best: Option<u32> = None;
+    for k in [take, (take + 1).min(lead.len())] {
+        let row = sound_key(&lead[..k].concat());
+        if row.chars().next() != spoken.chars().next() {
+            continue;
+        }
+        let full = similarity(&spoken, &row);
+        let skel = similarity(&skeleton(&spoken), &skeleton(&row));
+        let score = if full >= 0.8 && skel >= 0.8 {
+            75
+        } else if full >= 0.7 && skel >= 0.75 {
+            70
+        } else {
+            continue;
+        };
+        best = best.max(Some(score));
+    }
+    best
+}
+
 fn name_score(name: &[String], e: &Element) -> u32 {
     let lead = words(e.lead());
     let all = words(&e.label);
@@ -251,6 +282,12 @@ fn name_score(name: &[String], e: &Element) -> u32 {
     }
     if name.iter().all(|n| hit(&all, n)) {
         return 55;
+    }
+    // A name the speech recogniser spelled its own way ("Vaibhav Nadial" for the row
+    // "Vaibhav Naudiyal"). Scored just at the pick bar, so any exact or prefix match wins
+    // and two sound-alike rows are a question, not a guess.
+    if let Some(s) = sound_alike(name, &lead) {
+        return s;
     }
     let part = name.iter().filter(|n| hit(&lead, n)).count();
     if part * 2 >= name.len() {
@@ -400,6 +437,37 @@ mod tests {
         assert_eq!(pick_ref(match_target(&t, &whatsapp())), "e6");
         let t = parse_target("open the second chat", false).unwrap();
         assert_eq!(pick_ref(match_target(&t, &whatsapp())), "e4");
+    }
+
+    #[test]
+    fn a_misheard_indian_name_finds_its_row() {
+        // Live demo 2026-12-20: Parakeet heard "Vibhav Naughty Al", then "Vaibhav Nadial".
+        let els = parse_tree(
+            "e1 Row \"Vaibhav Naudiyal | see you at 5 | 10:02\" @0,0,10,10\ne2 Row \"Varad | ok | 9:40\" @0,20,10,10\ne3 Row \"Rahul Sharma | hi | 9:00\" @0,40,10,10",
+        );
+        for said in [
+            "could you select Vaibhav Nadial from that",
+            "select Vibhav Naughty Al from that",
+            "open the chat named vaibhav naudiyal",
+        ] {
+            let t = parse_target(said, false).unwrap();
+            assert_eq!(pick_ref(match_target(&t, &els)), "e1", "{said}");
+        }
+        // A different person is not a sound-alike.
+        let t = parse_target("open the chat named rohit verma", false).unwrap();
+        assert_eq!(match_target(&t, &els), Pick::None);
+        // Short names stay exact: "Rahil" is not "Rahul".
+        let t = parse_target("open the chat named rahil", false).unwrap();
+        assert_eq!(match_target(&t, &els), Pick::None);
+    }
+
+    #[test]
+    fn two_sound_alike_rows_are_a_question() {
+        let els = parse_tree(
+            "e1 Row \"Vaibhav Naudiyal | a | 1\" @0,0,10,10\ne2 Row \"Vaibhav Naudiyaal | b | 2\" @0,20,10,10",
+        );
+        let t = parse_target("select vaibhav nadial", false).unwrap();
+        assert!(matches!(match_target(&t, &els), Pick::Ambiguous(_)));
     }
 
     #[test]

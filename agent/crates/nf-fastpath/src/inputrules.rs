@@ -354,7 +354,7 @@ fn typed_text(plain_text: &str, raw: &str) -> Option<String> {
     (!t.is_empty() && alnum(&t) == alnum(plain_text)).then_some(t)
 }
 
-fn known_folder(name: &str, platform: Platform) -> Option<&'static str> {
+pub(crate) fn known_folder(name: &str, platform: Platform) -> Option<&'static str> {
     Some(match name.to_lowercase().as_str() {
         "downloads" => "~/Downloads",
         "documents" => "~/Documents",

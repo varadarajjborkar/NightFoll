@@ -1,0 +1,11 @@
+[package]
+name = "nf-fuzzy"
+description = "Shared fuzzy name matching: edit distance, sound-alike keys and phrase scoring"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

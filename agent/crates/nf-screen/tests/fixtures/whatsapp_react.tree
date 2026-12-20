@@ -1,0 +1,35 @@
+e1 Window "WhatsApp" @100,40,1280,800
+ e2 Button "New chat" @120,60,32,32  # toolbar_button
+ e3 Button "Menu" @160,60,32,32  # toolbar_button
+ e4 TextField "Search or start a new chat" @120,110,300,36  # search_field
+ e5 Button "Unread" @120,160,70,28
+ e6 Button "Groups" @200,160,70,28
+ e7 Row "Vaibhav Naudiyal | see you at 5 | 10:02" @100,200,320,72  # chat_row
+ e8 Row "Priya Sharma | Photo | 9:40 AM" @100,272,320,72  # chat_row
+ e9 Row "Mum | Call me when you land | Yesterday" @100,344,320,72  # chat_row
+ e10 Row "Rahul Verma | ok na | Yesterday" @100,416,320,72  # chat_row
+ e11 Row "Anita Desai | Sent the invoice | Mon" @100,488,320,72  # chat_row
+ e12 Row "Office Group | Karthik: lunch at 1? | Sun" @100,560,320,72  # chat_row
+ e13 StaticText "Vaibhav Naudiyal" @440,60,300,24
+ e14 StaticText "online" @440,84,80,16
+ e15 Button "Search in chat" @1300,60,32,32  # toolbar_button
+ e16 StaticText "Today" @760,150,60,20
+ e17 Group "Can we move the meeting to 4? | 9:58 AM" @440,190,420,56  # message_bubble
+  e18 StaticText "Can we move the meeting to 4?" @452,196,380,22
+  e19 StaticText "9:58 AM" @790,222,60,16
+ e20 Group "Sure, 4 works | 10:00 AM | Read" @900,260,360,56  # message_bubble
+  e21 StaticText "Sure, 4 works" @912,266,300,22
+ e22 Group "see you at 5 | 10:02 AM" @440,330,300,56  # message_bubble
+  e23 StaticText "see you at 5" @452,336,200,22
+ e24 Group "Can you send me the notes? | 10:05 AM" @440,410,380,56  # message_bubble
+ e25 Group "Sending them tonight | 10:06 AM | Delivered" @900,480,360,56  # message_bubble
+e26 Group "Reactions" @560,150,300,44
+ e27 Button "👍" @570,156,36,32  # reaction
+ e28 Button "❤️" @615,156,36,32  # reaction
+ e29 Button "😂" @660,156,36,32  # reaction
+ e30 Button "😮" @705,156,36,32  # reaction
+ e31 Button "😢" @750,156,36,32  # reaction
+ e32 Button "🙏" @795,156,36,32  # reaction
+ e33 Button "Attach" @440,776,32,32
+ e34 TextArea "Type a message" @480,776,740,40  # message_composer
+ e35 Button "Send" @1240,776,32,32  # send_button

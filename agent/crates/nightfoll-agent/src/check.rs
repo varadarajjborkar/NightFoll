@@ -120,6 +120,54 @@ pub struct CheckReport {
     pub hosts: Vec<HostStatus>,
     /// Treat an unreachable grounder as a failure.
     pub require_grounder: bool,
+    /// Executor permissions (Accessibility, Screen Recording) when it reports them.
+    pub permissions: Option<Permissions>,
+}
+
+/// What the executor may do on this machine. Without Accessibility it cannot read windows or
+/// click elements; without Screen Recording it cannot see the screen. The 2026-12-20 demo ran
+/// with neither granted to Terminal and the agent was blind in WhatsApp without saying why.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub struct Permissions {
+    /// The process may read the accessibility tree and post input.
+    pub accessibility: bool,
+    /// The process may capture the screen.
+    pub screen_recording: bool,
+}
+
+impl Permissions {
+    /// Read the fields of a `perception_status` outcome.
+    pub fn from_data(d: &serde_json::Map<String, serde_json::Value>) -> Option<Self> {
+        Some(Self {
+            accessibility: d.get("accessibility")?.as_bool()?,
+            screen_recording: d.get("screen_recording")?.as_bool()?,
+        })
+    }
+
+    /// Report lines; a missing permission names where to turn it on.
+    pub fn render(&self) -> String {
+        let mut s = String::new();
+        let mark = |b: bool| if b { "on" } else { "OFF" };
+        s.push_str(&format!(
+            "permissions: accessibility {}, screen recording {}\n",
+            mark(self.accessibility),
+            mark(self.screen_recording)
+        ));
+        let mut missing = Vec::new();
+        if !self.accessibility {
+            missing.push("Accessibility (read windows, click elements)");
+        }
+        if !self.screen_recording {
+            missing.push("Screen & System Audio Recording (see the screen)");
+        }
+        if !missing.is_empty() {
+            s.push_str(&format!(
+                "  WARNING: the app that started the agent (Terminal) lacks {}. Turn it on in System Settings > Privacy & Security, then quit and reopen Terminal.\n",
+                missing.join(" and ")
+            ));
+        }
+        s
+    }
 }
 
 impl CheckReport {
@@ -147,6 +195,9 @@ impl CheckReport {
                 }
             ));
         }
+        if let Some(p) = &self.permissions {
+            s.push_str(&p.render());
+        }
         for h in &self.hosts {
             s.push_str(&h.render());
         }
@@ -171,6 +222,7 @@ pub async fn check_hosts(cfg: &Config, require_grounder: bool) -> CheckReport {
         conformance: String::new(),
         hosts: vec![p, g],
         require_grounder,
+        permissions: None,
     }
 }
 
@@ -180,6 +232,20 @@ pub async fn check_agent(agent: &Agent, require_grounder: bool) -> anyhow::Resul
     r.platform = Some(agent.platform().to_string());
     r.executor_tools = Some(agent.mcp().tools().await?.len());
     r.conformance = agent.conformance_report().to_string();
+    let listed = agent.mcp().tools().await?;
+    if listed.iter().any(|t| t.name == "perception_status") {
+        let opts = nf_mcp::CallOptions {
+            timeout: Some(std::time::Duration::from_secs(5)),
+            ..Default::default()
+        };
+        if let Ok(o) = agent
+            .mcp()
+            .call_tool("perception_status", serde_json::json!({}), opts)
+            .await
+        {
+            r.permissions = Permissions::from_data(&o.data);
+        }
+    }
     Ok(r)
 }
 
@@ -195,6 +261,25 @@ mod tests {
         c.planner.host.connect_timeout_ms = 300;
         c.grounder.host.connect_timeout_ms = 300;
         c
+    }
+
+    #[test]
+    fn missing_permissions_are_named() {
+        let mut d = serde_json::Map::new();
+        d.insert("accessibility".into(), false.into());
+        d.insert("screen_recording".into(), true.into());
+        let p = Permissions::from_data(&d).expect("fields");
+        let r = p.render();
+        assert!(r.contains("accessibility OFF, screen recording on"), "{r}");
+        assert!(
+            r.contains("WARNING") && r.contains("Accessibility (read windows"),
+            "{r}"
+        );
+        let ok = Permissions {
+            accessibility: true,
+            screen_recording: true,
+        };
+        assert!(!ok.render().contains("WARNING"));
     }
 
     #[tokio::test]

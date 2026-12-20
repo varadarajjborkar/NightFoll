@@ -1,0 +1,10 @@
+e1 Window "Discord - Vaibhav Naudiyal" @100,40,1280,800
+ e2 Button "Find or start a conversation" @120,52,220,28  # toolbar_button
+ e3 Link "Vaibhav Naudiyal" @120,140,220,40
+ e4 Link "Priya Sharma" @120,184,220,40
+ e5 Link "Rahul Verma" @120,228,220,40
+ e6 StaticText "Vaibhav Naudiyal" @400,60,260,24
+ e7 Group "Vaibhav Naudiyal | Today at 10:02 AM | see you at 5" @390,200,860,60  # message_bubble
+  e8 StaticText "see you at 5" @440,226,200,20
+ e9 Group "Varad | Today at 10:03 AM | cool, bringing the laptop" @390,280,860,60  # message_bubble
+ e10 TextArea "Message @Vaibhav Naudiyal" @390,770,860,44  # message_composer

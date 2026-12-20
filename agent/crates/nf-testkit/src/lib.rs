@@ -11,7 +11,7 @@ mod executor;
 mod openai;
 
 pub use executor::{
-    CallHook, MockConfig, MockExecutor, MockPerception, MockScreen, MockState, MockWindow,
+    ArgsHook, CallHook, MockConfig, MockExecutor, MockPerception, MockScreen, MockState, MockWindow,
 };
 pub use openai::{MockOpenAi, MockReply};
 

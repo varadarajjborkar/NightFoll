@@ -217,8 +217,13 @@ pub struct MockExecutor {
     calls: Arc<Mutex<Vec<ToolCall>>>,
     metas: Arc<Mutex<Vec<Value>>>,
     hook: Arc<Mutex<Option<CallHook>>>,
+    args_hook: Arc<Mutex<Option<ArgsHook>>>,
     call_counter: Arc<AtomicUsize>,
 }
+
+/// Like [`CallHook`] but also sees the call's arguments, so a test can play an app: a click on
+/// a ref opens a menu, typing fills a box.
+pub type ArgsHook = Arc<dyn Fn(&str, &Value, &mut MockState) + Send + Sync>;
 
 /// Runs at the start of every tool call with the tool name, how many calls of that name came
 /// before it, and the mutable fake state. Tests use it to change the world "between" calls.
@@ -245,6 +250,7 @@ impl MockExecutor {
             calls: Arc::new(Mutex::new(Vec::new())),
             metas: Arc::new(Mutex::new(Vec::new())),
             hook: Arc::new(Mutex::new(None)),
+            args_hook: Arc::new(Mutex::new(None)),
             call_counter: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -264,6 +270,11 @@ impl MockExecutor {
     /// Change the fake state directly (a test setting the stage).
     pub fn with_state(&self, f: impl FnOnce(&mut MockState)) {
         f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    /// Install a hook that sees the arguments of every tool call (see [`ArgsHook`]).
+    pub fn set_args_hook(&self, hook: ArgsHook) {
+        *self.args_hook.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     /// Install a hook that runs at the start of every tool call.
@@ -442,6 +453,18 @@ impl MockExecutor {
             h(
                 &name,
                 before,
+                &mut self.state.lock().unwrap_or_else(|e| e.into_inner()),
+            );
+        }
+        if let Some(h) = self
+            .args_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            h(
+                &name,
+                &args,
                 &mut self.state.lock().unwrap_or_else(|e| e.into_inner()),
             );
         }

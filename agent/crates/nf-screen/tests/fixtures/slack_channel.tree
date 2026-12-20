@@ -1,0 +1,29 @@
+e1 Window "Slack - Acme Studio - general" @100,40,1280,800
+ e2 Button "Back" @120,52,28,28  # toolbar_button
+ e3 Button "Forward" @156,52,28,28  # toolbar_button
+ e4 Button "Search" @450,52,420,32  # toolbar_button
+ e5 Button "Home" @104,120,48,48
+ e6 Button "DMs" @104,180,48,48
+ e7 Link "# general" @170,140,200,28
+ e8 Link "# design" @170,170,200,28
+ e9 Link "# random" @170,200,200,28
+ e10 Link "# standup" @170,230,200,28
+ e11 Link "Vaibhav Naudiyal" @170,300,200,28
+ e12 Link "Priya Sharma" @170,330,200,28
+ e13 Link "Rahul Verma" @170,360,200,28
+ e14 StaticText "# general" @400,100,120,24
+ e15 Group "Priya Sharma | 9:12 AM | Standup notes are in the doc" @390,170,880,64  # message_bubble
+  e16 Button "Priya Sharma" @420,172,100,20
+  e17 Link "9:12 AM" @530,172,60,20
+  e18 StaticText "Standup notes are in the doc" @420,196,400,22
+ e19 Group "Vaibhav Naudiyal | 10:02 AM | the meeting moved to 4, please update the calendar" @390,260,880,64  # message_bubble
+  e20 Button "Vaibhav Naudiyal" @420,262,140,20
+  e21 Link "10:02 AM" @570,262,60,20
+  e22 StaticText "the meeting moved to 4, please update the calendar" @420,286,600,22
+ e23 Group "Rahul Verma | 10:15 AM | lunch at 1?" @390,350,880,64  # message_bubble
+  e24 Button "Rahul Verma" @420,352,110,20
+  e25 StaticText "lunch at 1?" @420,376,300,22
+ e26 Button "Bold" @410,700,28,28
+ e27 Button "Italic" @444,700,28,28
+ e28 TextArea "Message #general" @400,730,860,60  # message_composer
+ e29 Button "Send now" @1226,796,32,28  # send_button

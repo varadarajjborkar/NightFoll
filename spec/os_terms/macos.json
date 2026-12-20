@@ -1,0 +1,3184 @@
+{
+ "schema": 1,
+ "platform": "macos",
+ "versions": "macOS 14 Sonoma through macOS 27",
+ "sources": ["Apple macOS User Guide (support.apple.com/guide/mac-help)", "Apple Support keyboard shortcut pages", "settings pane ids verified against the executor (exec/mac Tools+Settings.swift) on macOS 27"],
+ "notes": "Written from public Apple documentation in our own words. Chords are ui_key chords. 'fast' marks phrases the deterministic fast path may answer without the planner.",
+ "terms": [
+  {
+   "id": "dock",
+   "name": "Dock",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "taskbar",
+    "launcher bar",
+    "app bar",
+    "task bar",
+    "icon bar",
+    "bottom bar",
+    "the dock at the bottom"
+   ],
+   "what": "Strip of app icons; click one to open or switch to that app, a dot marks running apps. Folders (Downloads) and the Trash sit at its far end.",
+   "where": "bottom edge by default, or left or right; may auto-hide",
+   "tools": [
+    {
+     "say": "what is in my Dock",
+     "tool": "dock_list",
+     "args": {}
+    },
+    {
+     "say": "add Notes to the Dock",
+     "tool": "dock_add",
+     "args": {
+      "app": "Notes"
+     }
+    },
+    {
+     "say": "remove Slack from the Dock",
+     "tool": "dock_remove",
+     "args": {
+      "app": "Slack"
+     }
+    },
+    {
+     "say": "open Dock settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "desktop_dock"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+option+d",
+     "does": "hide or show the Dock"
+    }
+   ],
+   "heard": [
+    "the dog",
+    "doc"
+   ],
+   "brief": "App-icon strip at a screen edge (bottom by default); folders and the Trash sit at its end. dock_list, dock_add or dock_remove app. Its icons are plain apps: app_open."
+  },
+  {
+   "id": "trash",
+   "name": "Trash",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "bin",
+    "dustbin",
+    "recycle bin",
+    "trash can",
+    "dust bin",
+    "recycling bin",
+    "rubbish bin",
+    "garbage",
+    "waste bin",
+    "the bin app",
+    "bin app"
+   ],
+   "what": "A folder (~/.Trash) holding deleted files until emptied; not an app.",
+   "where": "last icon at the right or bottom end of the Dock",
+   "tools": [
+    {
+     "say": "open the bin",
+     "tool": "file_open",
+     "args": {
+      "path": "~/.Trash"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+delete",
+     "does": "move the selected item to the Trash"
+    },
+    {
+     "chord": "cmd+shift+delete",
+     "does": "empty the Trash (asks first)"
+    }
+   ],
+   "brief": "A folder, not an app: file_open path=~/.Trash opens it. cmd+delete trashes the selected item; cmd+shift+delete empties it (asks)."
+  },
+  {
+   "id": "menu_bar",
+   "name": "Menu bar",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "top bar",
+    "menubar",
+    "top menu",
+    "menu strip",
+    "bar at the top",
+    "top of the screen",
+    "status bar"
+   ],
+   "what": "Bar along the top: Apple menu, then the front app's menus (File, Edit, View, Window, Help), then status icons and the clock. The menus belong to the front app.",
+   "where": "top edge of the main display; in full screen it hides until the pointer touches the top",
+   "tools": [
+    {
+     "say": "click the File menu",
+     "tool": "ui_click",
+     "args": {
+      "x": 60,
+      "y": 12
+     }
+    }
+   ],
+   "brief": "Top strip: Apple menu, the front app's menus (File, Edit, ...), status icons, clock. Click a menu title with ui_click."
+  },
+  {
+   "id": "apple_menu",
+   "name": "Apple menu",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "apple logo",
+    "apple icon",
+    "the apple",
+    "apple button",
+    "apple symbol",
+    "about this mac menu"
+   ],
+   "what": "Menu from the Apple logo: About This Mac, System Settings, App Store, Recent Items, Force Quit, Sleep, Restart, Shut Down, Lock Screen, Log Out.",
+   "where": "far left of the menu bar",
+   "tools": [
+    {
+     "say": "about this mac",
+     "tool": "settings_open",
+     "args": {
+      "pane": "about"
+     }
+    },
+    {
+     "say": "put the mac to sleep",
+     "tool": "system_sleep",
+     "args": {}
+    },
+    {
+     "say": "lock the screen",
+     "tool": "system_lock",
+     "args": {}
+    },
+    {
+     "say": "open the Apple menu",
+     "tool": "ui_click",
+     "args": {
+      "x": 14,
+      "y": 12
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+option+esc",
+     "does": "Force Quit window"
+    },
+    {
+     "chord": "ctrl+cmd+q",
+     "does": "lock the screen"
+    }
+   ],
+   "brief": "Apple logo at the far left of the menu bar: About This Mac, System Settings, Force Quit, Sleep, Restart, Shut Down, Lock Screen. system_sleep, system_lock."
+  },
+  {
+   "id": "control_center",
+   "name": "Control Center",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "control centre",
+    "quick settings",
+    "quick toggles",
+    "control panel",
+    "action center",
+    "action centre",
+    "switches panel",
+    "toggle panel"
+   ],
+   "what": "Panel of quick controls: Wi-Fi, Bluetooth, AirDrop, Focus, Stage Manager, Screen Mirroring, Display, Sound, Now Playing.",
+   "where": "icon of two toggles near the right end of the menu bar",
+   "tools": [
+    {
+     "say": "turn Wi-Fi off",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "wifi",
+      "enabled": false
+     }
+    },
+    {
+     "say": "turn on do not disturb",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "do_not_disturb",
+      "enabled": true
+     }
+    },
+    {
+     "say": "open Control Center settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "control_center"
+     }
+    }
+   ],
+   "fast": {
+    "names": [
+     "control center",
+     "control centre"
+    ],
+    "defer": true
+   },
+   "brief": "Two-toggle icon at the right of the menu bar: Wi-Fi, Bluetooth, AirDrop, Focus, Display, Sound. system_toggle (wifi, bluetooth, do_not_disturb), audio_ and display_ tools."
+  },
+  {
+   "id": "notification_center",
+   "name": "Notification Center",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "notification centre",
+    "notifications panel",
+    "notification panel",
+    "notification tray",
+    "notifications list",
+    "widgets panel",
+    "banners"
+   ],
+   "what": "Side panel listing missed notifications and widgets; opens by clicking the date and time. Banners are the pop-ups at the top right.",
+   "where": "right end of the menu bar (the clock)",
+   "tools": [
+    {
+     "say": "open notification settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "notifications"
+     }
+    },
+    {
+     "say": "silence notifications",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "do_not_disturb",
+      "enabled": true
+     }
+    }
+   ],
+   "fast": {
+    "names": [
+     "notification center",
+     "notification centre",
+     "notifications panel",
+     "notification panel"
+    ],
+    "defer": true
+   },
+   "brief": "Click the clock at the right of the menu bar: past notifications and widgets. system_toggle do_not_disturb silences them."
+  },
+  {
+   "id": "spotlight",
+   "name": "Spotlight",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "spotlight search",
+    "system search",
+    "mac search",
+    "universal search",
+    "search everything"
+   ],
+   "what": "System-wide search for apps, files, calculations and the web; on macOS 26 and later it also runs app actions and shows clipboard history.",
+   "where": "magnifier at the right of the menu bar; opens over the screen",
+   "tools": [
+    {
+     "say": "open Spotlight",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+space"
+     }
+    },
+    {
+     "say": "find the file budget",
+     "tool": "file_search",
+     "args": {
+      "query": "budget"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+space",
+     "does": "open Spotlight"
+    }
+   ],
+   "fast": {
+    "names": [
+     "spotlight",
+     "spotlight search"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "cmd+space"
+      }
+     }
+    ]
+   },
+   "brief": "cmd+space opens search for apps, files, the web and sums; then ui_type and return. file_search finds files."
+  },
+  {
+   "id": "finder",
+   "name": "Finder",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "file manager",
+    "file explorer",
+    "explorer",
+    "windows explorer",
+    "files app",
+    "folders window",
+    "my computer"
+   ],
+   "what": "The Mac's file manager and desktop; always running, first icon in the Dock.",
+   "where": "first Dock icon (blue face)",
+   "tools": [
+    {
+     "say": "open Finder",
+     "tool": "app_open",
+     "args": {
+      "app": "Finder"
+     }
+    },
+    {
+     "say": "show report.pdf in Finder",
+     "tool": "file_reveal",
+     "args": {
+      "path": "~/Documents/report.pdf"
+     }
+    },
+    {
+     "say": "open my Documents",
+     "tool": "file_open",
+     "args": {
+      "path": "~/Documents"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+n",
+     "does": "new Finder window"
+    },
+    {
+     "chord": "cmd+shift+g",
+     "does": "Go to Folder"
+    }
+   ],
+   "fast": {
+    "names": [
+     "file explorer",
+     "windows explorer",
+     "explorer",
+     "file manager"
+    ],
+    "calls": [
+     {
+      "tool": "app_open",
+      "args": {
+       "app": "Finder"
+      }
+     }
+    ]
+   },
+   "app": "Finder",
+   "brief": "File manager, first Dock icon. app_open Finder; file_open path opens a folder; file_reveal path shows a file."
+  },
+  {
+   "id": "launchpad",
+   "name": "Launchpad",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "apps",
+    "app grid",
+    "start menu",
+    "apps grid",
+    "all apps",
+    "app drawer",
+    "app launcher",
+    "lanchpad",
+    "launch pad"
+   ],
+   "what": "Full-screen grid of every installed app. Launchpad on macOS 14 to 25, replaced by the Apps app on 26 and later.",
+   "where": "Dock icon (grid or rocket)",
+   "tools": [
+    {
+     "say": "open Launchpad",
+     "tool": "app_open",
+     "args": {
+      "app": "Launchpad"
+     }
+    },
+    {
+     "say": "open Apps",
+     "tool": "app_open",
+     "args": {
+      "app": "Apps"
+     }
+    }
+   ],
+   "fast": {
+    "names": [
+     "launchpad",
+     "launch pad",
+     "app grid",
+     "apps grid",
+     "app drawer"
+    ],
+    "pick_installed": [
+     "Launchpad",
+     "Apps"
+    ]
+   },
+   "brief": "Grid of all apps: Launchpad on macOS 14 to 25, the Apps app from 26. app_open whichever exists, or the app itself."
+  },
+  {
+   "id": "mission_control",
+   "name": "Mission Control",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "task view",
+    "windows overview",
+    "mission controller",
+    "overview",
+    "expose",
+    "all windows",
+    "window overview",
+    "show all windows",
+    "all my windows"
+   ],
+   "what": "Overview of every open window with the Spaces bar on top; drag windows between Spaces.",
+   "where": "whole screen; ctrl+up arrow, or F3 on a Mac keyboard",
+   "tools": [
+    {
+     "say": "show all windows",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+up"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+up",
+     "does": "Mission Control"
+    },
+    {
+     "chord": "ctrl+down",
+     "does": "windows of the front app"
+    },
+    {
+     "chord": "ctrl+left",
+     "does": "previous Space"
+    },
+    {
+     "chord": "ctrl+right",
+     "does": "next Space"
+    }
+   ],
+   "brief": "Overview of all windows and Spaces: ctrl+up. ctrl+left and ctrl+right change Space."
+  },
+  {
+   "id": "window_buttons",
+   "name": "Window buttons",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "traffic lights",
+    "red yellow green",
+    "close minimize zoom",
+    "window controls",
+    "red button",
+    "yellow button",
+    "green button",
+    "stoplight buttons"
+   ],
+   "what": "Three dots at a window's top left: red closes the window (the app keeps running), yellow minimizes it to the Dock, green enters full screen (tiling choices on hover from macOS 15).",
+   "where": "top left corner of each window",
+   "tools": [
+    {
+     "say": "close this window",
+     "tool": "window_close",
+     "args": {}
+    },
+    {
+     "say": "minimize this window",
+     "tool": "window_minimize",
+     "args": {}
+    },
+    {
+     "say": "zoom this window",
+     "tool": "window_maximize",
+     "args": {}
+    },
+    {
+     "say": "quit the app",
+     "tool": "app_quit",
+     "args": {
+      "app": "Safari"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+w",
+     "does": "close window"
+    },
+    {
+     "chord": "cmd+m",
+     "does": "minimize"
+    },
+    {
+     "chord": "cmd+q",
+     "does": "quit the app"
+    },
+    {
+     "chord": "ctrl+cmd+f",
+     "does": "full screen"
+    }
+   ],
+   "brief": "Red closes the window and the app keeps running (window_close), yellow minimizes (window_minimize), green full screen or zoom (window_maximize). app_quit or cmd+q quits."
+  },
+  {
+   "id": "system_settings",
+   "name": "System Settings",
+   "kind": "app",
+   "core": true,
+   "synonyms": [
+    "settings",
+    "preferences",
+    "system preferences",
+    "mac settings",
+    "settings app",
+    "control panel"
+   ],
+   "what": "The app for changing how the Mac works (System Preferences before macOS 13); sidebar of panes with a search field on top.",
+   "where": "gear icon in the Dock or Apple menu",
+   "tools": [
+    {
+     "say": "open System Settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "general"
+     }
+    },
+    {
+     "say": "open the wallpaper settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "wallpaper"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+,",
+     "does": "settings of the front app"
+    }
+   ],
+   "app": "System Settings",
+   "brief": "The settings app, once System Preferences: settings_open pane=<id>."
+  },
+  {
+   "id": "app_switcher",
+   "name": "App Switcher",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "application switcher",
+    "task switcher",
+    "switch apps",
+    "cmd tab",
+    "command tab",
+    "alt tab"
+   ],
+   "what": "Overlay of open apps shown while Command is held and Tab is pressed; releasing picks one.",
+   "where": "centre of the screen",
+   "tools": [
+    {
+     "say": "go back to the last app",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+tab"
+     }
+    },
+    {
+     "say": "switch to Mail",
+     "tool": "app_focus",
+     "args": {
+      "app": "Mail"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+tab",
+     "does": "next app"
+    },
+    {
+     "chord": "cmd+shift+tab",
+     "does": "previous app"
+    },
+    {
+     "chord": "cmd+`",
+     "does": "next window of the same app"
+    }
+   ],
+   "brief": "cmd+tab, cmd+shift+tab back; cmd+` cycles one app's windows. app_focus to name an app."
+  },
+  {
+   "id": "full_screen",
+   "name": "Full screen",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "fullscreen",
+    "full-screen mode",
+    "enter full screen",
+    "go full screen",
+    "exit full screen"
+   ],
+   "what": "A window fills the display in its own Space; menu bar and Dock hide until the pointer touches their edge. Zoom (maximize) is different and keeps the Dock.",
+   "where": "green window button, or the View menu",
+   "tools": [
+    {
+     "say": "make this full screen",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+cmd+f"
+     }
+    },
+    {
+     "say": "maximize the window",
+     "tool": "window_maximize",
+     "args": {}
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+cmd+f",
+     "does": "toggle full screen"
+    }
+   ],
+   "brief": "Own Space with the menu bar hidden: ctrl+cmd+f toggles. window_maximize only zooms."
+  },
+  {
+   "id": "desktop",
+   "name": "Desktop",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "desktop screen",
+    "home screen",
+    "desktop background",
+    "desktop icons",
+    "wallpaper area",
+    "show desktop"
+   ],
+   "what": "The background behind all windows; the Desktop folder's files appear on it and widgets can sit there (macOS 14 and later). Also the folder ~/Desktop.",
+   "where": "whole screen behind the windows",
+   "tools": [
+    {
+     "say": "open the Desktop folder",
+     "tool": "file_open",
+     "args": {
+      "path": "~/Desktop"
+     }
+    },
+    {
+     "say": "show the desktop",
+     "tool": "ui_key",
+     "args": {
+      "chord": "f11"
+     }
+    },
+    {
+     "say": "change the wallpaper",
+     "tool": "settings_open",
+     "args": {
+      "pane": "wallpaper"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "f11",
+     "does": "show the desktop (fn+f11 on laptops)"
+    }
+   ],
+   "brief": "Screen background plus the ~/Desktop folder: file_open path=~/Desktop; f11 shows the desktop."
+  },
+  {
+   "id": "finder_sidebar",
+   "name": "Finder sidebar",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "sidebar",
+    "side bar",
+    "favorites",
+    "favourites",
+    "finder favorites",
+    "left pane"
+   ],
+   "what": "Left column of a Finder window: Favorites (AirDrop, Recents, Applications, Desktop, Documents, Downloads), iCloud, Locations (disks, network), Tags.",
+   "where": "left side of a Finder window",
+   "tools": [
+    {
+     "say": "click Downloads in the sidebar",
+     "tool": "ui_click",
+     "args": {
+      "ref": "Downloads"
+     }
+    },
+    {
+     "say": "open Applications",
+     "tool": "file_open",
+     "args": {
+      "path": "/Applications"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+option+s",
+     "does": "show or hide the Finder sidebar"
+    }
+   ]
+  },
+  {
+   "id": "downloads",
+   "name": "Downloads",
+   "kind": "folder",
+   "core": false,
+   "synonyms": [
+    "downloads folder",
+    "downloads stack",
+    "downloads in the dock",
+    "dock folder downloads",
+    "my downloads",
+    "download folder"
+   ],
+   "what": "Folder ~/Downloads where browsers save files; also a stack at the Dock's right end.",
+   "where": "Dock stack, Finder sidebar, or ~/Downloads",
+   "tools": [
+    {
+     "say": "open Downloads",
+     "tool": "file_open",
+     "args": {
+      "path": "~/Downloads"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+option+l",
+     "does": "Downloads in Finder"
+    }
+   ]
+  },
+  {
+   "id": "documents",
+   "name": "Documents",
+   "kind": "folder",
+   "core": false,
+   "synonyms": [
+    "documents folder",
+    "my documents",
+    "docs folder"
+   ],
+   "what": "Folder ~/Documents for the user's files.",
+   "where": "Finder sidebar or ~/Documents",
+   "tools": [
+    {
+     "say": "open Documents",
+     "tool": "file_open",
+     "args": {
+      "path": "~/Documents"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+shift+o",
+     "does": "Documents in Finder"
+    }
+   ]
+  },
+  {
+   "id": "applications_folder",
+   "name": "Applications folder",
+   "kind": "folder",
+   "core": false,
+   "synonyms": [
+    "applications",
+    "all applications",
+    "apps folder",
+    "program files"
+   ],
+   "what": "Folder /Applications with every installed app.",
+   "where": "Finder sidebar or /Applications",
+   "tools": [
+    {
+     "say": "open the Applications folder",
+     "tool": "file_open",
+     "args": {
+      "path": "/Applications"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+shift+a",
+     "does": "Applications in Finder"
+    }
+   ]
+  },
+  {
+   "id": "home_folder",
+   "name": "Home folder",
+   "kind": "folder",
+   "core": false,
+   "synonyms": [
+    "home directory",
+    "user folder",
+    "my folder",
+    "home"
+   ],
+   "what": "The user's own folder (~) holding Desktop, Documents, Downloads and more.",
+   "where": "Finder sidebar (house icon)",
+   "tools": [
+    {
+     "say": "open my home folder",
+     "tool": "file_open",
+     "args": {
+      "path": "~"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+shift+h",
+     "does": "Home in Finder"
+    }
+   ]
+  },
+  {
+   "id": "pictures_folder",
+   "name": "Pictures",
+   "kind": "folder",
+   "core": false,
+   "synonyms": [
+    "pictures folder",
+    "photos folder",
+    "images folder"
+   ],
+   "what": "Folder ~/Pictures.",
+   "where": "Finder sidebar",
+   "tools": [
+    {
+     "say": "open Pictures",
+     "tool": "file_open",
+     "args": {
+      "path": "~/Pictures"
+     }
+    }
+   ]
+  },
+  {
+   "id": "airdrop",
+   "name": "AirDrop",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "air drop",
+    "airdrops",
+    "share nearby",
+    "send to nearby device",
+    "nearby share"
+   ],
+   "what": "Wireless file sharing with nearby Apple devices; needs Wi-Fi and Bluetooth on.",
+   "where": "Finder sidebar, the Share menu, or Control Center",
+   "tools": [
+    {
+     "say": "open AirDrop",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+shift+r"
+     }
+    },
+    {
+     "say": "turn Bluetooth on",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "bluetooth",
+      "enabled": true
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+shift+r",
+     "does": "AirDrop window in Finder"
+    }
+   ]
+  },
+  {
+   "id": "icloud_drive",
+   "name": "iCloud Drive",
+   "kind": "folder",
+   "core": false,
+   "synonyms": [
+    "icloud",
+    "i cloud",
+    "cloud drive",
+    "apple cloud"
+   ],
+   "what": "Apple's cloud storage shown as a folder in Finder.",
+   "where": "Finder sidebar",
+   "tools": [
+    {
+     "say": "open iCloud Drive",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+shift+i"
+     }
+    },
+    {
+     "say": "open iCloud settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "icloud"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+shift+i",
+     "does": "iCloud Drive in Finder"
+    }
+   ]
+  },
+  {
+   "id": "quick_look",
+   "name": "Quick Look",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "quicklook",
+    "preview a file",
+    "peek at a file",
+    "spacebar preview",
+    "quick view"
+   ],
+   "what": "Instant preview of a selected file; press the space bar again or Escape to close.",
+   "where": "floating window over the Finder",
+   "tools": [
+    {
+     "say": "preview the selected file",
+     "tool": "ui_key",
+     "args": {
+      "chord": "space"
+     }
+    },
+    {
+     "say": "close the preview",
+     "tool": "ui_key",
+     "args": {
+      "chord": "esc"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "space",
+     "does": "toggle Quick Look on the selected item"
+    }
+   ]
+  },
+  {
+   "id": "stage_manager",
+   "name": "Stage Manager",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "stage manage",
+    "window stack",
+    "recent apps strip",
+    "window groups"
+   ],
+   "what": "Window organiser (macOS 13 and later): the front app is centred, other recent windows are stacked at the left.",
+   "where": "toggle in Control Center",
+   "tools": [
+    {
+     "say": "turn Stage Manager on",
+     "tool": "ui_click",
+     "args": {
+      "x": 1300,
+      "y": 12
+     }
+    },
+    {
+     "say": "open its settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "desktop_dock"
+     }
+    }
+   ]
+  },
+  {
+   "id": "spaces",
+   "name": "Spaces",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "desktops",
+    "virtual desktops",
+    "multiple desktops",
+    "desktop 2",
+    "second desktop",
+    "new desktop",
+    "workspaces",
+    "virtual desktop"
+   ],
+   "what": "Separate desktops (Desktop 1, 2, ...) you swipe between; each holds its own windows and full-screen apps.",
+   "where": "Spaces bar at the top of Mission Control",
+   "tools": [
+    {
+     "say": "go to the next desktop",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+right"
+     }
+    },
+    {
+     "say": "go to desktop 2",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+2"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+left",
+     "does": "previous Space"
+    },
+    {
+     "chord": "ctrl+right",
+     "does": "next Space"
+    },
+    {
+     "chord": "ctrl+1",
+     "does": "Space 1 (turn on in Keyboard Shortcuts)"
+    }
+   ]
+  },
+  {
+   "id": "dock_stack",
+   "name": "Dock folder",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "dock stack",
+    "stack",
+    "stacks",
+    "folder in the dock",
+    "dock folders",
+    "fan",
+    "grid view"
+   ],
+   "what": "A folder kept in the Dock's right section; click it to fan out or grid its files. Downloads and Documents are the usual ones.",
+   "where": "right of the Dock's divider line, before the Trash",
+   "tools": [
+    {
+     "say": "open the Downloads stack",
+     "tool": "file_open",
+     "args": {
+      "path": "~/Downloads"
+     }
+    }
+   ]
+  },
+  {
+   "id": "login_items",
+   "name": "Login items",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "startup apps",
+    "startup items",
+    "apps that open at login",
+    "launch at login",
+    "autostart",
+    "open at login",
+    "startup programs",
+    "boot apps"
+   ],
+   "what": "Apps and helpers that start when you log in; listed in System Settings, General, Login Items & Extensions.",
+   "where": "System Settings, General",
+   "tools": [
+    {
+     "say": "open login items",
+     "tool": "settings_open",
+     "args": {
+      "pane": "login_items"
+     }
+    }
+   ]
+  },
+  {
+   "id": "menu_bar_extras",
+   "name": "Menu bar icons",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "menu extras",
+    "status icons",
+    "status menu",
+    "menu bar extras",
+    "system tray",
+    "tray icons",
+    "notification area",
+    "tray",
+    "menu bar items"
+   ],
+   "what": "Small icons at the right of the menu bar (Wi-Fi, battery, sound, clock, Control Center, app helpers). Click one for its menu; hold Command and drag to rearrange.",
+   "where": "right half of the menu bar",
+   "tools": [
+    {
+     "say": "open Control Center settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "control_center"
+     }
+    }
+   ]
+  },
+  {
+   "id": "force_quit",
+   "name": "Force Quit",
+   "kind": "action",
+   "core": false,
+   "synonyms": [
+    "force close",
+    "kill an app",
+    "frozen app",
+    "app not responding",
+    "unresponsive app",
+    "force exit"
+   ],
+   "what": "Window listing running apps with a Force Quit button, for an app that has frozen. Asks for confirmation.",
+   "where": "Apple menu, or the shortcut",
+   "tools": [
+    {
+     "say": "force quit Safari",
+     "tool": "app_quit",
+     "args": {
+      "app": "Safari",
+      "force": true
+     }
+    },
+    {
+     "say": "open Force Quit",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+option+esc"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+option+esc",
+     "does": "Force Quit window"
+    }
+   ]
+  },
+  {
+   "id": "activity_monitor",
+   "name": "Activity Monitor",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "task manager",
+    "process list",
+    "cpu usage",
+    "memory usage",
+    "system monitor",
+    "performance monitor"
+   ],
+   "what": "App showing running processes and their CPU, memory, energy and network use (the Mac's Task Manager).",
+   "where": "Utilities folder; find it with Spotlight",
+   "tools": [
+    {
+     "say": "open Activity Monitor",
+     "tool": "app_open",
+     "args": {
+      "app": "Activity Monitor"
+     }
+    }
+   ],
+   "fast": {
+    "names": [
+     "task manager",
+     "system monitor",
+     "process list"
+    ],
+    "calls": [
+     {
+      "tool": "app_open",
+      "args": {
+       "app": "Activity Monitor"
+      }
+     }
+    ]
+   },
+   "app": "Activity Monitor"
+  },
+  {
+   "id": "screenshot",
+   "name": "Screenshot",
+   "kind": "action",
+   "core": false,
+   "synonyms": [
+    "screen shot",
+    "screen capture",
+    "snip",
+    "snipping tool",
+    "screen grab",
+    "capture the screen",
+    "print screen",
+    "prtscn",
+    "screen snip"
+   ],
+   "what": "Save a picture of the screen, a window or a region; files go to the Desktop by default.",
+   "where": "shortcut or the Screenshot app",
+   "tools": [
+    {
+     "say": "take a screenshot",
+     "tool": "system_screenshot",
+     "args": {
+      "target": "screen"
+     }
+    },
+    {
+     "say": "screenshot this window",
+     "tool": "system_screenshot",
+     "args": {
+      "target": "window"
+     }
+    },
+    {
+     "say": "pick a region",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+shift+4"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+shift+3",
+     "does": "whole screen"
+    },
+    {
+     "chord": "cmd+shift+4",
+     "does": "drag a region"
+    },
+    {
+     "chord": "cmd+shift+5",
+     "does": "screenshot toolbar and recording"
+    }
+   ]
+  },
+  {
+   "id": "widgets",
+   "name": "Widgets",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "widget",
+    "desktop widgets",
+    "weather widget",
+    "edit widgets"
+   ],
+   "what": "Small live panels (weather, calendar, notes); live in Notification Center and, from macOS 14, on the desktop.",
+   "where": "Notification Center or the desktop",
+   "tools": [
+    {
+     "say": "open notification settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "notifications"
+     }
+    }
+   ]
+  },
+  {
+   "id": "hot_corners",
+   "name": "Hot Corners",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "hot corner",
+    "screen corners",
+    "corner actions"
+   ],
+   "what": "Screen corners that trigger an action (Mission Control, Desktop, Lock Screen) when the pointer rests there.",
+   "where": "set in Desktop & Dock settings",
+   "tools": [
+    {
+     "say": "open hot corner settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "desktop_dock"
+     }
+    }
+   ]
+  },
+  {
+   "id": "emoji_picker",
+   "name": "Emoji and symbols",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "emoji picker",
+    "emoji keyboard",
+    "emojis",
+    "character viewer",
+    "symbols",
+    "emoticons",
+    "emoji panel"
+   ],
+   "what": "Picker for emoji and symbols; inserts into the focused text field.",
+   "where": "pops up at the text cursor",
+   "tools": [
+    {
+     "say": "open the emoji picker",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+cmd+space"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+cmd+space",
+     "does": "emoji and symbols"
+    }
+   ],
+   "fast": {
+    "names": [
+     "emoji picker",
+     "emoji keyboard",
+     "emoji panel",
+     "emojis"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "ctrl+cmd+space"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "window_tiling",
+   "name": "Window tiling",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "snap",
+    "snap layouts",
+    "split view",
+    "tile windows",
+    "half screen",
+    "side by side",
+    "snap windows",
+    "window snapping",
+    "tile left",
+    "tile right"
+   ],
+   "what": "Put two windows side by side (macOS 15 and later: hover the green button or use the Window menu, Move & Resize; older: hold the green button for Split View).",
+   "where": "green window button",
+   "tools": [
+    {
+     "say": "tile this window left",
+     "tool": "ui_key",
+     "args": {
+      "chord": "fn+ctrl+left"
+     }
+    },
+    {
+     "say": "tile it right",
+     "tool": "ui_key",
+     "args": {
+      "chord": "fn+ctrl+right"
+     }
+    },
+    {
+     "say": "move it to the other display",
+     "tool": "window_move_to_display",
+     "args": {
+      "display": "next"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "fn+ctrl+left",
+     "does": "tile left half"
+    },
+    {
+     "chord": "fn+ctrl+right",
+     "does": "tile right half"
+    },
+    {
+     "chord": "fn+ctrl+f",
+     "does": "fill the screen"
+    }
+   ]
+  },
+  {
+   "id": "siri",
+   "name": "Siri",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "hey siri",
+    "voice assistant",
+    "siri assistant",
+    "siri ai",
+    "assistant"
+   ],
+   "what": "Apple's voice assistant; on macOS 26 and later also the Siri AI app.",
+   "where": "Siri icon in the menu bar, or hold Command and Space",
+   "tools": [
+    {
+     "say": "open Siri settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "siri"
+     }
+    },
+    {
+     "say": "ask Siri",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+space",
+      "hold_ms": 1000
+     }
+    }
+   ]
+  },
+  {
+   "id": "lock_screen",
+   "name": "Lock Screen",
+   "kind": "action",
+   "core": false,
+   "synonyms": [
+    "lock the mac",
+    "lock my screen",
+    "lock screen",
+    "login screen",
+    "sign in screen",
+    "screen lock"
+   ],
+   "what": "Locks the Mac so a password or Touch ID is needed. Asks for confirmation.",
+   "where": "Apple menu, or the shortcut",
+   "tools": [
+    {
+     "say": "lock the screen",
+     "tool": "system_lock",
+     "args": {}
+    },
+    {
+     "say": "lock screen settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "lock_screen"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+cmd+q",
+     "does": "lock screen"
+    }
+   ]
+  },
+  {
+   "id": "sleep_shutdown",
+   "name": "Sleep, restart, shut down",
+   "kind": "action",
+   "core": false,
+   "synonyms": [
+    "sleep",
+    "go to sleep",
+    "restart",
+    "reboot",
+    "shut down",
+    "shutdown",
+    "power off",
+    "log out",
+    "sign out"
+   ],
+   "what": "Sleep and lock have tools; restart, shut down and log out are chosen from the Apple menu (always ask first).",
+   "where": "Apple menu",
+   "tools": [
+    {
+     "say": "put it to sleep",
+     "tool": "system_sleep",
+     "args": {}
+    },
+    {
+     "say": "restart",
+     "tool": "ui_click",
+     "args": {
+      "x": 14,
+      "y": 12
+     }
+    }
+   ]
+  },
+  {
+   "id": "dark_mode",
+   "name": "Dark mode",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "dark theme",
+    "light mode",
+    "night theme",
+    "appearance",
+    "dark appearance",
+    "light theme"
+   ],
+   "what": "System appearance, light or dark.",
+   "where": "System Settings, Appearance",
+   "tools": [
+    {
+     "say": "turn on dark mode",
+     "tool": "display_set_dark_mode",
+     "args": {
+      "enabled": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "night_shift",
+   "name": "Night Shift",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "night light",
+    "blue light filter",
+    "warm screen",
+    "true tone",
+    "eye comfort"
+   ],
+   "what": "Warms the display colours at night.",
+   "where": "System Settings, Displays",
+   "tools": [
+    {
+     "say": "turn night shift on",
+     "tool": "display_set_night_light",
+     "args": {
+      "enabled": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "focus_mode",
+   "name": "Focus",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "do not disturb",
+    "dnd",
+    "focus mode",
+    "silent mode",
+    "quiet mode",
+    "mute notifications",
+    "work focus",
+    "sleep focus"
+   ],
+   "what": "Modes that silence notifications (Do Not Disturb, Work, Sleep).",
+   "where": "Control Center, Focus tile",
+   "tools": [
+    {
+     "say": "turn on do not disturb",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "do_not_disturb",
+      "enabled": true
+     }
+    },
+    {
+     "say": "open Focus settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "focus"
+     }
+    }
+   ]
+  },
+  {
+   "id": "wifi_bt",
+   "name": "Wi-Fi and Bluetooth",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "wifi",
+    "wi fi",
+    "wireless",
+    "internet connection",
+    "bluetooth",
+    "airplane mode",
+    "flight mode"
+   ],
+   "what": "Radios; also in Control Center. Airplane mode has no Mac switch but the tool toggles both radios (asks first).",
+   "where": "Control Center, menu bar",
+   "tools": [
+    {
+     "say": "turn Wi-Fi on",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "wifi",
+      "enabled": true
+     }
+    },
+    {
+     "say": "turn Bluetooth off",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "bluetooth",
+      "enabled": false
+     }
+    },
+    {
+     "say": "is Wi-Fi on",
+     "tool": "system_get_toggle",
+     "args": {
+      "feature": "wifi"
+     }
+    }
+   ]
+  },
+  {
+   "id": "volume_brightness",
+   "name": "Volume and brightness",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "sound level",
+    "loudness",
+    "mute",
+    "speaker volume",
+    "screen brightness",
+    "dim the screen"
+   ],
+   "what": "Output volume and display brightness; keyboard keys and Control Center sliders.",
+   "where": "Control Center, function keys",
+   "tools": [
+    {
+     "say": "volume down 20",
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": -20
+     }
+    },
+    {
+     "say": "brightness to 50",
+     "tool": "display_set_brightness",
+     "args": {
+      "percent": 50
+     }
+    },
+    {
+     "say": "mute",
+     "tool": "audio_mute",
+     "args": {
+      "muted": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "camera_app",
+   "name": "Photo Booth",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "camera",
+    "webcam app",
+    "selfie camera",
+    "photo booth"
+   ],
+   "what": "The Mac's camera app (Photo Booth).",
+   "where": "Applications folder",
+   "tools": [
+    {
+     "say": "open the camera",
+     "tool": "camera_open",
+     "args": {}
+    }
+   ],
+   "app": "Photo Booth"
+  },
+  {
+   "id": "text_field_search",
+   "name": "Search field",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "search bar",
+    "search box",
+    "search field",
+    "find box",
+    "searchbox",
+    "magnifying glass box"
+   ],
+   "what": "Text box with a magnifier icon inside an app or browser; click it, type the query, press Return. Not the same as Spotlight.",
+   "where": "toolbar or sidebar top of an app",
+   "tools": [
+    {
+     "say": "search for cats in this app",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+f"
+     }
+    },
+    {
+     "say": "type the query",
+     "tool": "ui_type",
+     "args": {
+      "text": "cats"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+f",
+     "does": "find in the app or page"
+    }
+   ]
+  },
+  {
+   "id": "address_bar",
+   "name": "Address bar",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "url bar",
+    "url box",
+    "location bar",
+    "web address box",
+    "link bar",
+    "omnibox",
+    "smart search field"
+   ],
+   "what": "Browser field showing the page address; typing a website or a search there loads it.",
+   "where": "top centre of a browser window",
+   "tools": [
+    {
+     "say": "go to a site",
+     "tool": "browser_open_url",
+     "args": {
+      "url": "https://example.com"
+     }
+    },
+    {
+     "say": "focus the address bar",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+l"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+l",
+     "does": "select the address bar"
+    }
+   ]
+  },
+  {
+   "id": "message_field",
+   "name": "Message box",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "message bar",
+    "chat box",
+    "text box",
+    "compose box",
+    "type a message box",
+    "reply box",
+    "chat input"
+   ],
+   "what": "Text field at the bottom of a chat window where the message is typed; Return sends it.",
+   "where": "bottom of a chat window",
+   "tools": [
+    {
+     "say": "click the message box",
+     "tool": "ui_click",
+     "args": {
+      "ref": "message field"
+     }
+    },
+    {
+     "say": "type hello",
+     "tool": "ui_type",
+     "args": {
+      "text": "hello"
+     }
+    }
+   ]
+  },
+  {
+   "id": "context_menu",
+   "name": "Context menu",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "right click menu",
+    "right-click menu",
+    "popup menu",
+    "shortcut menu",
+    "secondary click",
+    "right click"
+   ],
+   "what": "Menu from a right click (or Control-click, or a two-finger tap on the trackpad) with actions for the thing under the pointer.",
+   "where": "at the pointer",
+   "tools": [
+    {
+     "say": "right click here",
+     "tool": "ui_click",
+     "args": {
+      "x": 400,
+      "y": 300,
+      "button": "right"
+     }
+    }
+   ]
+  },
+  {
+   "id": "dialog_sheet",
+   "name": "Dialog",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "alert",
+    "popup",
+    "pop up",
+    "sheet",
+    "prompt",
+    "confirmation box",
+    "dialog box",
+    "permission popup",
+    "allow button"
+   ],
+   "what": "Small window asking a question; Return presses the default (highlighted) button, Escape cancels. A sheet slides from a window's title bar.",
+   "where": "centre of the screen or hanging from a window",
+   "tools": [
+    {
+     "say": "press the default button",
+     "tool": "ui_key",
+     "args": {
+      "chord": "return"
+     }
+    },
+    {
+     "say": "cancel it",
+     "tool": "ui_key",
+     "args": {
+      "chord": "esc"
+     }
+    }
+   ]
+  },
+  {
+   "id": "tabs_browser",
+   "name": "Browser tabs",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "tab bar",
+    "tab strip",
+    "row of tabs"
+   ],
+   "what": "Row of page titles at the top of a browser window; each is one page.",
+   "where": "top of a browser window",
+   "tools": [
+    {
+     "say": "close this tab",
+     "tool": "browser_tab_close",
+     "args": {
+      "browser": "Safari"
+     }
+    },
+    {
+     "say": "new tab",
+     "tool": "browser_tab_new",
+     "args": {
+      "browser": "Safari"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+t",
+     "does": "new tab"
+    },
+    {
+     "chord": "cmd+w",
+     "does": "close tab"
+    },
+    {
+     "chord": "cmd+shift+t",
+     "does": "reopen closed tab"
+    }
+   ]
+  },
+  {
+   "id": "title_bar",
+   "name": "Title bar",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "titlebar",
+    "window title",
+    "top of the window",
+    "window header"
+   ],
+   "what": "Strip at the top of a window with its name and the window buttons; drag it to move the window; double-click zooms it.",
+   "where": "top of a window",
+   "tools": [
+    {
+     "say": "move the window",
+     "tool": "ui_drag",
+     "args": {
+      "from_x": 600,
+      "from_y": 40,
+      "to_x": 400,
+      "to_y": 200
+     }
+    }
+   ]
+  },
+  {
+   "id": "scroll_bar",
+   "name": "Scroll bar",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "scrollbar",
+    "scroll bars",
+    "slider on the side"
+   ],
+   "what": "Thin bar at a window's right or bottom edge that appears while scrolling; use ui_scroll instead of dragging it.",
+   "where": "right or bottom edge of a scrollable area",
+   "tools": [
+    {
+     "say": "scroll down",
+     "tool": "ui_scroll",
+     "args": {
+      "dy": 5
+     }
+    }
+   ]
+  },
+  {
+   "id": "toolbar",
+   "name": "Toolbar",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "tool bar",
+    "button row",
+    "toolbar buttons",
+    "ribbon"
+   ],
+   "what": "Row of buttons under the title bar (back, forward, share, search).",
+   "where": "top of an app window",
+   "tools": [
+    {
+     "say": "click the share button",
+     "tool": "ui_click",
+     "args": {
+      "ref": "Share"
+     }
+    }
+   ]
+  },
+  {
+   "id": "clipboard",
+   "name": "Clipboard",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "copy and paste",
+    "copy paste",
+    "pasteboard",
+    "clipboard history"
+   ],
+   "what": "Where copied text lives; macOS keeps one item (Spotlight shows history from macOS 26).",
+   "where": "invisible",
+   "tools": [
+    {
+     "say": "copy",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+c"
+     }
+    },
+    {
+     "say": "paste",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+v"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+c",
+     "does": "copy"
+    },
+    {
+     "chord": "cmd+x",
+     "does": "cut"
+    },
+    {
+     "chord": "cmd+v",
+     "does": "paste"
+    },
+    {
+     "chord": "cmd+z",
+     "does": "undo"
+    },
+    {
+     "chord": "cmd+shift+z",
+     "does": "redo"
+    },
+    {
+     "chord": "cmd+a",
+     "does": "select all"
+    }
+   ]
+  },
+  {
+   "id": "shortcuts_system",
+   "name": "System shortcuts",
+   "kind": "key",
+   "core": false,
+   "synonyms": [
+    "keyboard shortcut",
+    "keyboard shortcuts",
+    "hotkey",
+    "hot key",
+    "shortcut keys",
+    "key combination"
+   ],
+   "what": "Common Mac shortcuts (Command is cmd, Option is option).",
+   "where": "keyboard",
+   "tools": [
+    {
+     "say": "press a shortcut",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+shift+4"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+space",
+     "does": "Spotlight"
+    },
+    {
+     "chord": "cmd+tab",
+     "does": "switch app"
+    },
+    {
+     "chord": "cmd+q",
+     "does": "quit app"
+    },
+    {
+     "chord": "cmd+w",
+     "does": "close window"
+    },
+    {
+     "chord": "cmd+h",
+     "does": "hide app"
+    },
+    {
+     "chord": "cmd+option+h",
+     "does": "hide others"
+    },
+    {
+     "chord": "cmd+m",
+     "does": "minimize"
+    },
+    {
+     "chord": "cmd+,",
+     "does": "app settings"
+    },
+    {
+     "chord": "cmd+option+esc",
+     "does": "force quit"
+    },
+    {
+     "chord": "ctrl+cmd+q",
+     "does": "lock"
+    },
+    {
+     "chord": "ctrl+cmd+f",
+     "does": "full screen"
+    },
+    {
+     "chord": "cmd+shift+3",
+     "does": "screenshot"
+    },
+    {
+     "chord": "ctrl+up",
+     "does": "Mission Control"
+    }
+   ]
+  },
+  {
+   "id": "shortcuts_finder",
+   "name": "Finder shortcuts",
+   "kind": "key",
+   "core": false,
+   "synonyms": [
+    "finder shortcuts",
+    "file shortcuts",
+    "go to folder",
+    "new folder",
+    "hidden files",
+    "show hidden files",
+    "rename a file"
+   ],
+   "what": "Shortcuts inside Finder.",
+   "where": "Finder window",
+   "tools": [
+    {
+     "say": "make a new folder",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+shift+n"
+     }
+    },
+    {
+     "say": "show hidden files",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+shift+."
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+shift+n",
+     "does": "new folder"
+    },
+    {
+     "chord": "cmd+shift+g",
+     "does": "go to folder"
+    },
+    {
+     "chord": "cmd+shift+.",
+     "does": "show or hide hidden files"
+    },
+    {
+     "chord": "return",
+     "does": "rename selected item"
+    },
+    {
+     "chord": "cmd+up",
+     "does": "enclosing folder"
+    },
+    {
+     "chord": "cmd+i",
+     "does": "Get Info"
+    },
+    {
+     "chord": "cmd+delete",
+     "does": "move to Trash"
+    }
+   ]
+  },
+  {
+   "id": "shortcuts_text",
+   "name": "Text shortcuts",
+   "kind": "key",
+   "core": false,
+   "synonyms": [
+    "select all",
+    "undo",
+    "redo",
+    "find in page",
+    "go to start of line",
+    "word processor shortcuts",
+    "bold",
+    "italic"
+   ],
+   "what": "Editing shortcuts.",
+   "where": "keyboard",
+   "tools": [
+    {
+     "say": "undo",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+z"
+     }
+    },
+    {
+     "say": "select all",
+     "tool": "ui_key",
+     "args": {
+      "chord": "cmd+a"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "cmd+z",
+     "does": "undo"
+    },
+    {
+     "chord": "cmd+a",
+     "does": "select all"
+    },
+    {
+     "chord": "cmd+f",
+     "does": "find"
+    },
+    {
+     "chord": "cmd+s",
+     "does": "save"
+    },
+    {
+     "chord": "cmd+p",
+     "does": "print"
+    },
+    {
+     "chord": "cmd+b",
+     "does": "bold"
+    },
+    {
+     "chord": "cmd+i",
+     "does": "italic"
+    },
+    {
+     "chord": "cmd+left",
+     "does": "start of line"
+    },
+    {
+     "chord": "cmd+right",
+     "does": "end of line"
+    },
+    {
+     "chord": "option+left",
+     "does": "previous word"
+    }
+   ]
+  },
+  {
+   "id": "pane.wifi",
+   "name": "Wi-Fi",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "wifi",
+    "wi fi",
+    "wireless",
+    "wlan",
+    "internet"
+   ],
+   "what": "Wi-Fi networks.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open wi-fi settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "wifi"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.bluetooth",
+   "name": "Bluetooth",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "blue tooth",
+    "bluetooth devices"
+   ],
+   "what": "Bluetooth devices.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open bluetooth settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "bluetooth"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.network",
+   "name": "Network",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "ethernet",
+    "vpn",
+    "proxy",
+    "dns"
+   ],
+   "what": "Network connections, VPN.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open network settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "network"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.displays",
+   "name": "Displays",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "display",
+    "screen resolution",
+    "resolution",
+    "monitor",
+    "external display",
+    "second screen",
+    "mirroring",
+    "screen mirroring",
+    "refresh rate"
+   ],
+   "what": "Resolution, arrangement, Night Shift, True Tone.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open displays settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "displays"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.sound",
+   "name": "Sound",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "audio",
+    "sound settings",
+    "output device",
+    "speakers",
+    "microphone input",
+    "input device"
+   ],
+   "what": "Output, input, alert sounds.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open sound settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "sound"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.notifications",
+   "name": "Notifications",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "notification settings",
+    "alerts",
+    "banners settings"
+   ],
+   "what": "Which apps may notify.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open notifications settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "notifications"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.focus",
+   "name": "Focus settings",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "do not disturb settings",
+    "focus settings"
+   ],
+   "what": "Focus modes and schedules.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open focus settings settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "focus"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.battery",
+   "name": "Battery",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "power",
+    "energy",
+    "energy saver",
+    "low power mode",
+    "charging"
+   ],
+   "what": "Battery health and low power mode.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open battery settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "battery"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.keyboard",
+   "name": "Keyboard",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "keyboard settings",
+    "keyboard shortcuts settings",
+    "dictation",
+    "text replacement",
+    "input sources"
+   ],
+   "what": "Key repeat, shortcuts, dictation.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open keyboard settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "keyboard"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.trackpad",
+   "name": "Trackpad",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "touchpad",
+    "track pad",
+    "gestures",
+    "tap to click",
+    "natural scrolling"
+   ],
+   "what": "Gestures and click settings.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open trackpad settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "trackpad"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.mouse",
+   "name": "Mouse",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "mouse settings",
+    "pointer speed",
+    "cursor speed"
+   ],
+   "what": "Tracking speed, secondary click.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open mouse settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "mouse"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.privacy",
+   "name": "Privacy and Security",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "privacy",
+    "security",
+    "privacy settings",
+    "permissions",
+    "app permissions",
+    "filevault",
+    "firewall"
+   ],
+   "what": "App permissions, FileVault, Lockdown.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open privacy and security settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "privacy"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.privacy_camera",
+   "name": "Camera access",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "camera permissions",
+    "camera permission",
+    "camera privacy"
+   ],
+   "what": "Which apps may use the camera.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open camera access settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "privacy_camera"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.privacy_microphone",
+   "name": "Microphone access",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "microphone permissions",
+    "mic access",
+    "microphone privacy"
+   ],
+   "what": "Which apps may use the microphone.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open microphone access settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "privacy_microphone"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.privacy_screen_recording",
+   "name": "Screen recording access",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "screen recording permission",
+    "screen capture permission",
+    "screen and system audio recording"
+   ],
+   "what": "Which apps may record the screen.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open screen recording access settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "privacy_screen_recording"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.accessibility",
+   "name": "Accessibility",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "voiceover",
+    "zoom",
+    "display accessibility",
+    "voice control",
+    "accessibility settings",
+    "assistive"
+   ],
+   "what": "VoiceOver, Zoom, Voice Control.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open accessibility settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "accessibility"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.appearance",
+   "name": "Appearance",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "theme",
+    "accent color",
+    "light or dark",
+    "dark mode settings"
+   ],
+   "what": "Light, dark, accent colour.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open appearance settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "appearance"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.desktop_dock",
+   "name": "Desktop and Dock",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "dock settings",
+    "dock size",
+    "dock position",
+    "stage manager settings",
+    "mission control settings",
+    "hot corners settings",
+    "taskbar settings"
+   ],
+   "what": "Dock size, position, auto-hide, Stage Manager, Mission Control, Hot Corners.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open desktop and dock settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "desktop_dock"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.wallpaper",
+   "name": "Wallpaper",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "background",
+    "desktop picture",
+    "desktop background setting",
+    "screen saver",
+    "screensaver"
+   ],
+   "what": "Wallpaper and screen saver.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open wallpaper settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "wallpaper"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.general",
+   "name": "General",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "general settings",
+    "system settings home",
+    "about",
+    "software update",
+    "storage settings"
+   ],
+   "what": "About, Software Update, Storage, Login Items, Date & Time, Language & Region live under General.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open general settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "general"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.about",
+   "name": "About This Mac",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "about this mac",
+    "mac info",
+    "serial number",
+    "system information",
+    "mac model",
+    "how much memory",
+    "chip info"
+   ],
+   "what": "Model, chip, memory, serial number.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open about this mac settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "about"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.software_update",
+   "name": "Software Update",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "system update",
+    "macos update",
+    "update the mac",
+    "check for updates",
+    "updates",
+    "upgrade macos"
+   ],
+   "what": "macOS updates.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open software update settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "software_update"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.storage",
+   "name": "Storage",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "disk space",
+    "free space",
+    "storage settings",
+    "how much space"
+   ],
+   "what": "Disk usage.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open storage settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "storage"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.users",
+   "name": "Users and Groups",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "users",
+    "accounts",
+    "user accounts",
+    "add a user",
+    "admin account"
+   ],
+   "what": "User accounts.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open users and groups settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "users"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.date_time",
+   "name": "Date and Time",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "date and time",
+    "time zone",
+    "timezone",
+    "clock settings",
+    "set the time",
+    "24 hour clock"
+   ],
+   "what": "Time zone, clock format.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open date and time settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "date_time"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.language_region",
+   "name": "Language and Region",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "language",
+    "region",
+    "languages",
+    "change language",
+    "locale"
+   ],
+   "what": "System language, number formats.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open language and region settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "language_region"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.printers",
+   "name": "Printers and Scanners",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "printer",
+    "printers",
+    "scanner",
+    "add a printer",
+    "printing"
+   ],
+   "what": "Printers and scanners.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open printers and scanners settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "printers"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.lock_screen",
+   "name": "Lock Screen settings",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "screen saver settings",
+    "lock screen options",
+    "require password"
+   ],
+   "what": "Screen saver, display off, password timing.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open lock screen settings settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "lock_screen"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.touch_id",
+   "name": "Touch ID and Password",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "touch id",
+    "fingerprint",
+    "login password",
+    "change password",
+    "password settings"
+   ],
+   "what": "Fingerprints and the login password.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open touch id and password settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "touch_id"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.siri_spotlight",
+   "name": "Siri and Spotlight",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "siri settings",
+    "spotlight settings",
+    "siri and spotlight"
+   ],
+   "what": "Siri options (pane siri) and Spotlight search results (pane spotlight).",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open siri and spotlight settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "siri"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.screen_time",
+   "name": "Screen Time",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "parental controls",
+    "app limits",
+    "downtime",
+    "screen time settings"
+   ],
+   "what": "Usage and limits.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open screen time settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "screen_time"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.sharing",
+   "name": "Sharing",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "file sharing",
+    "screen sharing",
+    "remote login",
+    "computer name",
+    "airdrop and handoff",
+    "handoff"
+   ],
+   "what": "File and screen sharing, computer name.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open sharing settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "sharing"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.internet_accounts",
+   "name": "Internet Accounts",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "email accounts",
+    "add an account",
+    "google account",
+    "icloud mail account"
+   ],
+   "what": "Mail, calendar, contacts accounts.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open internet accounts settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "internet_accounts"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.apple_id",
+   "name": "Apple Account",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "apple id",
+    "apple account",
+    "icloud settings",
+    "my account"
+   ],
+   "what": "Apple Account, iCloud, Media & Purchases.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open apple account settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "apple_id"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.time_machine",
+   "name": "Time Machine",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "backup",
+    "backups",
+    "back up the mac",
+    "restore from backup"
+   ],
+   "what": "Backups.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open time machine settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "time_machine"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.control_center",
+   "name": "Control Center settings",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "menu bar settings",
+    "menu bar items",
+    "show in menu bar",
+    "battery percentage"
+   ],
+   "what": "Which items show in the menu bar and Control Center.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open control center settings settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "control_center"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.vpn",
+   "name": "VPN",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "virtual private network",
+    "vpn settings"
+   ],
+   "what": "VPN connections.",
+   "where": "System Settings sidebar",
+   "tools": [
+    {
+     "say": "open vpn settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "vpn"
+     }
+    }
+   ]
+  }
+ ]
+}

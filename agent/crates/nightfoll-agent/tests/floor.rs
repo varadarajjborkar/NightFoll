@@ -625,3 +625,27 @@ async fn key_chords_quit_and_trash_instant_empty_trash_asks() {
     assert!(r.succeeded(), "{}", r.render());
     assert!(r.floor.is_empty());
 }
+
+#[tokio::test]
+async fn interruptions_beyond_the_resume_budget_stop_the_request() {
+    // The user's rule (2026-12-20): pause, resume up to max_resumes times, then stop.
+    // With a budget of 0 the first interruption already stops; the default of 2 resumes is
+    // covered by user_input_pauses_the_action_then_resumes.
+    let model = MockOpenAi::start().await;
+    plan(&model, vec![("ui_click", json!({"x": 10, "y": 10}))]);
+    let mock = MockExecutor::new();
+    let a = agent(mock.clone(), &model, Answer::No, |c| {
+        c.safety.floor.input_yield.enabled = true;
+        c.safety.floor.input_yield.retry_ms = 20;
+        c.safety.floor.input_yield.max_wait_ms = 2000;
+        c.safety.floor.input_yield.max_resumes = 0;
+    })
+    .await;
+    let src = Arc::new(ScriptedInput::new());
+    src.set_idle(Some(5));
+    a.input_tracker().set_source(src);
+    let r = say(&a, "press the button under the cursor for me").await;
+    assert_eq!(r.route, Route::Refused, "{}", r.render());
+    assert!(r.message.contains("took over"), "{}", r.message);
+    assert!(mock.state().gestures.is_empty());
+}

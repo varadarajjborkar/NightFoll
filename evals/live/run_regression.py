@@ -1,0 +1,84 @@
+"""Score the live NightFoll stack on demo_regression.jsonl.
+
+Each case runs as its own request (`nightfoll-agent --mock --yes --json run`), so the mock executor
+is used and nothing touches the machine; the planner and grounder are the real model hosts from the
+agent config. A case passes when the route or first tool is one of `expect` and every key in `args`
+matches the first call with that tool ("*x*" means contains x, case-insensitive). With
+"anywhere": true the expected tool may be at any step of the plan. Usage:
+  python3 -I evals/live/run_regression.py [--agent PATH] [--out results.jsonl]
+"""
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+
+
+def match(want, got):
+    if isinstance(want, str) and want.startswith("*") and want.endswith("*"):
+        return isinstance(got, str) and want[1:-1].lower() in got.lower()
+    return want == got
+
+
+def outcome(rep):
+    route = rep.get("route")
+    calls = rep.get("calls") or []
+    if route == "ignored":
+        return "ignored", calls
+    if route in ("reply", "error", "refused", "cancelled") and not calls:
+        return route, calls
+    return (calls[0]["tool"] if calls else route), calls
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--agent", default=str(ROOT / "agent/target/release/nightfoll-agent"))
+    ap.add_argument("--cases", default=str(HERE / "demo_regression.jsonl"))
+    ap.add_argument("--out", default="")
+    a = ap.parse_args()
+    rows = [json.loads(line) for line in open(a.cases) if line.strip()]
+    passed, results = 0, []
+    for c in rows:
+        p = subprocess.run([a.agent, "--mock", "--yes", "--json", "run", "--text", c["text"]],
+                           capture_output=True, text=True, timeout=120)
+        rep = {}
+        for line in p.stdout.splitlines():
+            try:
+                rep = json.loads(line)
+            except ValueError:
+                continue
+        got, calls = outcome(rep)
+        ok = got in c["expect"]
+        # "anywhere": a multi-step plan passes when an expected tool appears at any step
+        # ("focus Chrome, open reddit in Chrome, quit Safari" is right in any order).
+        if not ok and c.get("anywhere"):
+            ok = any(x["tool"] in c["expect"] for x in calls)
+        if ok and c["args"]:
+            first = next((x for x in calls if x["tool"] in c["expect"]), None)
+            ok = first is not None and all(match(v, first["args"].get(k)) for k, v in c["args"].items())
+        passed += ok
+        r = {"source": c["source"], "text": c["text"], "ok": ok, "got": got,
+             "calls": [(x["tool"], x["args"]) for x in calls], "reply": rep.get("reply"),
+             "ms": round(rep.get("total_ms", 0))}
+        results.append(r)
+        mark = "PASS" if ok else "FAIL"
+        print(f"{mark} {got:<26} {c['text'][:60]}" + ("" if ok else f"  calls={r['calls']} reply={r['reply']}"))
+    by = {}
+    for r in results:
+        by.setdefault(r["source"], [0, 0])
+        by[r["source"]][0] += r["ok"]
+        by[r["source"]][1] += 1
+    print(f"\n{passed}/{len(rows)} passed; " + ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in by.items()))
+    if a.out:
+        with open(a.out, "w") as f:
+            for r in results:
+                f.write(json.dumps(r) + "\n")
+    return 0 if passed == len(rows) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

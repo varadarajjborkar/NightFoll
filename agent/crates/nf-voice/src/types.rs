@@ -22,6 +22,9 @@ pub struct Transcript {
     pub endpoint_wait_ms: u64,
     /// Mean token probability in 0..1 when the decoder reports it (finals), else None.
     pub confidence: Option<f32>,
+    /// Word timings of finals when the decoder reports them (milliseconds from the start of the
+    /// decoded audio), else empty.
+    pub words: Vec<crate::stt::WordSpan>,
     /// When the transcript was produced.
     pub emitted_at: Instant,
 }

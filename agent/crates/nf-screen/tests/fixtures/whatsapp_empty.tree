@@ -1,0 +1,13 @@
+e1 Window "WhatsApp" @100,40,1280,800
+ e2 Button "New chat" @120,60,32,32  # toolbar_button
+ e3 Button "Menu" @160,60,32,32  # toolbar_button
+ e4 TextField "Search or start a new chat" @120,110,300,36  # search_field
+ e5 Button "Unread" @120,160,70,28
+ e6 Button "Groups" @200,160,70,28
+ e7 Row "Vaibhav Naudiyal | see you at 5 | 10:02" @100,200,320,72  # chat_row
+ e8 Row "Priya Sharma | Photo | 9:40 AM" @100,272,320,72  # chat_row
+ e9 Row "Mum | Call me when you land | Yesterday" @100,344,320,72  # chat_row
+ e10 Row "Rahul Verma | ok na | Yesterday" @100,416,320,72  # chat_row
+ e11 Row "Anita Desai | Sent the invoice | Mon" @100,488,320,72  # chat_row
+ e12 Row "Office Group | Karthik: lunch at 1? | Sun" @100,560,320,72  # chat_row
+ e13 StaticText "Select a chat to start messaging" @700,400,300,24

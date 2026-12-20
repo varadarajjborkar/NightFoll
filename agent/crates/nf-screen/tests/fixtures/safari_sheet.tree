@@ -1,0 +1,7 @@
+e1 Window "Safari" @40,40,1300,820
+ e2 Button "Back" @200,52,28,28  # toolbar_button
+ e3 TextField "Search or enter website name" @420,52,500,30
+ e4 Sheet @400,300,520,260
+  e5 StaticText "Allow this website to use your location?" @420,330,480,28
+  e6 Button "Don't Allow" @640,500,120,30  # dialog_button
+  e7 Button "Allow" @780,500,120,30  # dialog_button

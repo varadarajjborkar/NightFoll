@@ -3,7 +3,8 @@ use crate::context::{build_user_message, system_prompt, PlanContext};
 use crate::error::PlannerError;
 use crate::inline::parse_inline_tool_calls;
 use crate::tools::ToolSet;
-use nf_core_types::{ToolCall, ToolOutcome};
+use nf_core_types::{Platform, ToolCall, ToolOutcome};
+use nf_osterms::OsTerms;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Instant;
@@ -59,7 +60,11 @@ pub struct Planner {
     tools: Arc<ToolSet>,
     repair_retries: u32,
     prompt_version: u32,
+    os: Option<&'static OsTerms>,
 }
+
+/// Longest extra `os terms:` section added to a request, in characters (about 250 tokens).
+const OS_LOOKUP_CHARS: usize = 900;
 
 impl Planner {
     /// Create a planner offering `tools`.
@@ -69,6 +74,24 @@ impl Planner {
             tools,
             repair_retries,
             prompt_version: 3,
+            os: None,
+        }
+    }
+
+    /// Add the `[os]` section of `platform` to the system prompt (the always-on terms, byte
+    /// identical between requests so the server keeps it cached) and let each request carry
+    /// an `os terms:` line for terms the request names that the section does not cover.
+    pub fn with_os_knowledge(mut self, platform: Platform) -> Self {
+        self.os = Some(OsTerms::embedded(platform));
+        self
+    }
+
+    /// The system prompt this planner sends.
+    pub fn system_text(&self) -> String {
+        let base = system_prompt(self.prompt_version);
+        match self.os {
+            Some(os) => format!("{base}\n\n{}", os.core_block()),
+            None => base.to_string(),
         }
     }
 
@@ -143,9 +166,23 @@ impl Planner {
     }
 
     fn initial_messages(&self, req: &PlanRequest<'_>) -> Vec<Value> {
+        let user = match self
+            .os
+            .and_then(|os| os.lookup(req.transcript, OS_LOOKUP_CHARS))
+        {
+            Some(extra) => {
+                let mut ctx = req.context.clone();
+                ctx.context_block = Some(match ctx.context_block.take() {
+                    Some(b) if !b.trim().is_empty() => format!("{}\n{extra}", b.trim_end()),
+                    _ => extra,
+                });
+                build_user_message(&ctx, req.transcript)
+            }
+            None => build_user_message(req.context, req.transcript),
+        };
         let mut m = vec![
-            json!({"role": "system", "content": system_prompt(self.prompt_version)}),
-            json!({"role": "user", "content": build_user_message(req.context, req.transcript)}),
+            json!({"role": "system", "content": self.system_text()}),
+            json!({"role": "user", "content": user}),
         ];
         if !req.prior.is_empty() {
             let calls: Vec<Value> = req
@@ -331,6 +368,40 @@ mod tests {
             .contains("not run because"));
         assert!(m[2]["content"].as_str().unwrap().contains("bad"));
         assert_eq!(m[2]["tool_call_id"], "call_1");
+    }
+
+    #[test]
+    fn os_knowledge_is_off_by_default_and_adds_a_cacheable_section() {
+        let p = planner(PlannerConfig::default());
+        let ctx = PlanContext::new(Platform::MacOs);
+        let req = PlanRequest {
+            transcript: "open the garbage",
+            context: &ctx,
+            prior: &[],
+        };
+        let off = p.initial_messages(&req);
+        assert_eq!(off[0]["content"], system_prompt(3));
+        assert!(!off[1]["content"].as_str().unwrap().contains("os terms:"));
+        let on = planner(PlannerConfig::default()).with_os_knowledge(Platform::MacOs);
+        let m = on.initial_messages(&req);
+        let sys = m[0]["content"].as_str().unwrap();
+        assert!(sys.starts_with(system_prompt(3)) && sys.contains("[os] macOS"));
+        // the system text never depends on the request
+        let other = PlanRequest {
+            transcript: "what is two plus two",
+            ..req
+        };
+        assert_eq!(on.initial_messages(&other)[0]["content"], m[0]["content"]);
+        // a name the section does not show comes as a lookup line in the user message
+        let user = m[1]["content"].as_str().unwrap();
+        assert!(
+            user.contains("os terms:\n- \"garbage\" means Trash."),
+            "{user}"
+        );
+        assert!(!on.initial_messages(&other)[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("os terms:"));
     }
 
     #[test]

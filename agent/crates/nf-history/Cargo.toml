@@ -1,0 +1,22 @@
+[package]
+name = "nf-history"
+description = "On-device event diary, episode segmentation and the gated trail and baton blocks for NightFoll"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nf-config.workspace = true
+nf-context.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

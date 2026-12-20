@@ -32,10 +32,12 @@ nf-screen.workspace = true
 nf-context.workspace = true
 nf-core-types.workspace = true
 nf-fastpath.workspace = true
+nf-history.workspace = true
 nf-grounder.workspace = true
 nf-input.workspace = true
 nf-mcp.workspace = true
 nf-planner.workspace = true
+nf-osterms.workspace = true
 nf-safety.workspace = true
 nf-telemetry.workspace = true
 nf-testkit = { workspace = true, optional = true }
@@ -48,6 +50,7 @@ tracing.workspace = true
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 nf-testkit.workspace = true
+tempfile = "3"
 
 [lints]
 workspace = true

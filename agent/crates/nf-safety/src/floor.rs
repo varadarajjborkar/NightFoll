@@ -1421,7 +1421,7 @@ mod tests {
             Verdict::WaitForUser(r) => assert_eq!(r.code, codes::USER_ACTIVE),
             v => panic!("{v:?}"),
         }
-        match g.check(&c, &idle(100), t, Duration::from_millis(1500)) {
+        match g.check(&c, &idle(100), t, Duration::from_millis(8000)) {
             Verdict::Refuse(r) => assert_eq!(r.code, codes::USER_ACTIVE),
             v => panic!("{v:?}"),
         }

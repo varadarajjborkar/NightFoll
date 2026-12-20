@@ -1,0 +1,9 @@
+e1 Window "Spotify" @60,40,1300,800
+ e2 Button "Home" @100,52,40,32  # toolbar_button
+ e3 TextField "What do you want to play?" @420,50,420,36  # search_field
+ e4 Row "Liked Songs | Playlist" @60,160,260,56  # list_row
+ e5 Row "Road trip | Playlist" @60,216,260,56  # list_row
+ e6 Row "Focus | Playlist" @60,272,260,56  # list_row
+ e7 Row "Kesariya | Arijit Singh" @360,200,960,56  # list_row
+ e8 Row "Apna Bana Le | Arijit Singh" @360,256,960,56  # list_row
+ e9 Button "Play" @660,790,40,40

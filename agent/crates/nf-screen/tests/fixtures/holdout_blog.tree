@@ -1,0 +1,7 @@
+e1 Window "Blog post - Safari" @0,30,1300,860
+ e2 TextField "Search or enter website name" @400,40,500,30
+ e3 StaticText "Why the meeting ran long" @300,160,600,36
+ e4 TextField "Your email" @300,500,400,32
+ e5 Button "Subscribe" @720,500,100,32
+ e6 TextArea "Add a comment" @300,780,700,90  # message_composer
+ e7 Button "Post" @1020,800,80,32  # send_button

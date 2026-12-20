@@ -1,0 +1,13 @@
+e1 Window "Chat | Teams" @0,30,1440,860
+ e2 TextField "Search (Cmd+E)" @500,40,440,32  # search_field
+ e3 Button "New chat" @300,70,32,32  # toolbar_button
+ e4 ListItem "Rahul Verma | Can you join the call | 11:05 AM" @80,130,320,70  # chat_row
+ e5 ListItem "Design sync | Priya: updated the mocks | 10:40 AM" @80,200,320,70  # chat_row
+ e6 ListItem "Anita Desai | thanks | Yesterday" @80,270,320,70  # chat_row
+ e7 StaticText "Rahul Verma" @440,90,300,24
+ e8 ListItem "Rahul Verma | 11:01 AM | Are you free for a quick call?" @440,180,700,64  # message_bubble
+ e9 ListItem "You | 11:03 AM | give me 5 minutes" @440,270,700,64  # message_bubble
+ e10 ListItem "Rahul Verma | 11:05 AM | Can you join the call" @440,360,700,64  # message_bubble
+ e11 Button "Format" @450,780,30,30
+ e12 Edit "Type a new message" @490,770,840,50  # message_composer
+ e13 Button "Send" @1340,778,32,32  # send_button

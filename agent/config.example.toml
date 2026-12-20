@@ -60,7 +60,8 @@ dedup = true                 # drop an identical click or hotkey repeated in the
 enabled = false
 quiet_ms = 700
 retry_ms = 150
-max_wait_ms = 1500
+max_wait_ms = 8000   # one pause may last this long before the request stops
+max_resumes = 2      # pauses a request resumes from; the next interruption stops it
 
 [safety.floor.emergency_abort]   # double Escape stops the current request; off until the user trial
 enabled = false
@@ -97,3 +98,38 @@ verify_fast = true           # after a fast-path launch, watch for a dialog or c
 direct_click = true          # click a named accessibility ref without asking the planner
 vision_fallback = true       # use the grounder when no element matches
 banner_ttl_ms = 10000
+
+# Generic app skills (docs/design/app-skills.md, docs/design/compose-send.md): type into the
+# message or search box, reply to one message, react, send. Typing never sends. An explicit
+# "send ..." request sends after a short countdown when every check passed.
+[compose]
+enabled = true
+auto_send = true             # false: always ask "Send it?" instead of counting down
+auto_send_ms = 2500          # countdown; "stop", double Escape or touching the mouse cancels
+draft_ttl_s = 60             # a later "send it" sends the draft the agent typed for this long
+max_steps = 14
+
+# Long-horizon history (docs/design/context-engine.md): an on-device diary of app, window title,
+# URL, file and request text, grouped into episodes so a task can be resumed hours later. Never
+# stores pixels or typed text. Off until you turn it on.
+[history]
+enabled = false
+# path = "~/nightfoll-data/context/history.db"   # default: <data root>/context/history.db
+retention_days = 30          # episodes (goal, entities, resume state) are deleted after this
+event_days = 7               # raw events are deleted sooner
+done_days = 7
+abandoned_days = 3
+store_url_paths = true       # keep host and path, never the query or fragment
+store_requests = true        # secrets become [hidden] either way
+store_paths = true
+idle_gap_min = 10            # silence that ends an episode
+detour_secs = 180            # a short visit elsewhere that returns is folded back in
+substantial_min = 5          # work after which a suspended episode counts as unfinished
+trail_windows = 3
+trail_requests = 4
+trail_budget_tokens = 600
+baton_budget_tokens = 300
+baton_threshold = 0.5        # score needed to offer an earlier task
+baton_margin = 0.12          # a closer second place makes the agent ask
+# utc_offset_min = 330       # default: ask the operating system
+deny_apps = ["1Password", "Bitwarden", "KeePassXC", "Dashlane", "LastPass", "Keychain Access", "Passwords"]

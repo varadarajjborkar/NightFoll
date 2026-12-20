@@ -1,0 +1,7 @@
+e1 Window "Inbox (14) - Gmail - Google Chrome" @0,30,1440,870
+ e2 Tab "Inbox (14) - Gmail" @84,36,240,32  # tab
+ e3 TextField "Address and search bar" @130,78,900,32
+ e4 TextField "Search mail" @260,120,700,36  # search_field
+ e5 Button "Compose" @20,180,120,48
+ e6 Row "Anita Desai | Quarterly report | 10:30 AM" @260,240,1100,44  # chat_row
+ e7 Row "Rahul Verma | Lunch on Friday? | 9:12 AM" @260,284,1100,44  # chat_row

@@ -1,0 +1,8 @@
+e1 Window "Signal" @200,60,1000,700
+ e2 TextField "Search" @220,80,240,30  # search_field
+ e3 Cell "Priya Sharma | see you | 9:41 AM" @200,130,280,68  # chat_row
+ e4 Cell "Family | Mum: dinner at 8 | 8:02 AM" @200,198,280,68  # chat_row
+ e5 StaticText "Priya Sharma" @520,80,200,24
+ e6 Cell "Message from Priya Sharma, see you, 9:41 AM" @510,200,300,48  # message_bubble
+ e7 Cell "Your message, ok, 9:42 AM, Sent" @850,270,300,48  # message_bubble
+ e8 TextArea "Send a message" @520,690,620,44  # message_composer

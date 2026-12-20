@@ -129,25 +129,8 @@ fn phon(s: &str) -> String {
     }
 }
 
-fn lev(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.iter().enumerate() {
-        let mut cur = vec![i + 1];
-        for (j, cb) in b.iter().enumerate() {
-            let v = (prev[j + 1] + 1)
-                .min(cur[j] + 1)
-                .min(prev[j] + usize::from(ca != cb));
-            cur.push(v);
-        }
-        prev = cur;
-    }
-    prev[b.len()]
-}
-
 fn ratio(a: &str, b: &str) -> f32 {
-    lev(a, b) as f32 / a.chars().count().max(b.chars().count()).max(1) as f32
+    nf_fuzzy::levenshtein(a, b) as f32 / a.chars().count().max(b.chars().count()).max(1) as f32
 }
 
 impl Lexicon {

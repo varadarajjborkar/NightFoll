@@ -3,7 +3,7 @@
 //! commands.
 
 use nf_config::FastPathConfig;
-use nf_core_types::{ContextSnapshot, LastCall, LastTarget, TargetKind, ToolCall};
+use nf_core_types::{ContextSnapshot, LastCall, LastTarget, Platform, TargetKind, ToolCall};
 use nf_fastpath::{AppIndex, Decision, FastPath};
 use serde_json::{json, Value};
 
@@ -186,4 +186,135 @@ fn two_step_site_requests_hand_over() {
     // Single sites still open directly.
     let (_, args) = one("open reddit website", &none);
     assert_eq!(args["url"], "https://reddit.com");
+}
+
+#[test]
+fn trash_and_named_browsers_from_the_second_demo() {
+    // Live demo 2026-12-20, second session.
+    let none = ContextSnapshot::default();
+    if cfg!(target_os = "macos") {
+        for t in [
+            "Yeah, could you open trash?",
+            "open the bin",
+            "could you open bin app",
+            "open recycle bin",
+        ] {
+            let (name, args) = one(t, &none);
+            assert_eq!(name, "file_open", "{t:?}");
+            assert_eq!(args["path"], "~/.Trash", "{t:?}");
+        }
+    }
+    // A site in a named browser keeps the browser.
+    let (name, args) = one("open reddit on chrome", &none);
+    assert_eq!(name, "browser_open_url");
+    assert_eq!(args["browser"], "Google Chrome");
+    assert_eq!(
+        nf_fastpath::browsers_named("go for uh Chrome to find Reddit and close Safari browser"),
+        vec!["Google Chrome".to_string(), "Safari".to_string()]
+    );
+}
+
+#[test]
+fn an_installed_app_wins_unless_the_web_or_a_browser_is_asked_for() {
+    // The user's rule (2026-12-20): rank the installed app first, but "website" or a named
+    // browser means the site.
+    let none = ContextSnapshot::default();
+    let (name, _) = one("open slack", &none);
+    assert_eq!(name, "app_open");
+    let (name, args) = one("open slack in chrome", &none);
+    assert_eq!(name, "browser_open_url", "{args}");
+    assert_eq!(args["browser"], "Google Chrome");
+    assert!(
+        args["url"].as_str().unwrap_or("").contains("slack"),
+        "{args}"
+    );
+    let (name, _) = one("open slack website", &none);
+    assert_eq!(name, "browser_open_url");
+}
+
+fn on(platform: Platform, text: &str) -> Option<Vec<(String, Value)>> {
+    let fp = FastPath::new(&FastPathConfig::default())
+        .with_platform(platform)
+        .with_apps(AppIndex::new(["Safari", "Notes", "Slack"]));
+    match fp.decide(text, &ContextSnapshot::default()) {
+        Decision::Match(m) => Some(m.calls.into_iter().map(|c| (c.name, c.arguments)).collect()),
+        Decision::Defer(_) => None,
+    }
+}
+
+fn first(platform: Platform, text: &str) -> (String, Value) {
+    let mut c = on(platform, text).unwrap_or_else(|| panic!("{platform:?} {text:?} deferred"));
+    assert_eq!(c.len(), 1, "{text:?} gave {c:?}");
+    c.remove(0)
+}
+
+#[test]
+fn os_terms_in_the_fast_path_follow_the_platform() {
+    // The shared OS term sets (spec/os_terms) drive a few fixed openers.
+    let mac = Platform::MacOs;
+    let win = Platform::Windows;
+    for (t, chord) in [
+        ("open spotlight", "cmd+space"),
+        ("open spot light", "cmd+space"),
+        ("open spotligt", "cmd+space"),
+        ("show the emoji picker", "ctrl+cmd+space"),
+    ] {
+        let (n, a) = first(mac, t);
+        assert_eq!(
+            (n.as_str(), a["chord"].as_str()),
+            ("ui_key", Some(chord)),
+            "{t}"
+        );
+    }
+    for (t, chord) in [
+        ("open the start menu", "win"),
+        ("open start", "win"),
+        ("open quick settings", "win+a"),
+        ("open the control centre", "win+a"),
+        ("show task view", "win+tab"),
+        ("open the run box", "win+r"),
+        ("open clipboard history", "win+v"),
+    ] {
+        let (n, a) = first(win, t);
+        assert_eq!(
+            (n.as_str(), a["chord"].as_str()),
+            ("ui_key", Some(chord)),
+            "{t}"
+        );
+    }
+    // "windows explorer" and "task manager" mean this machine's own apps
+    for (p, t, app) in [
+        (mac, "open file explorer", "Finder"),
+        (mac, "open the windows explorer", "Finder"),
+        (mac, "open task manager", "Activity Monitor"),
+        (win, "open finder", "File Explorer"),
+        (win, "open the file manager", "File Explorer"),
+        (win, "open activity monitor", "Task Manager"),
+    ] {
+        let (n, a) = first(p, t);
+        assert_eq!(
+            (n.as_str(), a["app"].as_str()),
+            ("app_open", Some(app)),
+            "{t}"
+        );
+    }
+    // the trash on both platforms, and a Dock folder
+    assert_eq!(first(mac, "open the bin in the dock").1["path"], "~/.Trash");
+    assert_eq!(first(win, "open the bin").1["path"], "recycle bin");
+    assert_eq!(
+        first(win, "show the dustbin on the desktop").1["path"],
+        "recycle bin"
+    );
+    for t in [
+        "show the dock folder downloads",
+        "open the downloads stack in the dock",
+        "show me the downloads folder in my dock",
+    ] {
+        assert_eq!(first(mac, t).1["path"], "~/Downloads", "{t}");
+    }
+    // not terms, not short, or another platform's key: the planner decides
+    assert!(on(mac, "open spotty").is_none());
+    assert!(on(mac, "open the start menu").is_none());
+    assert_eq!(first(win, "open spotlight").1["chord"], "win+s");
+    assert!(on(win, "open the ru").is_none());
 }

@@ -1,0 +1,9 @@
+e1 Window "Zaptalk" @100,40,1200,800
+ e2 TextField "Search people" @120,60,300,34  # search_field
+ e3 Cell "Shreya Srikanthan | see you tomorrow | 9:12 AM" @100,110,320,68  # chat_row
+ e4 Cell "Aishwarya Raghunathan | Sent the deck | 8:40 AM" @100,178,320,68  # chat_row
+ e5 Cell "Karthikeyan Subramanian | ok | Yesterday" @100,246,320,68  # chat_row
+ e6 Cell "Harshvardhan Khandelwal | call me | Yesterday" @100,314,320,68  # chat_row
+ e7 Cell "Rajesh Kumar | thanks | Mon" @100,382,320,68  # chat_row
+ e8 Cell "Rajeev Kumar | done | Sun" @100,450,320,68  # chat_row
+ e9 StaticText "Pick someone to talk to" @700,400,300,24

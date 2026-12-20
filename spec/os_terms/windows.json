@@ -1,0 +1,3372 @@
+{
+ "schema": 1,
+ "platform": "windows",
+ "versions": "Windows 10 (22H2) and Windows 11 (23H2 to 25H2)",
+ "sources": ["Microsoft Support (support.microsoft.com): keyboard shortcuts in Windows, Snap layouts, Quick Settings, Task Manager, File Explorer pages", "pane ids from the Windows executor (exec/win/src/panes.rs)"],
+ "notes": "Written from public Microsoft documentation in our own words. Chords are ui_key chords ('win' alone opens Start). Windows 10 differences are noted per term. 'fast' marks phrases the deterministic fast path may answer without the planner.",
+ "terms": [
+  {
+   "id": "taskbar",
+   "name": "Taskbar",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "dock",
+    "task bar",
+    "launcher bar",
+    "the dock",
+    "app bar",
+    "bottom bar",
+    "icon bar",
+    "bar at the bottom"
+   ],
+   "what": "Bar along the screen edge with Start, Search, Task View, pinned and running app icons, and the system tray at the right. Windows 11 centres the icons; Windows 10 puts Start at the left.",
+   "where": "bottom edge of the screen (Windows 10 can move it to a side or top)",
+   "tools": [
+    {
+     "say": "what is on my taskbar",
+     "tool": "dock_list",
+     "args": {}
+    },
+    {
+     "say": "pin Notepad to the taskbar",
+     "tool": "dock_add",
+     "args": {
+      "app": "Notepad"
+     }
+    },
+    {
+     "say": "unpin Edge from the taskbar",
+     "tool": "dock_remove",
+     "args": {
+      "app": "Edge"
+     }
+    },
+    {
+     "say": "taskbar settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "desktop_dock"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+1",
+     "does": "open or switch to the first pinned app (win+2 second, up to 9)"
+    },
+    {
+     "chord": "win+t",
+     "does": "cycle through taskbar apps"
+    }
+   ],
+   "brief": "Bar along the screen bottom: Start, Search, Task View, pinned and running apps, tray at the right. dock_list, dock_add or dock_remove app pin and unpin; win+1 to win+9 start the nth pinned app."
+  },
+  {
+   "id": "start",
+   "name": "Start menu",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "start",
+    "start button",
+    "launchpad",
+    "start screen",
+    "windows button",
+    "windows logo",
+    "windows key menu",
+    "app launcher",
+    "all apps",
+    "program menu",
+    "start menu"
+   ],
+   "what": "Menu from the Windows logo: pinned apps, All apps list, recommended files (Windows 11) or live tiles (Windows 10), and the power button (Sleep, Shut down, Restart). Typing in it searches.",
+   "where": "taskbar, centre-left in Windows 11, far left in Windows 10",
+   "tools": [
+    {
+     "say": "open the Start menu",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win"
+     }
+    },
+    {
+     "say": "open Notepad",
+     "tool": "app_open",
+     "args": {
+      "app": "Notepad"
+     }
+    },
+    {
+     "say": "put it to sleep",
+     "tool": "system_sleep",
+     "args": {}
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win",
+     "does": "open or close Start"
+    }
+   ],
+   "fast": {
+    "names": [
+     "start menu",
+     "start",
+     "start button",
+     "start menu"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "win"
+      }
+     }
+    ]
+   },
+   "brief": "Windows-logo menu: pinned apps, All apps, power button. ui_key chord=win opens it; app_open launches an app directly."
+  },
+  {
+   "id": "recycle_bin",
+   "name": "Recycle Bin",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "bin",
+    "trash",
+    "dustbin",
+    "trash can",
+    "dust bin",
+    "recycling bin",
+    "rubbish bin",
+    "garbage",
+    "waste bin",
+    "the bin",
+    "bin app"
+   ],
+   "what": "Folder holding deleted files until emptied; usually an icon on the desktop. Restore a file or empty it from its window.",
+   "where": "desktop icon; also in File Explorer's address bar",
+   "tools": [
+    {
+     "say": "open the recycle bin",
+     "tool": "file_open",
+     "args": {
+      "path": "recycle bin"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "delete",
+     "does": "send the selected file to the Recycle Bin"
+    },
+    {
+     "chord": "shift+delete",
+     "does": "delete permanently (asks first)"
+    }
+   ],
+   "brief": "A folder, not an app: file_open path=\"recycle bin\" opens it. delete sends a file there; shift+delete is permanent (asks)."
+  },
+  {
+   "id": "file_explorer",
+   "name": "File Explorer",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "explorer",
+    "finder",
+    "file manager",
+    "windows explorer",
+    "files",
+    "folders window",
+    "this pc window"
+   ],
+   "what": "The file manager: navigation pane (Home, Gallery, OneDrive, Desktop, Downloads, This PC, Network), file list, address bar, search box, command bar (ribbon in Windows 10).",
+   "where": "taskbar folder icon, or win+e",
+   "tools": [
+    {
+     "say": "open File Explorer",
+     "tool": "app_open",
+     "args": {
+      "app": "File Explorer"
+     }
+    },
+    {
+     "say": "open Downloads",
+     "tool": "file_open",
+     "args": {
+      "path": "downloads"
+     }
+    },
+    {
+     "say": "show the file in Explorer",
+     "tool": "file_reveal",
+     "args": {
+      "path": "~/Documents/report.pdf"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+e",
+     "does": "open File Explorer"
+    },
+    {
+     "chord": "ctrl+shift+n",
+     "does": "new folder"
+    },
+    {
+     "chord": "alt+up",
+     "does": "parent folder"
+    },
+    {
+     "chord": "ctrl+l",
+     "does": "address bar"
+    },
+    {
+     "chord": "f2",
+     "does": "rename"
+    }
+   ],
+   "fast": {
+    "names": [
+     "finder",
+     "file manager",
+     "windows explorer",
+     "explorer"
+    ],
+    "calls": [
+     {
+      "tool": "app_open",
+      "args": {
+       "app": "File Explorer"
+      }
+     }
+    ]
+   },
+   "app": "File Explorer",
+   "brief": "Files app (win+e) with navigation pane and address bar (ctrl+l). app_open File Explorer; file_open path; file_reveal path."
+  },
+  {
+   "id": "quick_settings",
+   "name": "Quick Settings",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "control center",
+    "control centre",
+    "action center",
+    "quick settings panel",
+    "quick toggles",
+    "quick actions",
+    "action centre",
+    "switches panel",
+    "settings flyout",
+    "wifi flyout"
+   ],
+   "what": "Panel above the tray with tiles for Wi-Fi, Bluetooth, Airplane mode, Battery saver, Accessibility, Night light, Cast, and sliders for volume and brightness. Windows 10 shows the tiles at the bottom of the Action Center.",
+   "where": "click the network, volume and battery icons at the right of the taskbar, or win+a",
+   "tools": [
+    {
+     "say": "turn Wi-Fi off",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "wifi",
+      "enabled": false
+     }
+    },
+    {
+     "say": "airplane mode on",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "airplane_mode",
+      "enabled": true
+     }
+    },
+    {
+     "say": "open it",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+a"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+a",
+     "does": "Quick Settings (Windows 11) or Action Center (Windows 10)"
+    }
+   ],
+   "fast": {
+    "names": [
+     "quick settings",
+     "quick actions",
+     "control center",
+     "control centre"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "win+a"
+      }
+     }
+    ]
+   },
+   "brief": "Panel from the network, volume and battery icons (win+a): Wi-Fi, Bluetooth, Airplane, Night light, sliders. system_toggle (wifi, bluetooth, airplane_mode, do_not_disturb)."
+  },
+  {
+   "id": "notification_center",
+   "name": "Notification Center",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "notification centre",
+    "notifications panel",
+    "notification panel",
+    "notification tray",
+    "action center notifications",
+    "notifications list",
+    "calendar flyout",
+    "banners",
+    "toasts"
+   ],
+   "what": "Panel with past notifications and a calendar. Windows 11: opens from the date and time. Windows 10: the Action Center icon (speech bubble) shows notifications above the quick tiles.",
+   "where": "right end of the taskbar (clock), or win+n",
+   "tools": [
+    {
+     "say": "open notification settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "notifications"
+     }
+    },
+    {
+     "say": "turn on do not disturb",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "do_not_disturb",
+      "enabled": true
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+n",
+     "does": "notifications and calendar (Windows 11)"
+    }
+   ],
+   "brief": "Clock at the right of the taskbar (win+n): notifications and calendar. Windows 10: the Action Center icon (win+a)."
+  },
+  {
+   "id": "system_tray",
+   "name": "System tray",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "tray",
+    "menu bar extras",
+    "notification area",
+    "taskbar corner",
+    "hidden icons",
+    "overflow arrow",
+    "status icons",
+    "tray icons",
+    "menu extras",
+    "up arrow icons",
+    "corner icons"
+   ],
+   "what": "Icons at the right end of the taskbar: the hidden-icons arrow, apps that run in the background, network, volume, battery, language, and the clock. Click an icon for its menu.",
+   "where": "far right of the taskbar",
+   "tools": [
+    {
+     "say": "show hidden icons",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+b"
+     }
+    },
+    {
+     "say": "click the network icon",
+     "tool": "ui_click",
+     "args": {
+      "ref": "Network"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+b",
+     "does": "focus the tray's hidden-icons arrow"
+    }
+   ],
+   "brief": "Icons at the taskbar's right end: hidden-icons arrow, network, volume, battery, clock. win+b focuses them."
+  },
+  {
+   "id": "task_view",
+   "name": "Task View",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "mission control",
+    "task viewer",
+    "windows overview",
+    "all windows",
+    "all my windows",
+    "expose",
+    "overview",
+    "show all windows",
+    "desktops overview"
+   ],
+   "what": "Overview of every open window with virtual desktops along the bottom; click one to switch.",
+   "where": "taskbar icon of overlapping squares, or win+tab",
+   "tools": [
+    {
+     "say": "show all windows",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+tab"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+tab",
+     "does": "Task View"
+    }
+   ],
+   "fast": {
+    "names": [
+     "task view"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "win+tab"
+      }
+     }
+    ]
+   },
+   "brief": "Overview of windows and virtual desktops: win+tab. win+ctrl+d adds a desktop, win+ctrl+left and right switch."
+  },
+  {
+   "id": "settings_app",
+   "name": "Settings",
+   "kind": "app",
+   "core": true,
+   "synonyms": [
+    "windows settings",
+    "system settings",
+    "preferences",
+    "settings page",
+    "pc settings",
+    "control panel",
+    "settings app",
+    "gear"
+   ],
+   "what": "The app for changing Windows. Pages: System, Bluetooth & devices, Network & internet, Personalization, Apps, Accounts, Time & language, Gaming, Accessibility, Privacy & security, Windows Update (Windows 11; Windows 10 has a similar grid).",
+   "where": "Start menu gear, or win+i",
+   "tools": [
+    {
+     "say": "open Settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "general"
+     }
+    },
+    {
+     "say": "open Bluetooth settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "bluetooth"
+     }
+    },
+    {
+     "say": "open wallpaper settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "background"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+i",
+     "does": "open Settings"
+    }
+   ],
+   "app": "Settings",
+   "brief": "The Settings app (win+i): settings_open pane=<id>."
+  },
+  {
+   "id": "task_manager",
+   "name": "Task Manager",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "task manager app",
+    "taskmgr",
+    "process list",
+    "cpu usage",
+    "memory usage",
+    "activity monitor",
+    "ctrl shift escape"
+   ],
+   "what": "Tool listing running apps and processes with their CPU, memory, disk and network use; End task closes a stuck app. Tabs: Processes, Performance, App history, Startup apps, Users, Details, Services.",
+   "where": "ctrl+shift+esc, or right-click the Start button",
+   "tools": [
+    {
+     "say": "open Task Manager",
+     "tool": "app_open",
+     "args": {
+      "app": "Task Manager"
+     }
+    },
+    {
+     "say": "force quit Chrome",
+     "tool": "app_quit",
+     "args": {
+      "app": "Chrome",
+      "force": true
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+shift+esc",
+     "does": "open Task Manager"
+    },
+    {
+     "chord": "ctrl+alt+delete",
+     "does": "security screen"
+    }
+   ],
+   "fast": {
+    "names": [
+     "task manager",
+     "activity monitor",
+     "taskmgr"
+    ],
+    "calls": [
+     {
+      "tool": "app_open",
+      "args": {
+       "app": "Task Manager"
+      }
+     }
+    ]
+   },
+   "app": "Task Manager",
+   "brief": "ctrl+shift+esc, or app_open Task Manager; app_quit force=true ends a stuck app."
+  },
+  {
+   "id": "window_buttons",
+   "name": "Window buttons",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "title bar buttons",
+    "minimize maximize close",
+    "close minimize maximize",
+    "window controls",
+    "red x",
+    "x button",
+    "traffic lights",
+    "caption buttons"
+   ],
+   "what": "Three buttons at a window's top right: minimize (dash), maximize or restore (square), close (X). Hovering maximize shows Snap layouts in Windows 11. Closing the last window of some apps leaves them in the tray.",
+   "where": "top right corner of each window",
+   "tools": [
+    {
+     "say": "close this window",
+     "tool": "window_close",
+     "args": {}
+    },
+    {
+     "say": "minimize it",
+     "tool": "window_minimize",
+     "args": {}
+    },
+    {
+     "say": "maximize it",
+     "tool": "window_maximize",
+     "args": {}
+    }
+   ],
+   "keys": [
+    {
+     "chord": "alt+f4",
+     "does": "close the window or app"
+    },
+    {
+     "chord": "win+up",
+     "does": "maximize"
+    },
+    {
+     "chord": "win+down",
+     "does": "restore or minimize"
+    },
+    {
+     "chord": "win+m",
+     "does": "minimize all"
+    }
+   ],
+   "brief": "Minimize, maximize (hover for Snap layouts) and close at a window's top right. alt+f4 closes; window_close, window_minimize, window_maximize."
+  },
+  {
+   "id": "snap_layouts",
+   "name": "Snap layouts",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "snap",
+    "snap assist",
+    "snap windows",
+    "window snapping",
+    "split screen",
+    "split view",
+    "side by side",
+    "tile windows",
+    "half screen",
+    "tile left",
+    "tile right",
+    "snap left",
+    "snap right",
+    "window tiling"
+   ],
+   "what": "Put windows side by side or in a grid. Drag a window to an edge, press win+arrow, or hover the maximize button (Windows 11) and choose a layout.",
+   "where": "maximize button hover, screen edges",
+   "tools": [
+    {
+     "say": "snap it left",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+left"
+     }
+    },
+    {
+     "say": "snap it right",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+right"
+     }
+    },
+    {
+     "say": "layouts menu",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+z"
+     }
+    },
+    {
+     "say": "move to the other monitor",
+     "tool": "window_move_to_display",
+     "args": {
+      "display": "next"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+left",
+     "does": "snap left half"
+    },
+    {
+     "chord": "win+right",
+     "does": "snap right half"
+    },
+    {
+     "chord": "win+z",
+     "does": "Snap layouts (Windows 11)"
+    },
+    {
+     "chord": "win+shift+left",
+     "does": "move to the monitor on the left"
+    }
+   ],
+   "brief": "Windows side by side: win+left, win+right, win+z (layouts). window_move_to_display moves to another monitor."
+  },
+  {
+   "id": "alt_tab",
+   "name": "App switcher",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "alt tab",
+    "app switcher",
+    "application switcher",
+    "task switcher",
+    "switch apps",
+    "cmd tab",
+    "command tab",
+    "switch windows"
+   ],
+   "what": "Overlay of open windows while Alt is held and Tab pressed; releasing picks one.",
+   "where": "centre of the screen",
+   "tools": [
+    {
+     "say": "go back to the last window",
+     "tool": "ui_key",
+     "args": {
+      "chord": "alt+tab"
+     }
+    },
+    {
+     "say": "switch to Chrome",
+     "tool": "app_focus",
+     "args": {
+      "app": "Chrome"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "alt+tab",
+     "does": "next window"
+    },
+    {
+     "chord": "alt+shift+tab",
+     "does": "previous window"
+    },
+    {
+     "chord": "ctrl+alt+tab",
+     "does": "switcher that stays open"
+    }
+   ],
+   "brief": "alt+tab switches windows (alt+shift+tab back). app_focus to name an app."
+  },
+  {
+   "id": "desktop",
+   "name": "Desktop",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "desktop screen",
+    "home screen",
+    "desktop icons",
+    "desktop background",
+    "show desktop",
+    "wallpaper area",
+    "desktop folder"
+   ],
+   "what": "The background behind windows with its icons (often This PC and the Recycle Bin); the Desktop folder's files appear there. Show desktop minimises everything.",
+   "where": "whole screen; far right edge of the taskbar peeks it",
+   "tools": [
+    {
+     "say": "show the desktop",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+d"
+     }
+    },
+    {
+     "say": "open the Desktop folder",
+     "tool": "file_open",
+     "args": {
+      "path": "desktop"
+     }
+    },
+    {
+     "say": "change wallpaper",
+     "tool": "settings_open",
+     "args": {
+      "pane": "background"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+d",
+     "does": "show or hide the desktop"
+    }
+   ],
+   "brief": "Background and its icons; win+d shows it; file_open path=desktop."
+  },
+  {
+   "id": "search_box",
+   "name": "Search",
+   "kind": "part",
+   "core": true,
+   "synonyms": [
+    "windows search",
+    "search bar",
+    "taskbar search",
+    "search icon",
+    "spotlight",
+    "spotlight search",
+    "system search",
+    "find an app"
+   ],
+   "what": "Search for apps, files, settings and the web from the taskbar (magnifier icon or box); also what you type in an open Start menu.",
+   "where": "taskbar, next to Start",
+   "tools": [
+    {
+     "say": "find the file budget",
+     "tool": "file_search",
+     "args": {
+      "query": "budget"
+     }
+    },
+    {
+     "say": "open search",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+s"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+s",
+     "does": "open search"
+    }
+   ],
+   "fast": {
+    "names": [
+     "search",
+     "windows search",
+     "taskbar search",
+     "spotlight",
+     "spotlight search",
+     "system search"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "win+s"
+      }
+     }
+    ]
+   },
+   "brief": "Taskbar search (win+s) for apps, files, settings, web; file_search finds files."
+  },
+  {
+   "id": "full_screen",
+   "name": "Full screen",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "fullscreen",
+    "full-screen mode",
+    "enter full screen",
+    "go full screen",
+    "exit full screen",
+    "f11"
+   ],
+   "what": "An app or browser fills the whole screen, hiding its toolbars (taskbar stays unless the app takes over the screen). F11 toggles it in browsers and Explorer; maximize keeps title bar and taskbar.",
+   "where": "F11 or the app's View menu",
+   "tools": [
+    {
+     "say": "go full screen",
+     "tool": "ui_key",
+     "args": {
+      "chord": "f11"
+     }
+    },
+    {
+     "say": "maximize",
+     "tool": "window_maximize",
+     "args": {}
+    }
+   ],
+   "keys": [
+    {
+     "chord": "f11",
+     "does": "toggle full screen"
+    }
+   ]
+  },
+  {
+   "id": "this_pc",
+   "name": "This PC",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "my computer",
+    "drives",
+    "c drive",
+    "local disk",
+    "devices and drives"
+   ],
+   "what": "File Explorer view listing drives and the main folders.",
+   "where": "File Explorer navigation pane, or desktop icon",
+   "tools": [
+    {
+     "say": "open This PC",
+     "tool": "file_open",
+     "args": {
+      "path": "this pc"
+     }
+    }
+   ]
+  },
+  {
+   "id": "quick_access",
+   "name": "Quick access",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "home in explorer",
+    "pinned folders",
+    "recent files",
+    "frequent folders",
+    "favorites",
+    "favourites",
+    "sidebar",
+    "navigation pane",
+    "explorer sidebar",
+    "left pane"
+   ],
+   "what": "File Explorer start page (called Home in Windows 11) with pinned and recent folders; the left navigation pane lists them too.",
+   "where": "top of the File Explorer navigation pane",
+   "tools": [
+    {
+     "say": "open Documents",
+     "tool": "file_open",
+     "args": {
+      "path": "documents"
+     }
+    }
+   ]
+  },
+  {
+   "id": "downloads",
+   "name": "Downloads",
+   "kind": "folder",
+   "core": false,
+   "synonyms": [
+    "downloads folder",
+    "my downloads",
+    "download folder",
+    "dock folder downloads",
+    "downloads stack"
+   ],
+   "what": "Folder C:\\Users\\<you>\\Downloads where browsers save files.",
+   "where": "File Explorer navigation pane",
+   "tools": [
+    {
+     "say": "open Downloads",
+     "tool": "file_open",
+     "args": {
+      "path": "~/Downloads"
+     }
+    }
+   ]
+  },
+  {
+   "id": "documents",
+   "name": "Documents",
+   "kind": "folder",
+   "core": false,
+   "synonyms": [
+    "documents folder",
+    "my documents",
+    "docs folder"
+   ],
+   "what": "User folder Documents.",
+   "where": "File Explorer navigation pane",
+   "tools": [
+    {
+     "say": "open Documents",
+     "tool": "file_open",
+     "args": {
+      "path": "~/Documents"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pictures_folder",
+   "name": "Pictures",
+   "kind": "folder",
+   "core": false,
+   "synonyms": [
+    "pictures folder",
+    "photos folder",
+    "images folder",
+    "screenshots folder"
+   ],
+   "what": "User folder Pictures; screenshots from win+prtsc go to Pictures\\Screenshots.",
+   "where": "File Explorer navigation pane",
+   "tools": [
+    {
+     "say": "open Pictures",
+     "tool": "file_open",
+     "args": {
+      "path": "~/Pictures"
+     }
+    }
+   ]
+  },
+  {
+   "id": "onedrive",
+   "name": "OneDrive",
+   "kind": "folder",
+   "core": false,
+   "synonyms": [
+    "one drive",
+    "microsoft cloud",
+    "cloud folder",
+    "cloud drive",
+    "icloud",
+    "backup folder"
+   ],
+   "what": "Microsoft's cloud storage folder; may back up Desktop, Documents and Pictures.",
+   "where": "File Explorer navigation pane, tray cloud icon",
+   "tools": [
+    {
+     "say": "open OneDrive",
+     "tool": "app_open",
+     "args": {
+      "app": "OneDrive"
+     }
+    }
+   ]
+  },
+  {
+   "id": "virtual_desktops",
+   "name": "Virtual desktops",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "desktops",
+    "spaces",
+    "multiple desktops",
+    "desktop 2",
+    "second desktop",
+    "new desktop",
+    "workspaces",
+    "virtual desktop",
+    "switch desktop"
+   ],
+   "what": "Separate desktops, each with its own windows, managed in Task View.",
+   "where": "Task View bar",
+   "tools": [
+    {
+     "say": "new desktop",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+ctrl+d"
+     }
+    },
+    {
+     "say": "next desktop",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+ctrl+right"
+     }
+    },
+    {
+     "say": "close this desktop",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+ctrl+f4"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+ctrl+d",
+     "does": "new desktop"
+    },
+    {
+     "chord": "win+ctrl+left",
+     "does": "previous desktop"
+    },
+    {
+     "chord": "win+ctrl+right",
+     "does": "next desktop"
+    },
+    {
+     "chord": "win+ctrl+f4",
+     "does": "close desktop"
+    }
+   ]
+  },
+  {
+   "id": "power_user_menu",
+   "name": "Quick Link menu",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "power user menu",
+    "win x menu",
+    "start right click",
+    "right click start",
+    "windows x",
+    "advanced start menu"
+   ],
+   "what": "Menu of system tools (Task Manager, Device Manager, Terminal, Settings, Power options, Shut down) from right-clicking Start.",
+   "where": "right-click the Start button, or win+x",
+   "tools": [
+    {
+     "say": "open the power menu",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+x"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+x",
+     "does": "Quick Link menu"
+    }
+   ],
+   "fast": {
+    "names": [
+     "quick link menu",
+     "power user menu",
+     "win x menu"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "win+x"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "run_dialog",
+   "name": "Run dialog",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "run box",
+    "run command",
+    "run window",
+    "run prompt",
+    "open the run"
+   ],
+   "what": "Small box to type a program, folder or address and press Enter.",
+   "where": "centre-left of the screen, win+r",
+   "tools": [
+    {
+     "say": "open Run",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+r"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+r",
+     "does": "Run dialog"
+    }
+   ],
+   "fast": {
+    "names": [
+     "run dialog",
+     "run box",
+     "run window",
+     "run prompt"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "win+r"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "widgets",
+   "name": "Widgets",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "widget",
+    "widgets panel",
+    "news and interests",
+    "news feed",
+    "weather widget",
+    "widget board",
+    "the feed"
+   ],
+   "what": "Panel of weather, news and small apps (Windows 11 opens from the left; Windows 10 'News and interests' sits on the taskbar).",
+   "where": "left edge or left of the taskbar, win+w",
+   "tools": [
+    {
+     "say": "open widgets",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+w"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+w",
+     "does": "widgets"
+    }
+   ]
+  },
+  {
+   "id": "copilot",
+   "name": "Copilot",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "co pilot",
+    "windows copilot",
+    "ai assistant",
+    "copilot key",
+    "assistant",
+    "cortana"
+   ],
+   "what": "Microsoft's AI assistant app on Windows 11; may have its own keyboard key.",
+   "where": "taskbar icon or win+c where installed",
+   "tools": [
+    {
+     "say": "open Copilot",
+     "tool": "app_open",
+     "args": {
+      "app": "Copilot"
+     }
+    }
+   ]
+  },
+  {
+   "id": "clipboard_history",
+   "name": "Clipboard history",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "clipboard",
+    "paste history",
+    "copy history",
+    "copied items",
+    "pasteboard",
+    "copy and paste",
+    "copy paste"
+   ],
+   "what": "List of recently copied items; turn on once in Settings, System, Clipboard.",
+   "where": "pops up at the cursor, win+v",
+   "tools": [
+    {
+     "say": "open clipboard history",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+v"
+     }
+    },
+    {
+     "say": "paste",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+v"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+v",
+     "does": "clipboard history"
+    },
+    {
+     "chord": "ctrl+c",
+     "does": "copy"
+    },
+    {
+     "chord": "ctrl+x",
+     "does": "cut"
+    },
+    {
+     "chord": "ctrl+v",
+     "does": "paste"
+    }
+   ],
+   "fast": {
+    "names": [
+     "clipboard history",
+     "paste history"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "win+v"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "emoji_panel",
+   "name": "Emoji panel",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "emoji picker",
+    "emoji keyboard",
+    "emojis",
+    "symbols",
+    "character picker",
+    "emoticons",
+    "kaomoji"
+   ],
+   "what": "Picker for emoji, GIFs and symbols; inserts into the focused text field.",
+   "where": "pops up at the text cursor, win+period",
+   "tools": [
+    {
+     "say": "open emoji",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+."
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+.",
+     "does": "emoji panel"
+    }
+   ],
+   "fast": {
+    "names": [
+     "emoji picker",
+     "emoji panel",
+     "emoji keyboard",
+     "emojis"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "win+."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "snipping_tool",
+   "name": "Snipping Tool",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "snip",
+    "snip and sketch",
+    "screen snip",
+    "snipping",
+    "screenshot tool",
+    "screen clip",
+    "capture region"
+   ],
+   "what": "Screen capture tool; win+shift+s drags a region to the clipboard.",
+   "where": "Start menu, or the shortcut",
+   "tools": [
+    {
+     "say": "snip the screen",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+shift+s"
+     }
+    },
+    {
+     "say": "open Snipping Tool",
+     "tool": "app_open",
+     "args": {
+      "app": "Snipping Tool"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+shift+s",
+     "does": "snip a region"
+    },
+    {
+     "chord": "prtsc",
+     "does": "Snipping Tool or whole screen"
+    },
+    {
+     "chord": "win+prtsc",
+     "does": "save a whole-screen picture to Pictures\\Screenshots"
+    }
+   ],
+   "app": "Snipping Tool"
+  },
+  {
+   "id": "screenshot",
+   "name": "Screenshot",
+   "kind": "action",
+   "core": false,
+   "synonyms": [
+    "screen shot",
+    "screen capture",
+    "screen grab",
+    "print screen",
+    "prtscn",
+    "capture the screen"
+   ],
+   "what": "Save a picture of the screen or the front window.",
+   "where": "shortcut, Snipping Tool",
+   "tools": [
+    {
+     "say": "take a screenshot",
+     "tool": "system_screenshot",
+     "args": {
+      "target": "screen"
+     }
+    },
+    {
+     "say": "screenshot this window",
+     "tool": "system_screenshot",
+     "args": {
+      "target": "window"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+prtsc",
+     "does": "whole screen to Pictures\\Screenshots"
+    },
+    {
+     "chord": "alt+prtsc",
+     "does": "active window to the clipboard"
+    }
+   ]
+  },
+  {
+   "id": "lock_screen",
+   "name": "Lock screen",
+   "kind": "action",
+   "core": false,
+   "synonyms": [
+    "lock the pc",
+    "lock my screen",
+    "lock screen",
+    "login screen",
+    "sign in screen",
+    "screen lock",
+    "lock the computer"
+   ],
+   "what": "Locks the PC so a password, PIN or Windows Hello is needed. Asks for confirmation.",
+   "where": "Start menu account picture, or win+l",
+   "tools": [
+    {
+     "say": "lock the screen",
+     "tool": "system_lock",
+     "args": {}
+    },
+    {
+     "say": "lock screen settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "lock_screen"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+l",
+     "does": "lock"
+    }
+   ]
+  },
+  {
+   "id": "sleep_shutdown",
+   "name": "Sleep, restart, shut down",
+   "kind": "action",
+   "core": false,
+   "synonyms": [
+    "sleep",
+    "go to sleep",
+    "restart",
+    "reboot",
+    "shut down",
+    "shutdown",
+    "power off",
+    "sign out",
+    "log out",
+    "hibernate"
+   ],
+   "what": "Sleep and lock have tools; restart, shut down and sign out come from Start's power button (always ask first).",
+   "where": "Start menu power button",
+   "tools": [
+    {
+     "say": "put it to sleep",
+     "tool": "system_sleep",
+     "args": {}
+    },
+    {
+     "say": "shut down",
+     "tool": "ui_click",
+     "args": {
+      "ref": "Power"
+     }
+    }
+   ]
+  },
+  {
+   "id": "dark_mode",
+   "name": "Dark mode",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "dark theme",
+    "light mode",
+    "night theme",
+    "dark appearance",
+    "light theme",
+    "app mode"
+   ],
+   "what": "System and app colour mode, light or dark.",
+   "where": "Settings, Personalization, Colors",
+   "tools": [
+    {
+     "say": "turn on dark mode",
+     "tool": "display_set_dark_mode",
+     "args": {
+      "enabled": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "night_light",
+   "name": "Night light",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "night shift",
+    "blue light filter",
+    "warm screen",
+    "eye comfort",
+    "blue light"
+   ],
+   "what": "Warms the display colours at night.",
+   "where": "Quick Settings, Settings, Display",
+   "tools": [
+    {
+     "say": "turn night light on",
+     "tool": "display_set_night_light",
+     "args": {
+      "enabled": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "focus_assist",
+   "name": "Focus and Do not disturb",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "do not disturb",
+    "dnd",
+    "focus assist",
+    "focus mode",
+    "silent mode",
+    "quiet hours",
+    "mute notifications",
+    "quiet mode"
+   ],
+   "what": "Silences notifications (Do not disturb; Focus sessions in Windows 11, Focus assist in Windows 10).",
+   "where": "Notification Center, Quick Settings",
+   "tools": [
+    {
+     "say": "turn on do not disturb",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "do_not_disturb",
+      "enabled": true
+     }
+    },
+    {
+     "say": "open Focus settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "focus"
+     }
+    }
+   ]
+  },
+  {
+   "id": "wifi_bt",
+   "name": "Wi-Fi and Bluetooth",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "wifi",
+    "wi fi",
+    "wireless",
+    "internet connection",
+    "bluetooth",
+    "airplane mode",
+    "flight mode"
+   ],
+   "what": "Radios, switched in Quick Settings.",
+   "where": "Quick Settings",
+   "tools": [
+    {
+     "say": "turn Wi-Fi on",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "wifi",
+      "enabled": true
+     }
+    },
+    {
+     "say": "turn Bluetooth off",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "bluetooth",
+      "enabled": false
+     }
+    },
+    {
+     "say": "is Wi-Fi on",
+     "tool": "system_get_toggle",
+     "args": {
+      "feature": "wifi"
+     }
+    },
+    {
+     "say": "airplane mode on",
+     "tool": "system_toggle",
+     "args": {
+      "feature": "airplane_mode",
+      "enabled": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "volume_brightness",
+   "name": "Volume and brightness",
+   "kind": "setting",
+   "core": false,
+   "synonyms": [
+    "sound level",
+    "loudness",
+    "mute",
+    "speaker volume",
+    "screen brightness",
+    "dim the screen",
+    "volume mixer"
+   ],
+   "what": "Output volume and display brightness; sliders in Quick Settings.",
+   "where": "Quick Settings, function keys",
+   "tools": [
+    {
+     "say": "volume down 20",
+     "tool": "audio_change_volume",
+     "args": {
+      "delta": -20
+     }
+    },
+    {
+     "say": "brightness to 50",
+     "tool": "display_set_brightness",
+     "args": {
+      "percent": 50
+     }
+    },
+    {
+     "say": "mute",
+     "tool": "audio_mute",
+     "args": {
+      "muted": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "startup_apps",
+   "name": "Startup apps",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "login items",
+    "startup items",
+    "apps that open at login",
+    "launch at startup",
+    "autostart",
+    "open at login",
+    "startup programs",
+    "boot apps",
+    "startup folder"
+   ],
+   "what": "Apps that start when you sign in; managed in Settings, Apps, Startup, or Task Manager's Startup tab.",
+   "where": "Settings, Apps",
+   "tools": [
+    {
+     "say": "open startup apps",
+     "tool": "settings_open",
+     "args": {
+      "pane": "startup_apps"
+     }
+    }
+   ]
+  },
+  {
+   "id": "device_manager",
+   "name": "Device Manager",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "device manager",
+    "drivers",
+    "hardware manager",
+    "driver list"
+   ],
+   "what": "Lists hardware and their drivers.",
+   "where": "Quick Link menu, Start search",
+   "tools": [
+    {
+     "say": "open Device Manager",
+     "tool": "app_open",
+     "args": {
+      "app": "Device Manager"
+     }
+    }
+   ]
+  },
+  {
+   "id": "control_panel_classic",
+   "name": "Control Panel",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "control panel",
+    "classic control panel",
+    "old settings",
+    "programs and features",
+    "uninstall programs"
+   ],
+   "what": "Older settings app, still used for some options; most pages moved to Settings.",
+   "where": "Start search 'Control Panel'",
+   "tools": [
+    {
+     "say": "open Control Panel",
+     "tool": "app_open",
+     "args": {
+      "app": "Control Panel"
+     }
+    },
+    {
+     "say": "uninstall an app",
+     "tool": "settings_open",
+     "args": {
+      "pane": "apps"
+     }
+    }
+   ]
+  },
+  {
+   "id": "terminal",
+   "name": "Terminal",
+   "kind": "app",
+   "core": false,
+   "synonyms": [
+    "command prompt",
+    "cmd",
+    "powershell",
+    "windows terminal",
+    "console",
+    "shell",
+    "command line"
+   ],
+   "what": "Command-line apps (Windows Terminal hosts PowerShell and Command Prompt).",
+   "where": "Start search, win+x menu",
+   "tools": [
+    {
+     "say": "open the terminal",
+     "tool": "app_open",
+     "args": {
+      "app": "Terminal"
+     }
+    }
+   ]
+  },
+  {
+   "id": "context_menu",
+   "name": "Context menu",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "right click menu",
+    "right-click menu",
+    "popup menu",
+    "shortcut menu",
+    "secondary click",
+    "right click",
+    "show more options"
+   ],
+   "what": "Menu from a right click with actions for the item under the pointer. Windows 11 shows a short menu; 'Show more options' (or shift+F10) gives the full classic one.",
+   "where": "at the pointer",
+   "tools": [
+    {
+     "say": "right click here",
+     "tool": "ui_click",
+     "args": {
+      "x": 400,
+      "y": 300,
+      "button": "right"
+     }
+    },
+    {
+     "say": "classic menu",
+     "tool": "ui_key",
+     "args": {
+      "chord": "shift+f10"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "shift+f10",
+     "does": "context menu of the selection"
+    }
+   ]
+  },
+  {
+   "id": "text_field_search",
+   "name": "Search field",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "search bar",
+    "search box",
+    "search field",
+    "find box",
+    "searchbox",
+    "magnifying glass box"
+   ],
+   "what": "Text box with a magnifier icon in an app or browser; click it, type, press Enter. Not the taskbar Search.",
+   "where": "toolbar of an app",
+   "tools": [
+    {
+     "say": "search in this app",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+f"
+     }
+    },
+    {
+     "say": "type the query",
+     "tool": "ui_type",
+     "args": {
+      "text": "cats"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+f",
+     "does": "find in the app or page"
+    },
+    {
+     "chord": "ctrl+e",
+     "does": "search box in Explorer"
+    }
+   ]
+  },
+  {
+   "id": "address_bar",
+   "name": "Address bar",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "url bar",
+    "url box",
+    "location bar",
+    "web address box",
+    "link bar",
+    "omnibox",
+    "path bar"
+   ],
+   "what": "Browser field showing the page address (or Explorer's folder path); typing there loads it.",
+   "where": "top centre of a window",
+   "tools": [
+    {
+     "say": "go to a site",
+     "tool": "browser_open_url",
+     "args": {
+      "url": "https://example.com"
+     }
+    },
+    {
+     "say": "focus the address bar",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+l"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+l",
+     "does": "select the address bar"
+    },
+    {
+     "chord": "alt+d",
+     "does": "select the address bar"
+    }
+   ]
+  },
+  {
+   "id": "message_field",
+   "name": "Message box",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "message bar",
+    "chat box",
+    "text box",
+    "compose box",
+    "type a message box",
+    "reply box",
+    "chat input"
+   ],
+   "what": "Text field at the bottom of a chat window where the message is typed; Enter sends it.",
+   "where": "bottom of a chat window",
+   "tools": [
+    {
+     "say": "click the message box",
+     "tool": "ui_click",
+     "args": {
+      "ref": "message field"
+     }
+    },
+    {
+     "say": "type hello",
+     "tool": "ui_type",
+     "args": {
+      "text": "hello"
+     }
+    }
+   ]
+  },
+  {
+   "id": "dialog_box",
+   "name": "Dialog",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "alert",
+    "popup",
+    "pop up",
+    "sheet",
+    "prompt",
+    "confirmation box",
+    "dialog box",
+    "uac prompt",
+    "permission popup",
+    "allow button"
+   ],
+   "what": "Small window asking a question; Enter presses the default button, Esc cancels.",
+   "where": "centre of the screen",
+   "tools": [
+    {
+     "say": "press the default button",
+     "tool": "ui_key",
+     "args": {
+      "chord": "enter"
+     }
+    },
+    {
+     "say": "cancel it",
+     "tool": "ui_key",
+     "args": {
+      "chord": "esc"
+     }
+    }
+   ]
+  },
+  {
+   "id": "tabs_browser",
+   "name": "Browser tabs",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "tab bar",
+    "tab strip",
+    "row of tabs"
+   ],
+   "what": "Row of page titles at the top of a browser window; each is one page.",
+   "where": "top of a browser window",
+   "tools": [
+    {
+     "say": "close this tab",
+     "tool": "browser_tab_close",
+     "args": {
+      "browser": "Chrome"
+     }
+    },
+    {
+     "say": "new tab",
+     "tool": "browser_tab_new",
+     "args": {
+      "browser": "Chrome"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+t",
+     "does": "new tab"
+    },
+    {
+     "chord": "ctrl+w",
+     "does": "close tab"
+    },
+    {
+     "chord": "ctrl+shift+t",
+     "does": "reopen closed tab"
+    },
+    {
+     "chord": "ctrl+tab",
+     "does": "next tab"
+    }
+   ]
+  },
+  {
+   "id": "title_bar",
+   "name": "Title bar",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "titlebar",
+    "window title",
+    "top of the window",
+    "window header"
+   ],
+   "what": "Strip at a window's top with its name and the window buttons; drag it to move the window; double-click maximises.",
+   "where": "top of a window",
+   "tools": [
+    {
+     "say": "move the window",
+     "tool": "ui_drag",
+     "args": {
+      "from_x": 600,
+      "from_y": 20,
+      "to_x": 400,
+      "to_y": 200
+     }
+    }
+   ]
+  },
+  {
+   "id": "scroll_bar",
+   "name": "Scroll bar",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "scrollbar",
+    "scroll bars",
+    "slider on the side"
+   ],
+   "what": "Thin bar at a window's right or bottom edge; use ui_scroll instead of dragging it.",
+   "where": "right or bottom edge of a scrollable area",
+   "tools": [
+    {
+     "say": "scroll down",
+     "tool": "ui_scroll",
+     "args": {
+      "dy": 5
+     }
+    }
+   ]
+  },
+  {
+   "id": "toolbar",
+   "name": "Toolbar",
+   "kind": "widget",
+   "core": false,
+   "synonyms": [
+    "tool bar",
+    "button row",
+    "toolbar buttons",
+    "command bar",
+    "ribbon"
+   ],
+   "what": "Row of buttons under the title bar (back, forward, share, search; the command bar in Explorer).",
+   "where": "top of an app window",
+   "tools": [
+    {
+     "say": "click the share button",
+     "tool": "ui_click",
+     "args": {
+      "ref": "Share"
+     }
+    }
+   ]
+  },
+  {
+   "id": "shortcuts_system",
+   "name": "System shortcuts",
+   "kind": "key",
+   "core": false,
+   "synonyms": [
+    "keyboard shortcut",
+    "keyboard shortcuts",
+    "hotkey",
+    "hot key",
+    "shortcut keys",
+    "key combination",
+    "windows key shortcuts"
+   ],
+   "what": "Common Windows shortcuts (win is the Windows key).",
+   "where": "keyboard",
+   "tools": [
+    {
+     "say": "press a shortcut",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+d"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+d",
+     "does": "show desktop"
+    },
+    {
+     "chord": "win+e",
+     "does": "File Explorer"
+    },
+    {
+     "chord": "win+l",
+     "does": "lock"
+    },
+    {
+     "chord": "win+r",
+     "does": "Run"
+    },
+    {
+     "chord": "win+i",
+     "does": "Settings"
+    },
+    {
+     "chord": "win+a",
+     "does": "Quick Settings"
+    },
+    {
+     "chord": "win+n",
+     "does": "notifications"
+    },
+    {
+     "chord": "win+s",
+     "does": "search"
+    },
+    {
+     "chord": "win+x",
+     "does": "Quick Link menu"
+    },
+    {
+     "chord": "win+v",
+     "does": "clipboard history"
+    },
+    {
+     "chord": "win+tab",
+     "does": "Task View"
+    },
+    {
+     "chord": "alt+tab",
+     "does": "switch window"
+    },
+    {
+     "chord": "alt+f4",
+     "does": "close app"
+    },
+    {
+     "chord": "ctrl+shift+esc",
+     "does": "Task Manager"
+    },
+    {
+     "chord": "win+shift+s",
+     "does": "snip"
+    }
+   ]
+  },
+  {
+   "id": "shortcuts_explorer",
+   "name": "File Explorer shortcuts",
+   "kind": "key",
+   "core": false,
+   "synonyms": [
+    "explorer shortcuts",
+    "file shortcuts",
+    "new folder",
+    "hidden files",
+    "show hidden files",
+    "rename a file",
+    "go up a folder"
+   ],
+   "what": "Shortcuts inside File Explorer.",
+   "where": "Explorer window",
+   "tools": [
+    {
+     "say": "make a new folder",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+shift+n"
+     }
+    },
+    {
+     "say": "rename it",
+     "tool": "ui_key",
+     "args": {
+      "chord": "f2"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+shift+n",
+     "does": "new folder"
+    },
+    {
+     "chord": "f2",
+     "does": "rename"
+    },
+    {
+     "chord": "alt+up",
+     "does": "parent folder"
+    },
+    {
+     "chord": "alt+left",
+     "does": "back"
+    },
+    {
+     "chord": "ctrl+l",
+     "does": "address bar"
+    },
+    {
+     "chord": "alt+enter",
+     "does": "properties"
+    },
+    {
+     "chord": "delete",
+     "does": "to Recycle Bin"
+    },
+    {
+     "chord": "shift+delete",
+     "does": "delete permanently"
+    },
+    {
+     "chord": "f5",
+     "does": "refresh"
+    }
+   ]
+  },
+  {
+   "id": "shortcuts_text",
+   "name": "Text shortcuts",
+   "kind": "key",
+   "core": false,
+   "synonyms": [
+    "select all",
+    "undo",
+    "redo",
+    "find in page",
+    "go to start of line",
+    "bold",
+    "italic",
+    "editing shortcuts"
+   ],
+   "what": "Editing shortcuts.",
+   "where": "keyboard",
+   "tools": [
+    {
+     "say": "undo",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+z"
+     }
+    },
+    {
+     "say": "select all",
+     "tool": "ui_key",
+     "args": {
+      "chord": "ctrl+a"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "ctrl+z",
+     "does": "undo"
+    },
+    {
+     "chord": "ctrl+y",
+     "does": "redo"
+    },
+    {
+     "chord": "ctrl+a",
+     "does": "select all"
+    },
+    {
+     "chord": "ctrl+f",
+     "does": "find"
+    },
+    {
+     "chord": "ctrl+s",
+     "does": "save"
+    },
+    {
+     "chord": "ctrl+p",
+     "does": "print"
+    },
+    {
+     "chord": "ctrl+b",
+     "does": "bold"
+    },
+    {
+     "chord": "ctrl+i",
+     "does": "italic"
+    },
+    {
+     "chord": "home",
+     "does": "start of line"
+    },
+    {
+     "chord": "end",
+     "does": "end of line"
+    },
+    {
+     "chord": "ctrl+left",
+     "does": "previous word"
+    }
+   ]
+  },
+  {
+   "id": "accessibility_tools",
+   "name": "Accessibility tools",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "magnifier",
+    "narrator",
+    "screen reader",
+    "on screen keyboard",
+    "sticky keys",
+    "high contrast",
+    "zoom in the screen",
+    "voice access"
+   ],
+   "what": "Built-in Magnifier (win+plus), Narrator (win+ctrl+enter), On-screen keyboard (win+ctrl+o), Voice access.",
+   "where": "Settings, Accessibility",
+   "tools": [
+    {
+     "say": "open accessibility settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "accessibility"
+     }
+    },
+    {
+     "say": "zoom in",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+="
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+=",
+     "does": "Magnifier on"
+    },
+    {
+     "chord": "win+ctrl+enter",
+     "does": "Narrator"
+    },
+    {
+     "chord": "win+ctrl+o",
+     "does": "On-screen keyboard"
+    }
+   ]
+  },
+  {
+   "id": "project_display",
+   "name": "Project",
+   "kind": "part",
+   "core": false,
+   "synonyms": [
+    "project menu",
+    "projection menu",
+    "second screen",
+    "external display",
+    "projector",
+    "duplicate screen",
+    "extend screen",
+    "mirror display",
+    "display modes",
+    "connect to a monitor"
+   ],
+   "what": "Menu to duplicate, extend or switch displays.",
+   "where": "win+p",
+   "tools": [
+    {
+     "say": "project menu",
+     "tool": "ui_key",
+     "args": {
+      "chord": "win+p"
+     }
+    },
+    {
+     "say": "open display settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "displays"
+     }
+    }
+   ],
+   "keys": [
+    {
+     "chord": "win+p",
+     "does": "Project (display modes)"
+    }
+   ],
+   "fast": {
+    "names": [
+     "project menu",
+     "display modes",
+     "projection menu"
+    ],
+    "calls": [
+     {
+      "tool": "ui_key",
+      "args": {
+       "chord": "win+p"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "pane.wifi",
+   "name": "Wi-Fi",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "wifi",
+    "wi fi",
+    "wireless",
+    "wlan"
+   ],
+   "what": "Wi-Fi networks.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open wi-fi settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "wifi"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.bluetooth",
+   "name": "Bluetooth and devices",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "bluetooth",
+    "blue tooth",
+    "devices",
+    "connected devices",
+    "add a device"
+   ],
+   "what": "Bluetooth, printers, mouse, touchpad.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open bluetooth and devices settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "bluetooth"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.network",
+   "name": "Network and internet",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "network",
+    "ethernet",
+    "vpn",
+    "proxy",
+    "internet",
+    "airplane mode settings",
+    "hotspot",
+    "mobile hotspot"
+   ],
+   "what": "Network status, VPN, hotspot.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open network and internet settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "network"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.displays",
+   "name": "Display",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "displays",
+    "screen resolution",
+    "resolution",
+    "monitor",
+    "external display",
+    "brightness settings",
+    "refresh rate",
+    "scale and layout",
+    "multiple displays"
+   ],
+   "what": "Resolution, scale, brightness, night light.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open display settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "displays"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.sound",
+   "name": "Sound",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "audio",
+    "sound settings",
+    "output device",
+    "speakers",
+    "microphone input",
+    "input device",
+    "volume mixer"
+   ],
+   "what": "Output, input, volume mixer.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open sound settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "sound"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.notifications",
+   "name": "Notifications",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "notification settings",
+    "alerts",
+    "app notifications"
+   ],
+   "what": "Which apps may notify.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open notifications settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "notifications"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.focus",
+   "name": "Focus",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "focus settings",
+    "focus assist settings",
+    "do not disturb settings"
+   ],
+   "what": "Focus sessions.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open focus settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "focus"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.battery",
+   "name": "Power and battery",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "power",
+    "energy",
+    "battery saver",
+    "battery settings",
+    "power mode",
+    "sleep settings",
+    "screen timeout"
+   ],
+   "what": "Battery saver, power mode, sleep timers.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open power and battery settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "battery"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.keyboard",
+   "name": "Typing",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "keyboard",
+    "keyboards",
+    "typing",
+    "text suggestions",
+    "autocorrect",
+    "input method"
+   ],
+   "what": "Typing and text input.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open typing settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "keyboard"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.trackpad",
+   "name": "Touchpad",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "trackpad",
+    "track pad",
+    "touch pad",
+    "gestures",
+    "tap to click",
+    "scroll direction"
+   ],
+   "what": "Touchpad gestures.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open touchpad settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "trackpad"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.mouse",
+   "name": "Mouse",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "mouse settings",
+    "pointer speed",
+    "cursor speed",
+    "mouse pointer",
+    "cursor size"
+   ],
+   "what": "Mouse speed and buttons.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open mouse settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "mouse"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.privacy",
+   "name": "Privacy and security",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "privacy",
+    "security",
+    "permissions",
+    "app permissions",
+    "windows security",
+    "defender"
+   ],
+   "what": "App permissions, Windows Security.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open privacy and security settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "privacy"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.privacy_camera",
+   "name": "Camera privacy",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "camera permissions",
+    "camera access",
+    "webcam privacy"
+   ],
+   "what": "Which apps may use the camera.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open camera privacy settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "privacy_camera"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.privacy_microphone",
+   "name": "Microphone privacy",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "mic access",
+    "microphone permissions",
+    "microphone access"
+   ],
+   "what": "Which apps may use the microphone.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open microphone privacy settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "privacy_microphone"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.privacy_screen_recording",
+   "name": "Screen capture privacy",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "screen capture",
+    "screen recording",
+    "screen recording permission"
+   ],
+   "what": "Which apps may capture the screen.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open screen capture privacy settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "privacy_screen_recording"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.accessibility",
+   "name": "Accessibility",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "ease of access",
+    "accessibility settings",
+    "a11y",
+    "narrator settings",
+    "magnifier settings"
+   ],
+   "what": "Vision, hearing, interaction.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open accessibility settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "accessibility"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.appearance",
+   "name": "Colors",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "colours",
+    "theme",
+    "themes",
+    "personalization",
+    "personalisation",
+    "accent color",
+    "dark mode settings",
+    "light or dark"
+   ],
+   "what": "Light or dark mode, accent colour.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open colors settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "appearance"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.desktop_dock",
+   "name": "Taskbar settings",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "taskbar settings",
+    "taskbar alignment",
+    "taskbar behaviors",
+    "hide the taskbar",
+    "move taskbar",
+    "dock settings",
+    "start settings"
+   ],
+   "what": "Taskbar items, alignment, auto-hide.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open taskbar settings settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "desktop_dock"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.background",
+   "name": "Background",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "wallpaper",
+    "desktop background",
+    "desktop picture",
+    "slideshow",
+    "screen background"
+   ],
+   "what": "Wallpaper.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open background settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "background"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.lock_screen",
+   "name": "Lock screen settings",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "lockscreen",
+    "lock screen options",
+    "screen saver"
+   ],
+   "what": "Lock screen picture and apps.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open lock screen settings settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "lock_screen"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.general",
+   "name": "System and About",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "about",
+    "about this pc",
+    "system",
+    "system info",
+    "system information",
+    "pc specs",
+    "device name",
+    "computer name",
+    "how much ram"
+   ],
+   "what": "Device name, specs, Windows edition.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open system and about settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "general"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.software_update",
+   "name": "Windows Update",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "windows update",
+    "updates",
+    "update",
+    "software updates",
+    "system update",
+    "check for updates",
+    "update windows"
+   ],
+   "what": "Windows updates.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open windows update settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "software_update"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.storage",
+   "name": "Storage",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "disk",
+    "disk space",
+    "storage sense",
+    "free space",
+    "how much space",
+    "clean up disk"
+   ],
+   "what": "Disk usage, Storage Sense.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open storage settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "storage"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.users",
+   "name": "Accounts",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "accounts",
+    "account",
+    "other users",
+    "family",
+    "users and groups",
+    "user accounts",
+    "add a user",
+    "sign in options",
+    "microsoft account"
+   ],
+   "what": "Accounts, family, sign-in.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open accounts settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "users"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.sign_in",
+   "name": "Sign-in options",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "login options",
+    "password",
+    "windows hello",
+    "pin",
+    "change password",
+    "fingerprint",
+    "face sign in"
+   ],
+   "what": "Password, PIN, Windows Hello.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open sign-in options settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "sign_in"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.date_time",
+   "name": "Date and time",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "time and date",
+    "time zone",
+    "timezone",
+    "clock settings",
+    "set the time",
+    "24 hour clock",
+    "date"
+   ],
+   "what": "Time zone, clock format.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open date and time settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "date_time"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.language_region",
+   "name": "Language and region",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "language",
+    "region",
+    "languages",
+    "change language",
+    "locale",
+    "keyboard language"
+   ],
+   "what": "Language, region, keyboards.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open language and region settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "language_region"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.printers",
+   "name": "Printers and scanners",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "printer",
+    "printers",
+    "scanner",
+    "add a printer",
+    "printing"
+   ],
+   "what": "Printers and scanners.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open printers and scanners settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "printers"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.apps",
+   "name": "Installed apps",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "apps and features",
+    "programs",
+    "uninstall",
+    "uninstall a program",
+    "remove an app",
+    "installed programs"
+   ],
+   "what": "List and remove apps.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open installed apps settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "apps"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.default_apps",
+   "name": "Default apps",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "default programs",
+    "default browser",
+    "open with",
+    "file associations"
+   ],
+   "what": "Default app per file type.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open default apps settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "default_apps"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.gaming",
+   "name": "Game Bar and Gaming",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "game bar",
+    "game mode",
+    "games",
+    "xbox game bar",
+    "capture clips"
+   ],
+   "what": "Game Bar, Game Mode.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open game bar and gaming settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "gaming"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.multitasking",
+   "name": "Multitasking",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "snap settings",
+    "snap layouts settings",
+    "virtual desktops settings",
+    "alt tab settings"
+   ],
+   "what": "Snap and desktop options.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open multitasking settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "multitasking"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.clipboard",
+   "name": "Clipboard settings",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "clipboard history settings",
+    "paste history settings"
+   ],
+   "what": "Clipboard history on or off.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open clipboard settings settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "clipboard"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.troubleshoot",
+   "name": "Troubleshoot",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "troubleshooting",
+    "fix problems",
+    "diagnose"
+   ],
+   "what": "Built-in fixers.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open troubleshoot settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "troubleshoot"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.recovery",
+   "name": "Recovery",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "reset pc",
+    "reset this pc",
+    "factory reset",
+    "restore"
+   ],
+   "what": "Reset or recover the PC.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open recovery settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "recovery"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.vpn",
+   "name": "VPN",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "virtual private network",
+    "vpn settings"
+   ],
+   "what": "VPN connections.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open vpn settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "vpn"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.airplane_mode",
+   "name": "Airplane mode",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "airplane",
+    "aeroplane",
+    "flight mode"
+   ],
+   "what": "Airplane mode page.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open airplane mode settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "airplane_mode"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pane.night_light",
+   "name": "Night light settings",
+   "kind": "pane",
+   "core": false,
+   "synonyms": [
+    "night mode",
+    "blue light settings"
+   ],
+   "what": "Night light schedule.",
+   "where": "Settings app",
+   "tools": [
+    {
+     "say": "open night light settings settings",
+     "tool": "settings_open",
+     "args": {
+      "pane": "night_light"
+     }
+    }
+   ]
+  }
+ ]
+}

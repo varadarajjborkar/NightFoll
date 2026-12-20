@@ -1,0 +1,22 @@
+e1 Window "Inbox - 14 messages" @60,40,1360,820
+ e2 Toolbar @60,40,1360,52
+  e3 Button "Get New Mail" @330,52,36,30  # toolbar_button
+  e4 Button "Compose" @374,52,36,30  # toolbar_button
+  e5 Button "Archive" @418,52,36,30  # toolbar_button
+  e6 Button "Trash" @462,52,36,30  # toolbar_button
+  e7 Button "Reply" @506,52,36,30  # menu_reply
+  e8 Button "Reply All" @550,52,36,30  # toolbar_button
+  e9 Button "Forward" @594,52,36,30  # menu_forward
+  e10 SearchField "Search" @1180,52,220,30  # search_field
+ e11 Row "Inbox" @60,120,200,28  # list_row
+ e12 Row "Sent" @60,150,200,28  # list_row
+ e13 Row "Drafts" @60,180,200,28  # list_row
+ e14 Row "Junk" @60,210,200,28  # list_row
+ e15 Row "Trash" @60,240,200,28  # list_row
+ e16 Row "Anita Desai | Quarterly report | 10:30 AM" @270,110,360,84  # chat_row
+ e17 Row "Rahul Verma | Lunch on Friday? | 9:12 AM" @270,194,360,84  # chat_row
+ e18 Row "Acme Billing | Your invoice is ready | Yesterday" @270,278,360,84  # chat_row
+ e19 Row "Priya Sharma | Re: design review | Mon" @270,362,360,84  # chat_row
+ e20 StaticText "Quarterly report" @660,120,400,28
+ e21 StaticText "From Anita Desai, 10:30 AM" @660,150,300,20
+ e22 StaticText "Hi, the quarterly report is attached. Please review by Friday." @660,200,640,60

@@ -1,0 +1,16 @@
+e1 Window "Telegram" @100,40,1280,800
+ e2 Button "Menu" @116,52,28,28  # toolbar_button
+ e3 TextField "Search" @150,50,260,32  # search_field
+ e4 Row "Vaibhav Naudiyal | see you at 5 | 10:02" @100,100,330,64  # chat_row
+ e5 Row "Priya Sharma | ok see you | 9:40" @100,164,330,64  # chat_row
+ e6 Row "Cricket gang | Rahul: who is bowling | Yesterday" @100,228,330,64  # chat_row
+ e7 Row "Saved Messages | boarding pass.pdf | Mon" @100,292,330,64  # chat_row
+ e8 StaticText "Vaibhav Naudiyal" @480,52,300,24
+ e9 StaticText "last seen recently" @480,76,200,16
+ e10 Cell "Are you coming to the match | 9:30" @470,180,420,52  # message_bubble
+ e11 Cell "yes leaving at 5 | 9:31 | Read" @960,250,300,52  # message_bubble
+ e12 Cell "see you at 5 | 10:02" @470,330,300,52  # message_bubble
+ e13 Cell "bring the tickets | 10:03" @470,400,340,52  # message_bubble
+ e14 Button "Attach" @450,780,30,30
+ e15 TextField "Write a message..." @490,776,720,40  # message_composer
+ e16 Button "Send" @1230,778,32,32  # send_button

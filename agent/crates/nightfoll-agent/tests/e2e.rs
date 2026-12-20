@@ -438,6 +438,7 @@ async fn channel_source_drives_the_agent_like_a_voice_crate_would() {
             text: "set the volume to 20".into(),
             confidence: Some(0.95),
             stt_latency_ms: Some(80),
+            words: Vec::new(),
         })
         .await
         .unwrap();

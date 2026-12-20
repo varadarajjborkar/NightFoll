@@ -1,5 +1,11 @@
+mod history;
 mod perception;
+mod repair;
+mod skills;
+use history::HistoryState;
 use perception::{Px, ScreenRoute};
+use skills::Drafts;
+pub use skills::StatusFn;
 
 use crate::context::{self, ContextCache, Rich};
 use crate::machine_ctx::{
@@ -88,7 +94,8 @@ struct Block {
 /// Words that carry no request on their own. "yes" and "no" are not here: they answer questions.
 const FILLERS: &[&str] = &[
     "uh", "uhh", "um", "umm", "hmm", "hm", "mm", "mmm", "mhm", "ah", "oh", "er", "erm", "huh",
-    "okay", "ok", "alright", "right", "so", "well", "like", "you", "know", "yeah",
+    "okay", "ok", "alright", "right", "so", "well", "like", "you", "know", "yeah", "all", "anyway",
+    "anyways", "yep",
 ];
 
 /// True when `text` is only filler words and punctuation ("Uh.", "Um", "You know.", "Mm-hmm").
@@ -162,6 +169,8 @@ pub struct Agent {
     mstate: Mutex<MachineState>,
     scan_real: bool,
     px: Px,
+    history: HistoryState,
+    drafts: Drafts,
 }
 
 #[cfg(feature = "mock")]
@@ -259,6 +268,11 @@ impl Agent {
             cfg.planner.repair_retries,
         )
         .with_prompt_version(cfg.planner.prompt_version);
+        let planner = if cfg.planner.os_knowledge {
+            planner.with_os_knowledge(opts.platform)
+        } else {
+            planner
+        };
         let grounder = Grounder::new(&cfg.grounder).map_err(|e| anyhow!("{e}"))?;
         let scan_real = opts.installed_override.is_none();
         let installed = opts
@@ -293,6 +307,8 @@ impl Agent {
             mstate: Mutex::new(mstate),
             scan_real,
             px: Px::new(has_stream),
+            drafts: Drafts::default(),
+            history: HistoryState::open(&cfg),
             cfg,
             platform: opts.platform,
             catalog,
@@ -720,6 +736,12 @@ impl Agent {
     /// Short answers to a standing offer, and "forget that". `Some(None)`:
     /// the request is complete; `Some(Some(calls))`: run these.
     fn pre_route(&self, tr: &Transcript, rep: &mut RequestReport) -> Option<Option<Vec<ToolCall>>> {
+        if let Some(msg) = self.history.forget(&tr.text, unix_now() as i64) {
+            rep.route = Route::Reply;
+            rep.message = msg;
+            rep.reply = Some(rep.message.clone());
+            return Some(None);
+        }
         if !self.cfg.context.machine {
             return None;
         }
@@ -834,6 +856,7 @@ impl Agent {
             trace.record("stt", Duration::from_millis(ms));
         }
         self.pipeline(&tr, &trace, &cancel, &mut rep, started).await;
+        self.history_record(&tr, &rep);
         self.px.mark_request();
         self.hub.disarm();
         rep.stages = trace.stages();
@@ -905,6 +928,15 @@ impl Agent {
                 }
                 Decision::Defer(why) => {
                     tracing::debug!(?why, "fast path deferred");
+                    // Type, send, reply, react or search inside the app in front: the generic
+                    // skills. An open-only plan runs inside the screen route, after the list.
+                    if let Some(plan) = self.compose_plan(tr) {
+                        if Self::plan_runs_first(&plan)
+                            && self.run_plan(plan, tr, trace, cancel, rep, started).await
+                        {
+                            return;
+                        }
+                    }
                     let sr = self.screen_route(tr, trace, cancel, rep, started).await;
                     if matches!(sr, ScreenRoute::Handled) {
                         return;
@@ -964,6 +996,9 @@ impl Agent {
             .await;
         if rep.route == Route::Cancelled || rep.route == Route::Refused {
             return;
+        }
+        if route == Route::Fast {
+            self.note_typed(&steps);
         }
         // The app is not there: say so and offer the site, no replan.
         if self.cfg.context.machine && !cancel.is_cancelled() {
@@ -1057,6 +1092,27 @@ impl Agent {
         } else {
             None
         };
+        // Long-horizon history: only on the first plan of a request (a replan keeps what the
+        // first one saw), and a question to the user replaces the planner call.
+        let hist = if prior.is_empty() {
+            self.history.observe(&snap, unix_now() as i64);
+            self.history.block(&tr.text, unix_now() as i64)
+        } else {
+            None
+        };
+        if let Some(h) = hist.as_ref() {
+            rep.history = Some(h.info.clone());
+            if let Some(q) = &h.question {
+                rep.route = Route::Reply;
+                rep.message = q.clone();
+                rep.reply = Some(q.clone());
+                return Ok(None);
+            }
+        }
+        let block = match (block, hist.and_then(|h| h.text)) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        };
         let screen = self.px_block(&tr.text, cancel, rep, force_screen).await;
         let block = match (block, screen) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
@@ -1102,7 +1158,13 @@ impl Agent {
                     rep.reply = Some(text);
                     return Ok(None);
                 }
-                Ok(Some(out.calls))
+                let mut calls = out.calls;
+                let filled = repair::fill_browser(&tr.text, &mut calls);
+                if filled > 0 {
+                    tracing::info!(filled, "browser named in the request filled into the plan");
+                    info.repaired = true;
+                }
+                Ok(Some(calls))
             }
             Err(e) => Err(format!("The planner failed: {e}")),
         }
@@ -1268,7 +1330,11 @@ impl Agent {
                         tool: call.name.clone(),
                         args: logged.clone(),
                         ok: Some(outcome.ok),
-                        summary: perception::logged_summary(&call.name, &outcome.summary),
+                        summary: perception::logged_summary(
+                            &call.name,
+                            &outcome.summary,
+                            outcome.ok,
+                        ),
                         error_code: outcome.error.as_ref().map(|e| format!("{:?}", e.code)),
                         dry_run: outcome.dry_run(),
                         ms,
@@ -1426,6 +1492,24 @@ impl Agent {
                 Verdict::WaitForUser(why) => {
                     if !said_wait {
                         said_wait = true;
+                        // Each pause of this request counts. After `max_resumes` pauses that
+                        // ended in a resume, the next interruption means the user took over.
+                        let pauses = rep
+                            .floor
+                            .iter()
+                            .filter(|e| e.action == FloorAction::Waited && e.code == why.code)
+                            .count();
+                        if pauses >= cfg.max_resumes as usize {
+                            let stop = nf_safety::Reason {
+                                code: why.code,
+                                message: format!(
+                                    "you took over the mouse or keyboard {} times, so I stopped",
+                                    pauses + 1
+                                ),
+                            };
+                            self.floor_event(rep, &stop, FloorAction::Refused, &call.name);
+                            return Gate::Refuse(stop);
+                        }
                         self.floor_event(rep, &why, FloorAction::Waited, &call.name);
                     }
                     let step = Duration::from_millis(cfg.retry_ms);
@@ -1574,6 +1658,10 @@ mod tests {
 
     #[test]
     fn filler_only_turns_are_ignored() {
+        // Second demo, 2026-12-20.
+        assert!(is_filler("All right. Uh"));
+        assert!(is_filler("Anyways, um"));
+        assert!(!is_filler("all apps"));
         for t in [
             "Uh",
             "Um",

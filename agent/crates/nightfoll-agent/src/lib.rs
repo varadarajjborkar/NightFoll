@@ -22,13 +22,13 @@ mod machine_ctx;
 mod report;
 mod stdin;
 
-pub use agent::{Agent, AgentOptions, ExecutorChoice};
+pub use agent::{Agent, AgentOptions, ExecutorChoice, StatusFn};
 #[cfg(feature = "mock")]
 pub use bench::run_context_bench;
 pub use bench::{run_bench, run_context_cpu, BenchReport, ContextBench};
 pub use check::{check_agent, check_hosts, probe_host, CheckReport, HostRole, HostStatus};
 pub use report::{
     ContextInfo, ExecutedCall, FloorAction, FloorEvent, PerceptionInfo, PlannerInfo, RequestReport,
-    Route, SnapInfo,
+    Route, SkillInfo, SnapInfo,
 };
 pub use stdin::{StdinConfirmer, StdinSource};

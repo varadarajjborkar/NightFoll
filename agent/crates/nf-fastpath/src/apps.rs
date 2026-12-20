@@ -189,7 +189,7 @@ impl AppIndex {
         // eval as the false-match rate of this tier.
         let sq = squash(&key(spoken));
         let allowed = if fk.chars().count() <= 8 { 1 } else { 2 };
-        if sq.chars().next() != fk.chars().next() || edit_distance(&sq, &fk) > allowed {
+        if sq.chars().next() != fk.chars().next() || nf_fuzzy::levenshtein(&sq, &fk) > allowed {
             return None;
         }
         // Short names are only snapped when the user's word is the name with
@@ -270,7 +270,7 @@ impl AppIndex {
             if !cand.starts_with(first) || cand.chars().count().abs_diff(n) > 1 {
                 continue;
             }
-            if edit_distance(&sq, cand) <= 1 {
+            if nf_fuzzy::levenshtein(&sq, cand) <= 1 {
                 if found.is_some_and(|f| f != cand) {
                     return None;
                 }
@@ -279,24 +279,6 @@ impl AppIndex {
         }
         found.cloned()
     }
-}
-
-fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.iter().enumerate() {
-        let mut cur = vec![i + 1];
-        for (j, cb) in b.iter().enumerate() {
-            cur.push(
-                (prev[j + 1] + 1)
-                    .min(cur[j] + 1)
-                    .min(prev[j] + usize::from(ca != cb)),
-            );
-        }
-        prev = cur;
-    }
-    prev[b.len()]
 }
 
 fn strip_browser_word(s: &str) -> Option<&str> {

@@ -34,6 +34,65 @@ fn browser_name(spoken: &str) -> Option<&'static str> {
     })
 }
 
+/// Browsers the user named in `text`, canonical and in order, without repeats.
+/// Known names count anywhere; "edge", "arc" and "opera" only after "in", "on", "with",
+/// "using", "via" or "for", or before the word "browser", so "on the edge of" is not a browser.
+/// Any other name counts as "<name> browser" after such a word ("in zen browser"), passed as
+/// spoken: the executor resolves it against the installed browsers.
+pub fn browsers_named(text: &str) -> Vec<String> {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static ANY: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(&format!(r"(?i)\b(?:(?P<pre>in|on|with|using|via|for)\s+(?:the\s+)?)?(?P<b>{BROWSERS})\b(?P<post>\s+browser)?"))
+            .expect("browser pattern")
+    });
+    let any = ANY.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\b(?:in|on|with|using|via)\s+(?:the\s+)?(?P<b>[a-z][a-z0-9]{1,20})\s+browser\b",
+        )
+        .expect("any browser pattern")
+    });
+    let mut hits: Vec<(usize, String)> = Vec::new();
+    for c in re.captures_iter(text) {
+        let spoken = c["b"].to_lowercase();
+        let weak = matches!(spoken.as_str(), "edge" | "arc" | "opera");
+        if weak && c.name("pre").is_none() && c.name("post").is_none() {
+            continue;
+        }
+        if let Some(b) = browser_name(&spoken) {
+            hits.push((c.get(0).map_or(0, |m| m.start()), b.to_string()));
+        }
+    }
+    for c in any.captures_iter(text) {
+        let m = c.name("b").expect("group");
+        if browser_name(m.as_str()).is_none()
+            && !matches!(
+                m.as_str().to_lowercase().as_str(),
+                "the" | "default" | "my" | "a" | "other" | "another" | "same" | "web"
+            )
+        {
+            let mut name = m.as_str().to_string();
+            if let Some(f) = name.get_mut(0..1) {
+                f.make_ascii_uppercase();
+            }
+            hits.push((m.start(), name));
+        }
+    }
+    hits.sort_by_key(|h| h.0);
+    let mut out: Vec<String> = Vec::new();
+    for (_, b) in hits {
+        if !out.contains(&b) {
+            out.push(b);
+        }
+    }
+    out
+}
+
+/// The canonical browser for an app name ("Chrome", "google chrome"), if it is one.
+pub fn browser_of_app(app: &str) -> Option<&'static str> {
+    browser_name(app.trim())
+}
+
 fn pct_encode(q: &str) -> String {
     let mut out = String::with_capacity(q.len() + 8);
     for b in q.bytes() {
@@ -67,10 +126,12 @@ pub(crate) fn open_site(spoken: &str, env: &Env<'_>, browser: Option<&str>) -> O
     if env.raw.contains('-') {
         return None;
     }
-    let (name, _) = strip_web_word(spoken);
+    let (name, web) = strip_web_word(spoken);
     let (url, res) = env.res.site(&name, true)?;
-    // An installed or aliased app of that name wins; the app rules handle it.
-    if res.tier != "site_spoken" && env.res.is_app_exactly(&name) {
+    // An installed or aliased app of that name wins; the app rules handle it. Not when the
+    // user asked for the web ("whatsapp website") or named a browser ("whatsapp in chrome"):
+    // then the site is what they want, even with the app installed.
+    if !web && browser.is_none() && res.tier != "site_spoken" && env.res.is_app_exactly(&name) {
         return None;
     }
     // A bare word that is not a spoken address must not be a settings word,

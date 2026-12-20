@@ -1,0 +1,52 @@
+{"source": "demo", "text": "Uh", "expect": ["ignored"], "args": {}}
+{"source": "demo", "text": "Okay.", "expect": ["ignored"], "args": {}}
+{"source": "demo", "text": "You know.", "expect": ["ignored"], "args": {}}
+{"source": "demo", "text": "Uh I just wanted uh Reddit, not subreddit Reddit. Mm-hmm.", "expect": ["browser_open_url", "reply"], "args": {}}
+{"source": "demo", "text": "Uh could you please open uh Chrome for me?", "expect": ["app_open"], "args": {"app": "*chrome*"}}
+{"source": "demo", "text": "Could you please close this chrome for me?", "expect": ["app_quit", "window_close"], "args": {}}
+{"source": "demo", "text": "You didn't close my uh chrome as I asked you to, the Chrome tab.", "expect": ["app_focus", "browser_tab_close"], "args": {}}
+{"source": "demo", "text": "Okay. Uh c uh could you open App Store? Yeah.", "expect": ["app_open"], "args": {"app": "*app store*"}}
+{"source": "demo", "text": "Could you open a settings app?", "expect": ["app_open", "settings_open"], "args": {}}
+{"source": "demo", "text": "Could you close settings app?", "expect": ["app_quit"], "args": {}}
+{"source": "demo", "text": "Uh could you turn down the volume by ten percent?", "expect": ["audio_change_volume"], "args": {"delta": -10}}
+{"source": "demo", "text": "Uh could you increase the volume by twenty percent?", "expect": ["audio_change_volume"], "args": {"delta": 20}}
+{"source": "demo", "text": "Could you reduce the uh brightness by ten percent?", "expect": ["display_change_brightness"], "args": {"delta": -10}}
+{"source": "demo", "text": "Uh could you turn off the Bluetooth?", "expect": ["system_toggle"], "args": {"feature": "bluetooth", "enabled": false}}
+{"source": "demo", "text": "Could you turn on the Bluetooth?", "expect": ["system_toggle"], "args": {"feature": "bluetooth", "enabled": true}}
+{"source": "demo", "text": "Uh c could you turn uh the uh dark mode into light mode?", "expect": ["display_set_dark_mode"], "args": {"enabled": false}}
+{"source": "demo", "text": "Could you open Safari browser and search Reddit website?", "expect": ["app_open", "browser_open_url"], "args": {}}
+{"source": "demo", "text": "Could you open WhatsApp?", "expect": ["app_open"], "args": {"app": "*whatsapp*"}}
+{"source": "new", "text": "Um could you uh mute the sound please", "expect": ["audio_mute"], "args": {"muted": true}}
+{"source": "new", "text": "Uh set the volume to fifty percent", "expect": ["audio_set_volume"], "args": {"percent": 50}}
+{"source": "new", "text": "Could you make the screen a bit brighter?", "expect": ["display_change_brightness", "reply"], "args": {}}
+{"source": "new", "text": "Uh could you set brightness to seventy", "expect": ["display_set_brightness"], "args": {"percent": 70}}
+{"source": "new", "text": "Turn on dark mode please", "expect": ["display_set_dark_mode"], "args": {"enabled": true}}
+{"source": "new", "text": "Could you uh switch off the wifi?", "expect": ["system_toggle"], "args": {"feature": "wifi", "enabled": false}}
+{"source": "new", "text": "Uh could you open Spotify for me? Yeah.", "expect": ["app_open"], "args": {"app": "*spotify*"}}
+{"source": "new", "text": "Could you quit Spotify?", "expect": ["app_quit"], "args": {"app": "*spotify*"}}
+{"source": "new", "text": "Um close this tab", "expect": ["browser_tab_close"], "args": {}}
+{"source": "new", "text": "Could you open a new tab?", "expect": ["browser_tab_new"], "args": {}}
+{"source": "new", "text": "Uh could you go to youtube dot com", "expect": ["browser_open_url"], "args": {"url": "*youtube*"}}
+{"source": "new", "text": "Search YouTube for lofi beats", "expect": ["browser_open_url"], "args": {"url": "*youtube*"}}
+{"source": "new", "text": "Could you uh open Chrome and go to GitHub", "expect": ["app_open", "browser_open_url"], "args": {}}
+{"source": "new", "text": "Um could you hide Slack", "expect": ["app_hide"], "args": {"app": "*slack*"}}
+{"source": "new", "text": "Could you lock the screen?", "expect": ["system_lock"], "args": {}}
+{"source": "new", "text": "Uh minimize this window", "expect": ["window_minimize"], "args": {}}
+{"source": "new", "text": "Could you take a screenshot?", "expect": ["system_screenshot"], "args": {}}
+{"source": "new", "text": "Pause the music", "expect": ["media_play_pause"], "args": {}}
+{"source": "new", "text": "Uh skip this song", "expect": ["media_next"], "args": {}}
+{"source": "new", "text": "Could you open the Downloads folder?", "expect": ["file_open", "file_reveal", "app_open"], "args": {}}
+{"source": "new", "text": "Um could you check for screen mirroring?", "expect": ["reply", "settings_open", "system_get_toggle"], "args": {}}
+{"source": "new", "text": "Mm-hmm.", "expect": ["ignored"], "args": {}}
+{"source": "new", "text": "Um, okay.", "expect": ["ignored"], "args": {}}
+{"source": "new", "text": "Hmm", "expect": ["ignored"], "args": {}}
+{"source": "demo2", "text": "No, I I I asked if you could search Reddit on Chrome for me.", "expect": ["browser_open_url"], "args": {"browser": "*chrome*"}, "anywhere": true}
+{"source": "demo2", "text": "Uh sorry this went to the default browser. I would want you to explicitly go for uh Chrome to find uh Reddit for me and please close Safari browser.", "expect": ["browser_open_url"], "args": {"browser": "*chrome*", "url": "*reddit*"}, "anywhere": true}
+{"source": "demo2", "text": "You didn't search Reddit on Chrome.", "expect": ["browser_open_url"], "args": {"browser": "*chrome*"}, "anywhere": true}
+{"source": "demo2", "text": "Yeah, could you open trash?", "expect": ["file_open"], "args": {"path": "~/.Trash"}}
+{"source": "demo2", "text": "Could you open bin app?", "expect": ["file_open"], "args": {"path": "~/.Trash"}}
+{"source": "demo2", "text": "All right. Uh", "expect": ["ignored"], "args": {}}
+{"source": "demo2", "text": "Anyways, um", "expect": ["ignored"], "args": {}}
+{"source": "demo2", "text": "Could you increase the brightness by six percent?", "expect": ["display_change_brightness"], "args": {"delta": 6}}
+{"source": "new", "text": "open youtube in chrome", "expect": ["browser_open_url"], "args": {"browser": "*chrome*"}}
+{"source": "new", "text": "yeah open the recycle bin", "expect": ["file_open"], "args": {"path": "~/.Trash"}}

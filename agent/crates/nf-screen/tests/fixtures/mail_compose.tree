@@ -1,0 +1,8 @@
+e1 Window "New Message" @300,100,820,700
+ e2 Toolbar @300,100,820,48
+  e3 Button "Send" @320,108,36,30  # send_button
+  e4 Button "Attach" @370,108,36,30  # toolbar_button
+ e5 TextField "To:" @400,170,700,28
+ e6 TextField "Cc:" @400,204,700,28
+ e7 TextField "Subject:" @400,238,700,28
+ e8 TextArea "Message Body" @320,290,780,480  # message_composer

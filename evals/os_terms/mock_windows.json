@@ -1,0 +1,5 @@
+{
+ "running": ["Microsoft Edge", "File Explorer"],
+ "dock": ["File Explorer", "Microsoft Edge", "Notepad", "Google Chrome"],
+ "installed": ["Microsoft Edge", "File Explorer", "Notepad", "Google Chrome", "Slack", "Spotify", "Settings", "Task Manager", "Snipping Tool", "Terminal", "Calculator", "Camera", "OneDrive", "Copilot"]
+}

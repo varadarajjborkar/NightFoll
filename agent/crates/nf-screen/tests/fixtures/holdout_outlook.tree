@@ -1,0 +1,13 @@
+e1 Window "Inbox - Outlook" @0,30,1440,860
+ e2 Toolbar @0,30,1440,48
+  e3 Button "New mail" @20,36,90,32  # toolbar_button
+  e4 Button "Delete" @120,36,70,32  # menu_delete
+  e5 Button "Reply" @200,36,70,32  # menu_reply
+  e6 Button "Forward" @280,36,80,32  # menu_forward
+  e7 SearchField "Search" @900,36,320,32  # search_field
+ e8 TreeItem "Inbox" @0,100,220,28  # list_row
+ e9 TreeItem "Drafts" @0,130,220,28  # list_row
+ e10 TreeItem "Sent Items" @0,160,220,28  # list_row
+ e11 Row "Anita Desai | Quarterly report | 10:30 AM" @230,100,400,84  # chat_row
+ e12 Row "Acme Billing | Invoice 4471 | Mon" @230,184,400,84  # chat_row
+ e13 StaticText "Quarterly report" @660,110,400,28

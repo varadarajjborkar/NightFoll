@@ -26,6 +26,7 @@ pub use error::VoiceError;
 pub use lexicon::Lexicon;
 pub use session::{Session, VoiceEngine};
 pub use source::{TranscriptSource, TranscriptStream};
+pub use stt::WordSpan;
 pub use types::Transcript;
 
 /// Sample rate every component works at.

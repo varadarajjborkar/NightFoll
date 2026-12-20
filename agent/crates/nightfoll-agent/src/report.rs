@@ -12,6 +12,8 @@ pub enum Route {
     Planner,
     /// A named thing on the screen was clicked by accessibility ref or by the vision grounder.
     Screen,
+    /// A generic app skill ran: type into the message or search box, send, reply, react.
+    Skill,
     /// The planner answered with text (a question or "cannot do").
     Reply,
     /// Every call was refused by the safety gate.
@@ -158,6 +160,24 @@ pub struct ContextInfo {
     pub reads: u32,
 }
 
+/// What the long-horizon history added to one request: counts and the decision, never titles
+/// or request text.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct HistoryInfo {
+    /// `nothing`, `inject` or `ask`.
+    pub decision: String,
+    /// Why nothing was added, when that was the decision.
+    pub reason: String,
+    /// Estimated tokens of the trail and baton added to the prompt.
+    pub tokens: usize,
+    /// Characters of the trail.
+    pub trail_chars: usize,
+    /// Characters of the baton card.
+    pub card_chars: usize,
+    /// Time spent, microseconds.
+    pub micros: u64,
+}
+
 /// What screen perception did for one request. Counts, kinds and timings only: never window
 /// titles, labels or pixels.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -182,6 +202,28 @@ pub struct PerceptionInfo {
     pub ms: f64,
     /// `perception_poll` and `ui_tree` calls made.
     pub reads: u32,
+}
+
+/// What an app skill did for one request. Intent, rule, counts and timings only: never the text
+/// that was typed, a name or a message.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SkillInfo {
+    /// `send`, `type`, `send_draft`, `reply`, `react`, `search` or `open`.
+    pub intent: String,
+    /// The frame verb as said.
+    pub verb: String,
+    /// The rule that fixed the intent (`frame_verb`, `trailing_send_pause`, ...).
+    pub why: String,
+    /// Byte range of the content in the transcript.
+    pub span: Option<(usize, usize)>,
+    /// The skills of the plan, in order.
+    pub steps: Vec<String>,
+    /// Moves made (reads of the screen and actions).
+    pub moves: u32,
+    /// What happened at each send: `auto`, `asked_yes`, `asked_no`, `cancelled`, `denied`.
+    pub sends: Vec<String>,
+    /// Why a send was not automatic, when it was not.
+    pub doubts: Vec<String>,
 }
 
 /// Everything about one handled request.
@@ -224,6 +266,10 @@ pub struct RequestReport {
     pub context: Option<ContextInfo>,
     /// Screen perception details; `None` when it did nothing for this request.
     pub perception: Option<PerceptionInfo>,
+    /// Long-horizon history details; `None` when `history.enabled` is off.
+    pub history: Option<HistoryInfo>,
+    /// App skill details; `None` when no skill ran.
+    pub skill: Option<SkillInfo>,
 }
 
 impl RequestReport {
@@ -247,13 +293,17 @@ impl RequestReport {
             planner: None,
             context: None,
             perception: None,
+            history: None,
+            skill: None,
         }
     }
 
     /// Whether every executed call succeeded and nothing was refused.
     pub fn succeeded(&self) -> bool {
-        matches!(self.route, Route::Fast | Route::Planner | Route::Screen)
-            && self.refusals.is_empty()
+        matches!(
+            self.route,
+            Route::Fast | Route::Planner | Route::Screen | Route::Skill
+        ) && self.refusals.is_empty()
             && self.calls.iter().all(|c| c.ok == Some(true))
     }
 
@@ -264,6 +314,7 @@ impl RequestReport {
             Route::Fast => format!("fast path ({})", self.rules.join(", ")),
             Route::Planner => "planner".to_string(),
             Route::Screen => "screen target".to_string(),
+            Route::Skill => "app skill".to_string(),
             Route::Reply => "planner reply".to_string(),
             Route::Ignored => "ignored (filler only)".to_string(),
             Route::Refused => "refused".to_string(),
