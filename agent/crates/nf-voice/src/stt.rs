@@ -9,7 +9,9 @@ use crate::SAMPLE_RATE;
 /// A speech-to-text backend: 16 kHz mono f32 in, text out. Implementations must be cheap to
 /// call repeatedly (the session re-decodes a growing buffer for partials).
 pub trait SttBackend: Send + Sync {
+    /// Transcribe 16 kHz mono samples.
     fn transcribe(&self, samples: &[f32]) -> Decoded;
+    /// Short backend name for logs.
     fn name(&self) -> &str;
 }
 
@@ -18,14 +20,17 @@ pub struct Recognizer {
     inner: OfflineRecognizer,
 }
 
+/// A decoded transcript with its confidence.
 #[derive(Debug, Clone)]
 pub struct Decoded {
+    /// Recognised text.
     pub text: String,
     /// exp(mean token log probability), when the decoder reports it.
     pub confidence: Option<f32>,
 }
 
 impl Recognizer {
+    /// Load the local Parakeet model.
     pub fn new(cfg: &VoiceConfig) -> Result<Self> {
         cfg.models.check()?;
         let m = &cfg.models;
@@ -93,6 +98,7 @@ pub struct HttpBackend {
 }
 
 impl HttpBackend {
+    /// Client for an STT server at `base_url`.
     pub fn new(base_url: &str) -> Result<Self> {
         let agent = ureq::AgentBuilder::new()
             .timeout(std::time::Duration::from_secs(20))

@@ -36,6 +36,7 @@ pub struct VoiceEngine {
 }
 
 impl VoiceEngine {
+    /// Load the models and build an engine.
     pub fn new(cfg: VoiceConfig) -> Result<Self> {
         let rec: Arc<dyn SttBackend> = Arc::new(Recognizer::new(&cfg)?);
         Ok(Self {

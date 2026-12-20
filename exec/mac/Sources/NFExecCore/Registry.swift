@@ -86,9 +86,12 @@ public enum ExecServer {
             capabilities: .init(tools: .init(listChanged: false))
         )
         await server.withMethodHandler(ListTools.self) { _ in
-            .init(tools: registry.listTools())
+            .init(tools: registry.listTools() + PerceptionTools.tools)
         }
         await server.withMethodHandler(CallTool.self) { params in
+            if PerceptionTools.names.contains(params.name) {
+                return await PerceptionTools.call(params)
+            }
             if !Spec.tools.contains(where: { $0.name == params.name }) {
                 throw MCPError.invalidParams("Unknown tool: \(params.name)")
             }

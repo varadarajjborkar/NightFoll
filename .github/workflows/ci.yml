@@ -35,6 +35,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: agent
+      - name: Install ALSA headers (nf-voice microphone capture builds alsa-sys on Linux)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy

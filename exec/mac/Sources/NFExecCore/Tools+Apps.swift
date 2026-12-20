@@ -16,7 +16,7 @@ enum AppControl {
     static func activate(_ info: AppInfo) async throws {
         if let run = AppResolver.runningApp(info) {
             if run.isHidden { run.unhide() }
-            if run.isActive { return }
+            if AppResolver.isActive(run) { return }
         }
         if let url = info.url {
             let cfg = NSWorkspace.OpenConfiguration()
@@ -30,12 +30,12 @@ enum AppControl {
         if let run = AppResolver.runningApp(info) {
             run.activate()
             try? await Task.sleep(nanoseconds: 120_000_000)
-            if run.isActive { return }
+            if AppResolver.isActive(run) { return }
             if AXIsProcessTrusted() {
                 let el = AXUIElementCreateApplication(run.processIdentifier)
                 AXUIElementSetAttributeValue(el, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
                 try? await Task.sleep(nanoseconds: 120_000_000)
-                if run.isActive { return }
+                if AppResolver.isActive(run) { return }
             }
         }
     }
@@ -56,7 +56,7 @@ extension ToolRegistry {
             }
             var pid: pid_t?
             for _ in 0..<50 {
-                if let r = app.bundleID.flatMap({ NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }) { pid = r.processIdentifier; break }
+                if let r = app.bundleID.flatMap({ AppResolver.fresh(bundleID: $0).first }) { pid = r.processIdentifier; break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             var out = app; out.pid = pid
@@ -74,7 +74,7 @@ extension ToolRegistry {
             let ok = force ? run.forceTerminate() : run.terminate()
             if !ok { throw ToolFailure(.failed, "\(app.name) did not accept the quit request") }
             for _ in 0..<40 {
-                if run.isTerminated { return ToolOutput("Quit \(app.name).", ["app": appValue(app), "quit": .bool(true)]) }
+                if !AppResolver.alive(run.processIdentifier) { return ToolOutput("Quit \(app.name).", ["app": appValue(app), "quit": .bool(true)]) }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             return ToolOutput("Asked \(app.name) to quit; it is still open, probably waiting on a dialog.",
@@ -85,7 +85,7 @@ extension ToolRegistry {
             let app = try AppResolver.resolve(try args.requireString("app"), runningOnly: true)
             if args.dry { return args.wouldDo("focus \(app.name)", ["app": appValue(app)]) }
             try await AppControl.activate(app)
-            let front = NSWorkspace.shared.frontmostApplication
+            let front = AppResolver.frontmost()
             let ok = front?.processIdentifier == app.pid
             if !ok { throw ToolFailure(.failed, "\(app.name) did not come to the front") }
             return ToolOutput("Focused \(app.name).", ["app": appValue(app)])
@@ -101,8 +101,8 @@ extension ToolRegistry {
         }
 
         register("app_list_running") { _ in
-            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            let front = AppResolver.frontmost()?.processIdentifier
+            let apps = AppResolver.freshRunning().filter { $0.activationPolicy == .regular }
             let list: [Value] = apps.compactMap { a in
                 guard let n = a.localizedName else { return nil }
                 var o: [String: Value] = [
@@ -112,7 +112,7 @@ extension ToolRegistry {
                 if let b = a.bundleIdentifier { o["bundle_id"] = .string(b) }
                 return .object(o)
             }
-            let frontName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+            let frontName = AppResolver.frontmost()?.localizedName ?? "none"
             return ToolOutput("\(list.count) apps running; \(frontName) is in front.",
                               ["apps": .array(list), "frontmost": .string(frontName)])
         }

@@ -87,7 +87,7 @@ extension ToolRegistry {
     func registerDock() {
         register("dock_list") { _ in
             let items = DockKit.items()
-            let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+            let running = Set(AppResolver.freshRunning().compactMap(\.bundleIdentifier))
             let list: [Value] = items.map { it in
                 var o: [String: Value] = ["name": .string(it.label), "section": .string(it.section == "persistent-apps" ? "apps" : "folders_and_files"), "position": .int(it.index + 1)]
                 if let b = it.bundleID { o["bundle_id"] = .string(b); o["running"] = .bool(running.contains(b)) }

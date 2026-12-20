@@ -139,10 +139,14 @@ fn compound_requests_run_as_one_unit_or_not_at_all() {
 #[test]
 fn instant_commands_follow_the_context() {
     let none = ContextSnapshot::default();
-    assert_eq!(one("zoom in", &none).1, json!({"chord": "cmd+="}));
-    assert_eq!(one("undo", &none).1, json!({"chord": "cmd+z"}));
+    // Chords follow the platform the agent runs on (CI runs this on Linux).
+    let mac = cfg!(target_os = "macos");
+    let m = if mac { "cmd" } else { "ctrl" };
+    assert_eq!(one("zoom in", &none).1, json!({"chord": format!("{m}+=")}));
+    assert_eq!(one("undo", &none).1, json!({"chord": format!("{m}+z")}));
     assert_eq!(one("scroll up 12 lines", &none).1, json!({"dy": -12}));
-    assert_eq!(one("go back", &browser()).1, json!({"chord": "cmd+["}));
+    let back = if mac { "cmd+[" } else { "alt+left" };
+    assert_eq!(one("go back", &browser()).1, json!({"chord": back}));
     assert!(run("go back", &none).is_none());
     let xcode = ContextSnapshot {
         frontmost_app: Some("Xcode".into()),
@@ -159,4 +163,27 @@ fn instant_commands_follow_the_context() {
     assert_eq!(one("again", &scrolled(8)).1, json!({"dy": 5}));
     assert_eq!(one("a little more", &scrolled(8)).1, json!({"dy": 2}));
     assert!(run("again", &scrolled(400)).is_none());
+}
+
+#[test]
+fn two_step_site_requests_hand_over() {
+    // Live demo 2026-12-20: the site rule took a whole clause as a site name and searched for it.
+    let none = ContextSnapshot::default();
+    for t in [
+        "could you open safari browser and search reddit website",
+        "open safari browser and search reddit",
+        "open chrome and then reddit website",
+    ] {
+        if let Some(calls) = run(t, &none) {
+            assert!(
+                !calls
+                    .iter()
+                    .any(|(_, a)| a["url"].as_str().unwrap_or("").contains("duckduckgo")),
+                "{t:?} gave {calls:?}"
+            );
+        }
+    }
+    // Single sites still open directly.
+    let (_, args) = one("open reddit website", &none);
+    assert_eq!(args["url"], "https://reddit.com");
 }

@@ -125,12 +125,26 @@ fn site_search(spoken: &str, env: &Env<'_>, browser: Option<&str>) -> Built {
     )
 }
 
+/// A captured site name that is really several steps: it joins clauses ("and", "then") or names
+/// a browser before more words ("safari browser and search reddit"). Such requests go to the
+/// planner. Site names that contain a verb ("play store", "brave search") stay site names.
+fn is_compound(s: &str) -> bool {
+    let words: Vec<String> = s.split_whitespace().map(str::to_lowercase).collect();
+    words.iter().enumerate().any(|(i, w)| {
+        matches!(w.as_str(), "and" | "then" | "&") || (w == "browser" && i + 1 < words.len())
+    })
+}
+
 fn site_request(c: &Captures<'_>, env: &Env<'_>, clearly_web: bool) -> Built {
     let browser = c.name("b").and_then(|m| browser_name(m.as_str()));
     if c.name("b").is_some() && browser.is_none() {
         return Built::Skip;
     }
     let s = c["s"].trim();
+    if is_compound(s) {
+        // "safari browser and search reddit": two steps, not one site name.
+        return Built::Skip;
+    }
     if let Some(b) = open_site(s, env, browser) {
         return b;
     }

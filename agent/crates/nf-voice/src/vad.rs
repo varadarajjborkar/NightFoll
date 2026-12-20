@@ -9,24 +9,28 @@ use crate::SAMPLE_RATE;
 /// Silero window size in samples (32 ms at 16 kHz).
 pub const WINDOW: usize = 512;
 
+/// Silero voice activity detector over 32 ms windows.
 pub struct Vad {
     det: VoiceActivityDetector,
     carry: Vec<f32>,
 }
 
 impl Vad {
+    /// Load the Silero model with the threshold from `cfg`.
     pub fn new(cfg: &VoiceConfig) -> Result<Self> {
-        let mut c = VadModelConfig::default();
-        c.silero_vad = SileroVadModelConfig {
-            model: Some(cfg.models.silero_vad.to_string_lossy().into_owned()),
-            threshold: cfg.vad_threshold,
-            min_silence_duration: 0.1,
-            min_speech_duration: 0.06,
-            window_size: WINDOW as i32,
-            max_speech_duration: 60.0,
+        let c = VadModelConfig {
+            silero_vad: SileroVadModelConfig {
+                model: Some(cfg.models.silero_vad.to_string_lossy().into_owned()),
+                threshold: cfg.vad_threshold,
+                min_silence_duration: 0.1,
+                min_speech_duration: 0.06,
+                window_size: WINDOW as i32,
+                max_speech_duration: 60.0,
+            },
+            sample_rate: SAMPLE_RATE as i32,
+            num_threads: 1,
+            ..Default::default()
         };
-        c.sample_rate = SAMPLE_RATE as i32;
-        c.num_threads = 1;
         let det =
             VoiceActivityDetector::create(&c, 30.0).ok_or(VoiceError::ModelLoad("silero vad"))?;
         Ok(Self {
@@ -51,6 +55,7 @@ impl Vad {
         flags
     }
 
+    /// Forget buffered audio and detector state.
     pub fn reset(&mut self) {
         self.det.reset();
         self.carry.clear();

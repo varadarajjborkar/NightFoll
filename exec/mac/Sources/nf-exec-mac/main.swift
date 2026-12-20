@@ -51,7 +51,7 @@ for sig in [SIGTERM, SIGINT, SIGHUP] {
 }
 
 let registry = ToolRegistry(config: config)
-Task {
+Task.detached {  // off the main actor: the main thread must stay free to run the run loop below
     do {
         try await ExecServer.runStdio(registry: registry)
         exit(0)
@@ -60,4 +60,10 @@ Task {
         exit(1)
     }
 }
-dispatchMain()
+// Run the main run loop rather than dispatchMain() so main-thread run loop sources work. This alone
+// did not refresh NSWorkspace's cached app state in this process (live demo 2026-12-20), so app
+// state is read fresh through AppResolver (freshRunning, frontmost, isActive, alive) instead.
+// The main dispatch queue is still drained by the run loop. The timer keeps the loop running.
+let keepAlive = Timer(timeInterval: 86_400, repeats: true) { _ in }
+RunLoop.main.add(keepAlive, forMode: .default)
+RunLoop.main.run()

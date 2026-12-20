@@ -12,12 +12,18 @@ pub enum Mode {
     Auto,
 }
 
+/// Files of the speech models.
 #[derive(Debug, Clone)]
 pub struct ModelPaths {
+    /// Parakeet encoder (ONNX).
     pub encoder: PathBuf,
+    /// Parakeet decoder (ONNX).
     pub decoder: PathBuf,
+    /// Parakeet joiner (ONNX).
     pub joiner: PathBuf,
+    /// Token table of the STT model.
     pub tokens: PathBuf,
+    /// Silero voice activity model (ONNX).
     pub silero_vad: PathBuf,
 }
 
@@ -41,6 +47,7 @@ impl ModelPaths {
         }
     }
 
+    /// Fail with `MissingModel` for the first model file that does not exist.
     pub fn check(&self) -> Result<()> {
         for p in [
             &self.encoder,
@@ -57,9 +64,12 @@ impl ModelPaths {
     }
 }
 
+/// Voice engine settings.
 #[derive(Debug, Clone)]
 pub struct VoiceConfig {
+    /// Model files.
     pub models: ModelPaths,
+    /// Push-to-talk or automatic end of turn.
     pub mode: Mode,
     /// ONNX Runtime threads for STT (the VAD always uses one).
     pub threads: i32,
@@ -80,6 +90,7 @@ pub struct VoiceConfig {
 }
 
 impl VoiceConfig {
+    /// Defaults for these model files.
     pub fn new(models: ModelPaths) -> Self {
         Self {
             models,

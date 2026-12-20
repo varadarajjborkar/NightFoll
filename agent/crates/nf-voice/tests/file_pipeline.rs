@@ -64,7 +64,7 @@ async fn auto_mode_endpoints_on_silence() {
         return;
     }
     let mut audio = load_wav_16k(&wav).unwrap();
-    audio.extend(std::iter::repeat(0.0).take(16000 * 2));
+    audio.extend(std::iter::repeat_n(0.0, 16000 * 2));
     let (s, stream) = e.open().unwrap();
     for c in audio.chunks(1600) {
         s.feed(c).unwrap();

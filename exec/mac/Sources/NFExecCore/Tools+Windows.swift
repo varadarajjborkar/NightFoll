@@ -29,7 +29,7 @@ enum WindowTools {
         if let appName, !appName.trimmingCharacters(in: .whitespaces).isEmpty {
             return try AppResolver.resolve(appName, runningOnly: true)
         }
-        guard let front = NSWorkspace.shared.frontmostApplication, let name = front.localizedName else {
+        guard let front = AppResolver.frontmost(), let name = front.localizedName else {
             throw ToolFailure(.notFound, "no frontmost application")
         }
         return AppInfo(name: name, bundleID: front.bundleIdentifier, url: front.bundleURL, pid: front.processIdentifier)
@@ -74,12 +74,12 @@ extension ToolRegistry {
             var entries: [Value] = []
             var titlesAvailable = true
             if AXIsProcessTrusted() {
-                var apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+                var apps = AppResolver.freshRunning().filter { $0.activationPolicy == .regular }
                 if let q = args.string("app"), !q.isEmpty {
                     let r = try AppResolver.resolve(q, runningOnly: true)
                     apps = apps.filter { $0.processIdentifier == r.pid }
                 }
-                let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                let front = AppResolver.frontmost()?.processIdentifier
                 for a in apps {
                     let info = AppInfo(name: a.localizedName ?? "?", bundleID: a.bundleIdentifier, url: a.bundleURL, pid: a.processIdentifier)
                     for w in AX.windows(of: a.processIdentifier) {

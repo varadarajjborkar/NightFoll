@@ -25,7 +25,7 @@ enum BrowserKit {
         Browser(name: "Firefox", bundleID: "org.mozilla.firefox", family: .firefox),
     ]
 
-    static func isRunning(_ b: Browser) -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: b.bundleID).isEmpty }
+    static func isRunning(_ b: Browser) -> Bool { !AppResolver.fresh(bundleID: b.bundleID).isEmpty }
 
     static func defaultBrowser() -> Browser? {
         guard let url = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!),
@@ -45,7 +45,7 @@ enum BrowserKit {
             }
             throw ToolFailure(.notFound, "'\(name)' is not a supported browser", extra: ["browsers": .strings(known.map(\.name))])
         }
-        if let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, let b = known.first(where: { $0.bundleID == front }) { return b }
+        if let front = AppResolver.frontmost()?.bundleIdentifier, let b = known.first(where: { $0.bundleID == front }) { return b }
         if let d = defaultBrowser(), isRunning(d) { return d }
         if let r = known.first(where: isRunning) { return r }
         if !requireRunning, let d = defaultBrowser() { return d }

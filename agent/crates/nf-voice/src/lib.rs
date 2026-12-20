@@ -7,13 +7,17 @@
 //! or automatic turn) and [`TranscriptSource`] (async stream of [`Transcript`]).
 
 pub mod audio;
+/// Model paths and engine settings.
 pub mod config;
+/// Error type of the crate.
 pub mod error;
 pub mod lexicon;
 pub mod session;
+/// Audio sources: the microphone and WAV files.
 pub mod source;
 pub mod stt;
 pub mod turn;
+/// Transcript and other public value types.
 pub mod types;
 pub mod vad;
 

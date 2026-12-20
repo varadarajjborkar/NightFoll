@@ -77,7 +77,7 @@ extension ToolRegistry {
                 throw ToolFailure(.unsupported, "Photo Booth is not installed")
             }
             if args.dry { return args.wouldDo("open Photo Booth", ["app": .string("Photo Booth")]) }
-            let was = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.PhotoBooth").isEmpty
+            let was = !AppResolver.fresh(bundleID: "com.apple.PhotoBooth").isEmpty
             let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
             do { _ = try await NSWorkspace.shared.openApplication(at: url, configuration: cfg) } catch {
                 throw ToolFailure(.failed, "could not open Photo Booth: \(error.localizedDescription)")

@@ -102,7 +102,7 @@ async fn main() {
         let mut audio = load_wav_16k(path).expect("read wav");
         let speech_ms = audio.len() * 1000 / SAMPLE_RATE as usize;
         if a.mode == Mode::Auto {
-            audio.extend(std::iter::repeat(0.0).take(SAMPLE_RATE as usize * 2));
+            audio.extend(std::iter::repeat_n(0.0, SAMPLE_RATE as usize * 2));
             // trailing silence for the endpoint
         }
         println!("== {} ({} ms audio)", path.display(), speech_ms);

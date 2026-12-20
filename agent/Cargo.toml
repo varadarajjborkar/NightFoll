@@ -4,6 +4,7 @@ members = [
     "crates/nf-core-types",
     "crates/nf-config",
     "crates/nf-context",
+    "crates/nf-screen",
     "crates/nf-telemetry",
     "crates/nf-mcp",
     "crates/nf-planner",
@@ -47,6 +48,7 @@ dirs = "6"
 nf-core-types = { path = "crates/nf-core-types" }
 nf-config = { path = "crates/nf-config" }
 nf-context = { path = "crates/nf-context" }
+nf-screen = { path = "crates/nf-screen" }
 nf-telemetry = { path = "crates/nf-telemetry" }
 nf-mcp = { path = "crates/nf-mcp" }
 nf-planner = { path = "crates/nf-planner" }

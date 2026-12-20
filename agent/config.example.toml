@@ -76,3 +76,24 @@ confirm_empty_trash = true
 confirm_send_message = false
 confirm_purchase = true
 confirm_payment_fields = false
+
+# Screen perception (docs/design/perception.md): the executor's change stream, the [screen] block
+# for the planner and the observe-act-verify loop. The block only appears when a request points at
+# something on screen or a dialog or chooser is open.
+[perception]
+enabled = true
+stream = true                # poll the executor's perception_poll when it offers one
+budget_tokens = 1500         # hard cap of the [screen] block
+max_label_chars = 60
+max_rounds = 4               # planner rounds of the loop, counting the first
+start_wait_ms = 700          # wait for a change to start after a click or key
+launch_wait_ms = 1500        # same after app_open and similar
+settle_ms = 250              # quiet time that counts as settled
+settle_cap_ms = 2500
+poll_ms = 150
+min_significance = 0.25      # visual changes below this are ignored (video, hover)
+loop_cap_ms = 12000
+verify_fast = true           # after a fast-path launch, watch for a dialog or chooser window
+direct_click = true          # click a named accessibility ref without asking the planner
+vision_fallback = true       # use the grounder when no element matches
+banner_ttl_ms = 10000

@@ -28,6 +28,7 @@ async-trait.workspace = true
 base64 = "0.22"
 clap.workspace = true
 nf-config.workspace = true
+nf-screen.workspace = true
 nf-context.workspace = true
 nf-core-types.workspace = true
 nf-fastpath.workspace = true

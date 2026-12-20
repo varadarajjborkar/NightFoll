@@ -142,12 +142,46 @@ enum AppResolver {
         return apps
     }
 
+    /// Running GUI apps, read fresh on every call. NSWorkspace.runningApplications is a cached
+    /// list that a long-lived executor never saw updated (live demo 2026-12-20: Chrome opened,
+    /// then "quit Chrome" said no such app is running), so the list is built from the process
+    /// table and a new NSRunningApplication per pid, which LaunchServices fills in at creation.
     static func running() -> [AppInfo] {
-        NSWorkspace.shared.runningApplications.compactMap { app in
+        freshRunning().compactMap { app in
             guard app.activationPolicy != .prohibited, let name = app.localizedName else { return nil }
             return AppInfo(name: name, bundleID: app.bundleIdentifier, url: app.bundleURL, pid: app.processIdentifier)
         }
     }
+
+    /// Fresh NSRunningApplication objects for every process that LaunchServices knows as an app.
+    static func freshRunning() -> [NSRunningApplication] {
+        let n = proc_listallpids(nil, 0)
+        guard n > 0 else { return NSWorkspace.shared.runningApplications }
+        var pids = [pid_t](repeating: 0, count: Int(n) + 64)
+        let got = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        guard got > 0 else { return NSWorkspace.shared.runningApplications }
+        return pids.prefix(Int(got)).compactMap { pid in
+            pid > 0 ? NSRunningApplication(processIdentifier: pid) : nil
+        }
+    }
+
+    /// The app in front, read fresh (NSWorkspace.frontmostApplication is cached like the list).
+    static func frontmost() -> NSRunningApplication? {
+        freshRunning().first { $0.isActive && $0.activationPolicy != .prohibited }
+    }
+
+    /// Running apps with this bundle identifier, read fresh.
+    static func fresh(bundleID id: String) -> [NSRunningApplication] {
+        freshRunning().filter { $0.bundleIdentifier == id }
+    }
+
+    /// Whether the app is in front now, from a fresh object for its pid.
+    static func isActive(_ app: NSRunningApplication) -> Bool {
+        NSRunningApplication(processIdentifier: app.processIdentifier)?.isActive ?? false
+    }
+
+    /// True while the process exists (kill with signal 0 only checks).
+    static func alive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
 
     struct Scored { var app: AppInfo; var score: Double }
 
@@ -219,7 +253,7 @@ enum AppResolver {
 
     static func runningApp(_ info: AppInfo) -> NSRunningApplication? {
         if let pid = info.pid { return NSRunningApplication(processIdentifier: pid) }
-        if let id = info.bundleID { return NSRunningApplication.runningApplications(withBundleIdentifier: id).first }
+        if let id = info.bundleID { return fresh(bundleID: id).first }
         return nil
     }
 }

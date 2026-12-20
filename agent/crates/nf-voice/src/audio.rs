@@ -25,6 +25,7 @@ pub struct To16kMono {
 }
 
 impl To16kMono {
+    /// Resampler from `in_rate` Hz with `channels` interleaved channels to 16 kHz mono.
     pub fn new(in_rate: u32, channels: usize) -> Result<Self> {
         let chunk = 1024;
         let inner = if in_rate == SAMPLE_RATE {
@@ -103,10 +104,12 @@ mod mic {
     /// or the file-driven demo creates one.
     pub struct MicCapture {
         _stream: cpal::Stream,
+        /// Name of the input device in use.
         pub device_name: String,
     }
 
     impl MicCapture {
+        /// Start capturing from the default input device, sending 16 kHz mono chunks to `tx`.
         pub fn start(tx: Sender<Vec<f32>>) -> Result<Self> {
             let host = cpal::default_host();
             let dev = host

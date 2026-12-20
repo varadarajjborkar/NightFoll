@@ -1,0 +1,535 @@
+//! Screen perception wired into the request pipeline: the live `ScreenState`, the `[screen]`
+//! block, the screen-target route and the observe-act-verify loop. See
+//! `docs/design/perception.md`. Window text and labels stay in memory; the report carries counts.
+
+use super::*;
+use crate::report::PerceptionInfo;
+use nf_screen::{
+    has_verb, is_screen_request, match_target, parse_target, parse_tree, render_block, BlockOpts,
+    Element, Pick, Poll, ScreenState, SettleCfg, SettleResult, Settler, Step,
+};
+use serde_json::Value;
+
+/// What the screen route decided.
+pub(super) enum ScreenRoute {
+    /// Run these calls (an accessibility click).
+    Calls(Vec<ToolCall>),
+    /// The vision click ran and the report is complete.
+    Handled,
+    /// Let the planner see the screen.
+    Planner,
+}
+
+#[derive(Default)]
+struct PxInner {
+    state: ScreenState,
+    known: HashSet<String>,
+    elements: Vec<Element>,
+    elements_at: Option<Instant>,
+}
+
+/// Perception state of one agent.
+pub(super) struct Px {
+    /// The executor offers `perception_poll` and the config allows it.
+    stream: bool,
+    inner: Mutex<PxInner>,
+}
+
+impl Px {
+    pub(super) fn new(stream: bool) -> Self {
+        Self {
+            stream,
+            inner: Mutex::new(PxInner::default()),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, PxInner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The request was answered: what is new is no longer new.
+    pub(super) fn mark_request(&self) {
+        self.lock().state.mark_request();
+    }
+}
+
+/// Tools whose success can change what is on screen.
+fn changes_screen(name: &str) -> bool {
+    (name.starts_with("ui_") && !matches!(name, "ui_tree" | "ui_move"))
+        || matches!(
+            name,
+            "app_open"
+                | "app_focus"
+                | "window_focus"
+                | "window_close"
+                | "window_minimize"
+                | "window_maximize"
+                | "browser_tab_switch"
+                | "browser_tab_new"
+                | "browser_tab_close"
+                | "browser_open_url"
+                | "browser_reload"
+                | "file_open"
+                | "settings_open"
+        )
+}
+
+fn launches(name: &str) -> bool {
+    matches!(
+        name,
+        "app_open" | "app_focus" | "browser_open_url" | "file_open"
+    )
+}
+
+/// Words that name no visible thing, so a vision click on them would be a guess.
+const NOT_A_THING: &[&str] = &[
+    "all",
+    "everything",
+    "text",
+    "it",
+    "selection",
+    "copy",
+    "paste",
+    "cut",
+    "undo",
+    "redo",
+    "line",
+    "lines",
+    "word",
+    "words",
+    "nothing",
+    "yes",
+    "no",
+    "ok",
+    "okay",
+    "sure",
+    "cancel",
+];
+
+fn asks_about_screen(request: &str) -> bool {
+    let r = request.to_lowercase();
+    [
+        "on the screen",
+        "on screen",
+        "what do you see",
+        "what does it say",
+        "what is on my screen",
+    ]
+    .iter()
+    .any(|p| r.contains(p))
+}
+
+/// The summary that may go to reports and logs: a screen read names the window, so only its
+/// size is kept.
+pub(super) fn logged_summary(tool: &str, summary: &str) -> String {
+    match tool {
+        "ui_tree" => {
+            let n: String = summary.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if n.is_empty() {
+                "ui_tree read".into()
+            } else {
+                format!("{n} elements read")
+            }
+        }
+        "screen_capture" => "screen captured".into(),
+        _ => summary.to_string(),
+    }
+}
+
+/// The ui_tree outcome with the raw tree replaced: the planner gets the ranked `[screen]` block
+/// instead, whose refs come from the newest ui_tree.
+fn compact_prior(steps: &[PriorStep]) -> Vec<PriorStep> {
+    steps
+        .iter()
+        .map(|s| {
+            let mut s = s.clone();
+            if s.call.name == "ui_tree" && s.outcome.ok {
+                s.outcome.data.insert(
+                    "tree".into(),
+                    Value::String(
+                        "(the elements are listed in the [screen] block of the request)".into(),
+                    ),
+                );
+            }
+            s
+        })
+        .collect()
+}
+
+impl Agent {
+    fn px_cfg(&self) -> SettleCfg {
+        let c = &self.cfg.perception;
+        SettleCfg {
+            start_wait_ms: c.start_wait_ms,
+            settle_ms: c.settle_ms,
+            cap_ms: c.settle_cap_ms,
+            poll_ms: c.poll_ms.max(1),
+            min_significance: c.min_significance,
+        }
+    }
+
+    fn px_info(rep: &mut RequestReport) -> &mut PerceptionInfo {
+        rep.perception.get_or_insert_with(PerceptionInfo::default)
+    }
+
+    /// First poll at start-up: starts the executor's stream and sets the baseline.
+    pub(super) async fn px_warm(&self) {
+        if self.px.stream {
+            self.px_poll(&CancelToken::default(), None).await;
+            self.px.mark_request();
+        }
+    }
+
+    /// One `perception_poll`; folds the events into the state. `None` when there is no stream or
+    /// the call failed.
+    pub(super) async fn px_poll(
+        &self,
+        cancel: &CancelToken,
+        rep: Option<&mut RequestReport>,
+    ) -> Option<Poll> {
+        if !self.cfg.perception.enabled || !self.px.stream {
+            return None;
+        }
+        let since = self.px.lock().state.cursor();
+        let o = self
+            .mcp
+            .call_tool(
+                "perception_poll",
+                json!({"since": since, "wait_ms": 0, "max": 64}),
+                Self::call_opts(cancel, 800),
+            )
+            .await
+            .ok()?;
+        if let Some(r) = rep {
+            Self::px_info(r).reads += 1;
+        }
+        if !o.ok {
+            return None;
+        }
+        let poll = Poll::from_value(&Value::Object(o.data))?;
+        self.px.lock().state.apply(&poll);
+        Some(poll)
+    }
+
+    /// Wait for the screen to react to an action and settle (or for the cap).
+    async fn px_settle(
+        &self,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        start_wait_ms: u64,
+    ) -> SettleResult {
+        let t0 = Instant::now();
+        let quiet = SettleResult {
+            changed: false,
+            settled: true,
+            events: 0,
+        };
+        let mut s = Settler::new(self.px_cfg(), Some(start_wait_ms));
+        let res = loop {
+            let Some(poll) = self.px_poll(cancel, Some(rep)).await else {
+                break quiet;
+            };
+            match s.next(t0.elapsed().as_millis() as u64, &poll) {
+                Step::Done(r) => break r,
+                Step::Wait(ms) => {
+                    if !Self::nap(Duration::from_millis(ms), cancel).await {
+                        break quiet;
+                    }
+                }
+            }
+        };
+        let info = Self::px_info(rep);
+        info.events += res.events as u32;
+        if res.changed && res.settled {
+            info.settled += 1;
+        } else {
+            info.unsettled += 1;
+        }
+        info.ms += t0.elapsed().as_secs_f64() * 1000.0;
+        res
+    }
+
+    /// Read the elements of the focused window with `ui_tree`. A read younger than `reuse` is
+    /// returned as is.
+    async fn px_elements(
+        &self,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        reuse: Option<Duration>,
+    ) -> Option<Vec<Element>> {
+        if let Some(max) = reuse {
+            let g = self.px.lock();
+            if g.elements_at.is_some_and(|t| t.elapsed() <= max) {
+                return Some(g.elements.clone());
+            }
+        }
+        let t = Instant::now();
+        let o = self
+            .mcp
+            .call_tool(
+                "ui_tree",
+                json!({"max_nodes": 400, "max_depth": 14}),
+                Self::call_opts(cancel, 2500),
+            )
+            .await
+            .ok()?;
+        let info = Self::px_info(rep);
+        info.reads += 1;
+        info.ms += t.elapsed().as_secs_f64() * 1000.0;
+        if !o.ok {
+            self.px.lock().elements_at = None;
+            return None;
+        }
+        let els = parse_tree(o.data.get("tree").and_then(Value::as_str).unwrap_or(""));
+        let mut g = self.px.lock();
+        g.elements.clone_from(&els);
+        g.elements_at = Some(Instant::now());
+        Some(els)
+    }
+
+    fn screen_wanted(&self, request: &str) -> bool {
+        let blocking = self.px.lock().state.blocking_surface().is_some();
+        is_screen_request(request, blocking)
+            || (blocking && request.split_whitespace().count() <= 6)
+            || asks_about_screen(request)
+    }
+
+    /// The `[screen]` block for the planner, or `None` when it is not relevant. `forced` is set
+    /// in follow-up rounds of the loop.
+    pub(super) async fn px_block(
+        &self,
+        request: &str,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        forced: bool,
+    ) -> Option<String> {
+        if !self.cfg.perception.enabled || (!forced && !self.screen_wanted(request)) {
+            return None;
+        }
+        self.px_poll(cancel, Some(rep)).await;
+        let reuse = rep.calls.is_empty().then_some(Duration::from_millis(1500));
+        let els = self
+            .px_elements(cancel, rep, reuse)
+            .await
+            .unwrap_or_default();
+        let opts = BlockOpts {
+            budget_tokens: self.cfg.perception.budget_tokens,
+            max_label: self.cfg.perception.max_label_chars,
+            ..BlockOpts::default()
+        };
+        let mut g = self.px.lock();
+        let known = g.known.clone();
+        let r = render_block(&g.state, &els, request, &opts, &known);
+        g.known = r.keys.iter().cloned().collect();
+        drop(g);
+        let info = Self::px_info(rep);
+        info.block_tokens = r.tokens;
+        info.shown = r.shown;
+        info.hidden = r.hidden;
+        (!r.text.is_empty()).then_some(r.text)
+    }
+
+    /// "Click, select or open <thing on screen>": an accessibility ref when one element clearly
+    /// fits, else the vision grounder, else the planner.
+    pub(super) async fn screen_route(
+        &self,
+        tr: &Transcript,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> ScreenRoute {
+        let cfg = &self.cfg.perception;
+        if !cfg.enabled || !cfg.direct_click {
+            return ScreenRoute::Planner;
+        }
+        let blocking = self.px.lock().state.blocking_surface().is_some();
+        if !is_screen_request(&tr.text, blocking) {
+            return ScreenRoute::Planner;
+        }
+        let Some(target) = parse_target(&tr.text, blocking) else {
+            return ScreenRoute::Planner;
+        };
+        let g = trace.stage("screen");
+        self.px_poll(cancel, Some(rep)).await;
+        let els = self.px_elements(cancel, rep, None).await;
+        g.finish();
+        let pick = match &els {
+            Some(e) => match_target(&target, e),
+            None => Pick::None,
+        };
+        match pick {
+            Pick::Ref { r#ref, .. } => {
+                Self::px_info(rep).target = Some("ref".into());
+                ScreenRoute::Calls(vec![ToolCall::new("ui_click", json!({ "ref": r#ref }))])
+            }
+            Pick::Ambiguous(_) => {
+                Self::px_info(rep).target = Some("ambiguous".into());
+                ScreenRoute::Planner
+            }
+            Pick::None => {
+                let vague = target.name.is_empty()
+                    || target
+                        .name
+                        .iter()
+                        .all(|w| NOT_A_THING.contains(&w.as_str()));
+                let may =
+                    cfg.vision_fallback && has_verb(&tr.text) && !(vague && target.quant.is_none());
+                if !may {
+                    Self::px_info(rep).target = Some("none".into());
+                    return ScreenRoute::Planner;
+                }
+                let (route, message) = (rep.route, rep.message.clone());
+                let before = rep.calls.len();
+                let grounded = self
+                    .vision_click(&tr.text, trace, cancel, rep, started)
+                    .await;
+                if grounded.is_some() && rep.calls.len() > before {
+                    rep.route = Route::Screen;
+                    Self::px_info(rep).target = Some("vision".into());
+                    ScreenRoute::Handled
+                } else {
+                    // The grounder or the capture was not available: ask the planner instead.
+                    rep.route = route;
+                    rep.message = message;
+                    Self::px_info(rep).target = Some("none".into());
+                    ScreenRoute::Planner
+                }
+            }
+        }
+    }
+
+    /// After the first round of actions: wait for the screen, and take further rounds when the
+    /// planner asked for a getter or a dialog or chooser appeared. Bounded by `max_rounds`, the
+    /// wall cap and the cancel token. Returns every step taken.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn observe_loop(
+        &self,
+        tr: &Transcript,
+        route: Route,
+        first: Vec<PriorStep>,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> Vec<PriorStep> {
+        let cfg = &self.cfg.perception;
+        if !cfg.enabled {
+            return first;
+        }
+        let t0 = Instant::now();
+        let mut all = first.clone();
+        let mut last = first;
+        let mut rounds = 1u32;
+        let mut asked_blocking = false;
+        loop {
+            if cancel.is_cancelled()
+                || rounds as usize >= cfg.max_rounds
+                || t0.elapsed() > Duration::from_millis(cfg.loop_cap_ms)
+                || matches!(rep.route, Route::Cancelled | Route::Refused | Route::Error)
+                || last.is_empty()
+                || last.iter().any(|s| !s.outcome.ok)
+            {
+                break;
+            }
+            let acted = last.iter().any(|s| changes_screen(&s.call.name));
+            let getter = last
+                .iter()
+                .any(|s| matches!(s.call.name.as_str(), "ui_tree" | "screen_capture"));
+            if !acted && !getter {
+                break;
+            }
+            if acted {
+                let launch = last.iter().any(|s| launches(&s.call.name));
+                // The fast path is only watched after a launch, and only with a stream.
+                if route == Route::Fast && !(cfg.verify_fast && launch && self.px.stream) {
+                    break;
+                }
+                let wait = if launch {
+                    cfg.launch_wait_ms
+                } else {
+                    cfg.start_wait_ms
+                };
+                let g = trace.stage("settle");
+                if self.px.stream {
+                    self.px_settle(cancel, rep, wait).await;
+                } else {
+                    // No stream: a short fixed wait before re-reading the tree.
+                    Self::nap(Duration::from_millis(cfg.settle_ms), cancel).await;
+                }
+                g.finish();
+            } else {
+                self.px_poll(cancel, Some(rep)).await;
+            }
+            let blocking = !asked_blocking && self.px.lock().state.new_blocking_surface().is_some();
+            if !getter && !blocking {
+                break;
+            }
+            asked_blocking |= blocking;
+            let prior = compact_prior(&all);
+            match self.plan(tr, trace, cancel, rep, &prior, true).await {
+                Ok(Some(calls)) => {
+                    rounds += 1;
+                    let steps = self
+                        .authorize_and_run(calls, &tr.text, false, trace, cancel, rep, started)
+                        .await;
+                    all.extend(steps.iter().cloned());
+                    last = steps;
+                }
+                Ok(None) => break,
+                Err(msg) => {
+                    tracing::warn!(%msg, "planner failed in the observe loop");
+                    break;
+                }
+            }
+        }
+        if rounds > 1 || rep.perception.is_some() {
+            Self::px_info(rep).rounds = rounds;
+        }
+        all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screen_read_is_logged_by_size_only() {
+        assert_eq!(
+            logged_summary(
+                "ui_tree",
+                "12 elements in Google Chrome: Who's using Chrome?."
+            ),
+            "12 elements read"
+        );
+        assert_eq!(logged_summary("ui_tree", "no window"), "ui_tree read");
+        assert_eq!(
+            logged_summary("screen_capture", "Captured the screen (1x1 px)."),
+            "screen captured"
+        );
+        assert_eq!(logged_summary("ui_click", "Clicked e4."), "Clicked e4.");
+    }
+
+    #[test]
+    fn only_screen_changing_tools_wait_for_the_screen() {
+        for n in [
+            "app_open",
+            "ui_click",
+            "ui_key",
+            "browser_open_url",
+            "ui_scroll",
+        ] {
+            assert!(changes_screen(n), "{n}");
+        }
+        for n in [
+            "audio_change_volume",
+            "ui_tree",
+            "ui_move",
+            "window_list",
+            "screen_capture",
+        ] {
+            assert!(!changes_screen(n), "{n}");
+        }
+    }
+}

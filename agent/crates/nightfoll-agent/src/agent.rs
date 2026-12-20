@@ -1,3 +1,6 @@
+mod perception;
+use perception::{Px, ScreenRoute};
+
 use crate::context::{self, ContextCache, Rich};
 use crate::machine_ctx::{
     covers, is_forget, make_offer, missing_message, offer_answer, recent_files, title_case,
@@ -82,6 +85,36 @@ struct Block {
     info: ContextInfo,
 }
 
+/// Words that carry no request on their own. "yes" and "no" are not here: they answer questions.
+const FILLERS: &[&str] = &[
+    "uh", "uhh", "um", "umm", "hmm", "hm", "mm", "mmm", "mhm", "ah", "oh", "er", "erm", "huh",
+    "okay", "ok", "alright", "right", "so", "well", "like", "you", "know", "yeah",
+];
+
+/// True when `text` is only filler words and punctuation ("Uh.", "Um", "You know.", "Mm-hmm").
+fn is_filler(text: &str) -> bool {
+    let mut any = false;
+    for w in text
+        .split(|c: char| c.is_whitespace() || c == '-')
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .filter(|w| !w.is_empty())
+    {
+        any = true;
+        let w = if w == "hmm" || w.starts_with("hm") || w.starts_with("mm") {
+            "hmm".to_string()
+        } else {
+            w
+        };
+        if !FILLERS.contains(&w.as_str()) {
+            return false;
+        }
+    }
+    any
+}
+
 /// `haystack` with every occurrence of `secret` replaced (whole words only for short secrets).
 fn scrub(haystack: &str, secret: &str) -> String {
     if secret.is_empty() {
@@ -128,6 +161,7 @@ pub struct Agent {
     conformance: String,
     mstate: Mutex<MachineState>,
     scan_real: bool,
+    px: Px,
 }
 
 #[cfg(feature = "mock")]
@@ -198,6 +232,9 @@ impl Agent {
             }
             tracing::warn!("executor differs from the spec:\n{conformance}");
         }
+        let has_stream = cfg.perception.enabled
+            && cfg.perception.stream
+            && listed.iter().any(|t| t.name == "perception_poll");
         let listed_names: HashSet<String> = listed
             .iter()
             .filter(|t| catalog.get(&t.name).is_some())
@@ -244,7 +281,7 @@ impl Agent {
             } else {
                 Bookmarks::default()
             });
-        Ok(Self {
+        let agent = Self {
             gate: SafetyGate::new(cfg.safety.clone()).with_catalog(&catalog),
             floor: Floor::new(cfg.safety.floor.clone()),
             tracker: Arc::new(ActivityTracker::new()),
@@ -255,6 +292,7 @@ impl Agent {
             running_sig: Mutex::new(Vec::new()),
             mstate: Mutex::new(mstate),
             scan_real,
+            px: Px::new(has_stream),
             cfg,
             platform: opts.platform,
             catalog,
@@ -265,7 +303,11 @@ impl Agent {
             confirmer: opts.confirmer,
             hub: CancelHub::new(),
             conformance,
-        })
+        };
+        // Start the executor's change stream now, so a window that opens during the first
+        // request is seen as new. What it reports before the first request is not "new".
+        agent.px_warm().await;
+        Ok(agent)
     }
 
     /// Hand this to the physical-input monitor.
@@ -754,6 +796,7 @@ impl Agent {
             return;
         }
         let cancel = CancelToken::default();
+        self.px_poll(&cancel, None).await;
         if let Some(front) = self.refresh_front(&cancel).await {
             if self.cfg.context.rich {
                 self.refresh_rich(&cancel, &front).await;
@@ -791,6 +834,7 @@ impl Agent {
             trace.record("stt", Duration::from_millis(ms));
         }
         self.pipeline(&tr, &trace, &cancel, &mut rep, started).await;
+        self.px.mark_request();
         self.hub.disarm();
         rep.stages = trace.stages();
         rep.total_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -817,6 +861,11 @@ impl Agent {
             Some(Some(c)) => Some(c),
             None => None,
         };
+        // 0b. Filler only ("uh", "okay", "you know"): the turn detector closed on a hesitation.
+        if pre.is_none() && is_filler(&tr.text) {
+            rep.route = Route::Ignored;
+            return;
+        }
         // 1. Fast path.
         let (calls, route) = if let Some(c) = pre {
             (c, Route::Fast)
@@ -856,25 +905,34 @@ impl Agent {
                 }
                 Decision::Defer(why) => {
                     tracing::debug!(?why, "fast path deferred");
-                    let direct = if self.cfg.context.ref_fast {
-                        self.try_ref_fast(tr, cancel, rep).await
+                    let sr = self.screen_route(tr, trace, cancel, rep, started).await;
+                    if matches!(sr, ScreenRoute::Handled) {
+                        return;
+                    }
+                    if let ScreenRoute::Calls(c) = sr {
+                        rep.rules.push("screen_ref".into());
+                        (c, Route::Screen)
                     } else {
-                        None
-                    };
-                    if let Some(call) = direct {
-                        rep.rules.push("ref_fast".into());
-                        (vec![call], Route::Fast)
-                    } else {
-                        match self.plan(tr, trace, cancel, rep, &[]).await {
-                            Ok(Some(calls)) => (calls, Route::Planner),
-                            Ok(None) => {
-                                self.record_reply(tr, rep);
-                                return;
-                            }
-                            Err(msg) => {
-                                rep.route = Route::Error;
-                                rep.message = msg;
-                                return;
+                        let direct = if self.cfg.context.ref_fast {
+                            self.try_ref_fast(tr, cancel, rep).await
+                        } else {
+                            None
+                        };
+                        if let Some(call) = direct {
+                            rep.rules.push("ref_fast".into());
+                            (vec![call], Route::Fast)
+                        } else {
+                            match self.plan(tr, trace, cancel, rep, &[], false).await {
+                                Ok(Some(calls)) => (calls, Route::Planner),
+                                Ok(None) => {
+                                    self.record_reply(tr, rep);
+                                    return;
+                                }
+                                Err(msg) => {
+                                    rep.route = Route::Error;
+                                    rep.message = msg;
+                                    return;
+                                }
                             }
                         }
                     }
@@ -915,6 +973,19 @@ impl Agent {
                 return;
             }
         }
+        // 1b. Observe, act, verify: wait for the screen, let the planner see a getter result or a
+        // dialog that appeared, up to a few rounds.
+        let steps = self
+            .observe_loop(tr, route, steps, trace, cancel, rep, started)
+            .await;
+        if rep.route == Route::Cancelled || rep.route == Route::Refused {
+            return;
+        }
+        if rep.route == Route::Reply {
+            // The planner asked a question about what appeared.
+            self.remember(&tr.text, &steps);
+            return;
+        }
         // 2. One bounded replan after a failure the planner could fix.
         let fixable = steps.iter().any(|s| {
             !s.outcome.ok
@@ -928,7 +999,7 @@ impl Agent {
         if fixable && !cancel.is_cancelled() {
             tracing::info!("a call failed, asking the planner for one retry");
             rep.replanned = true;
-            match self.plan(tr, trace, cancel, rep, &steps).await {
+            match self.plan(tr, trace, cancel, rep, &steps, false).await {
                 Ok(Some(calls)) => {
                     let retry = self
                         .authorize_and_run(calls, &tr.text, false, trace, cancel, rep, started)
@@ -956,6 +1027,7 @@ impl Agent {
         cancel: &CancelToken,
         rep: &mut RequestReport,
         prior: &[PriorStep],
+        force_screen: bool,
     ) -> Result<Option<Vec<ToolCall>>, String> {
         let snap = {
             let g = trace.stage("context");
@@ -984,6 +1056,11 @@ impl Agent {
             (!b.text.is_empty()).then_some(b.text)
         } else {
             None
+        };
+        let screen = self.px_block(&tr.text, cancel, rep, force_screen).await;
+        let block = match (block, screen) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
         };
         self.set_decided(&snap);
         let ctx = {
@@ -1191,7 +1268,7 @@ impl Agent {
                         tool: call.name.clone(),
                         args: logged.clone(),
                         ok: Some(outcome.ok),
-                        summary: outcome.summary.clone(),
+                        summary: perception::logged_summary(&call.name, &outcome.summary),
                         error_code: outcome.error.as_ref().map(|e| format!("{:?}", e.code)),
                         dry_run: outcome.dry_run(),
                         ms,
@@ -1455,9 +1532,14 @@ impl Agent {
         if !rep.message.is_empty() && rep.route == Route::Refused {
             return;
         }
+        let only_reads = rep
+            .calls
+            .iter()
+            .all(|c| matches!(c.tool.as_str(), "ui_tree" | "screen_capture"));
         let parts: Vec<String> = rep
             .calls
             .iter()
+            .filter(|c| only_reads || !matches!(c.tool.as_str(), "ui_tree" | "screen_capture"))
             .map(|c| match c.ok {
                 Some(true) => c.summary.clone(),
                 _ => format!("Failed: {}", c.summary),
@@ -1489,6 +1571,34 @@ impl Agent {
 mod tests {
     use super::*;
     use nf_core_types::ToolOutcome;
+
+    #[test]
+    fn filler_only_turns_are_ignored() {
+        for t in [
+            "Uh",
+            "Um",
+            "Uh.",
+            "Okay.",
+            "You know.",
+            "Mm-hmm.",
+            "Hmm",
+            "uh, okay",
+            "Mmhmm",
+        ] {
+            assert!(is_filler(t), "{t}");
+        }
+        for t in [
+            "",
+            "yes",
+            "no",
+            "Hey Dad.",
+            "okay open chrome",
+            "uh close this tab",
+            "you",
+        ] {
+            assert_eq!(is_filler(t), t == "you", "{t}");
+        }
+    }
 
     #[test]
     fn frontmost_parses_both_shapes() {

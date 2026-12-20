@@ -564,6 +564,69 @@ impl Default for ContextConfig {
     }
 }
 
+/// Screen perception settings (see `docs/design/perception.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PerceptionConfig {
+    /// Master switch. Off: no `[screen]` block, no screen routing, no observe loop.
+    pub enabled: bool,
+    /// Poll the executor's change stream (`perception_poll`) when it offers one. Off: fixed
+    /// short waits after actions and no events.
+    pub stream: bool,
+    /// Hard cap of the `[screen]` block, in tokens (planner window 16k, tool prompt about 6.1k).
+    pub budget_tokens: usize,
+    /// Longest element label shown, in characters.
+    pub max_label_chars: usize,
+    /// Rounds of the observe-act-verify loop, counting the first.
+    pub max_rounds: usize,
+    /// Wait for a change to start after a click or key, in milliseconds.
+    pub start_wait_ms: u64,
+    /// Wait for a change to start after `app_open` or `app_focus`.
+    pub launch_wait_ms: u64,
+    /// Quiet time that counts as settled.
+    pub settle_ms: u64,
+    /// Hard cap of one settle wait.
+    pub settle_cap_ms: u64,
+    /// Poll interval while waiting.
+    pub poll_ms: u64,
+    /// Visual changes below this significance (0 to 1) are ignored.
+    pub min_significance: f64,
+    /// Wall cap of the whole loop for one request.
+    pub loop_cap_ms: u64,
+    /// After a fast-path action, watch for a dialog or chooser window and, if one blocks, let
+    /// the planner see it. Never delays the first action.
+    pub verify_fast: bool,
+    /// Click an accessibility ref directly when a request names one clear element on screen.
+    pub direct_click: bool,
+    /// Use the vision grounder when no accessibility element matches a screen request.
+    pub vision_fallback: bool,
+    /// A notification banner counts as recent for this long, in milliseconds.
+    pub banner_ttl_ms: u64,
+}
+
+impl Default for PerceptionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            stream: true,
+            budget_tokens: 1500,
+            max_label_chars: 60,
+            max_rounds: 4,
+            start_wait_ms: 700,
+            launch_wait_ms: 1500,
+            settle_ms: 250,
+            settle_cap_ms: 2500,
+            poll_ms: 150,
+            min_significance: 0.25,
+            loop_cap_ms: 12_000,
+            verify_fast: true,
+            direct_click: true,
+            vision_fallback: true,
+            banner_ttl_ms: 10_000,
+        }
+    }
+}
+
 /// Session memory settings: earlier requests, what they touched and the
 /// compacted history. Local only; never holds window contents or typed text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -642,6 +705,8 @@ pub struct Config {
     pub fastpath: FastPathConfig,
     /// Live context.
     pub context: ContextConfig,
+    /// Screen perception: the change stream, the `[screen]` block and the observe-act-verify loop.
+    pub perception: PerceptionConfig,
     /// Telemetry.
     pub telemetry: TelemetryConfig,
     /// Optional path of a `tools.json` replacing the embedded catalogue.
@@ -651,7 +716,13 @@ pub struct Config {
 impl Config {
     /// Default config file location for this OS, if a home directory exists.
     pub fn default_path() -> Option<PathBuf> {
-        dirs::config_dir().map(|d| d.join("nightfoll").join("config.toml"))
+        // dirs::config_dir() is ~/Library/Application Support on macOS, not the documented
+        // ~/.config, so the file the docs point at was silently ignored there.
+        if cfg!(windows) {
+            dirs::config_dir().map(|d| d.join("nightfoll").join("config.toml"))
+        } else {
+            dirs::home_dir().map(|h| h.join(".config").join("nightfoll").join("config.toml"))
+        }
     }
 
     /// Default data root, `~/nightfoll-data`.
@@ -1184,5 +1255,22 @@ mod tests {
         let c = Config::default();
         let text = toml::to_string(&c).unwrap();
         assert_eq!(Config::from_toml(&text, "t").unwrap(), c);
+    }
+}
+
+#[cfg(test)]
+mod perception_tests {
+    use super::*;
+
+    #[test]
+    fn perception_defaults_and_overrides() {
+        let c = Config::default();
+        assert!(c.perception.enabled && c.perception.stream);
+        assert_eq!(c.perception.budget_tokens, 1500);
+        assert_eq!(c.perception.max_rounds, 4);
+        let c = Config::from_toml("[perception]\nenabled = false\nmax_rounds = 2\n", "t").unwrap();
+        assert!(!c.perception.enabled);
+        assert_eq!(c.perception.max_rounds, 2);
+        assert_eq!(c.perception.settle_ms, 250);
     }
 }

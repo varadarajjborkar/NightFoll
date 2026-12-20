@@ -1,12 +1,13 @@
 # NightFoll model host on the RTX 4060 laptop: starts, stops and reports llama-server instances.
 #   nf-serve.ps1 -Action start -Config single   Holo-3.1-4B only, port 8081 (planner and grounder roles)
 #   nf-serve.ps1 -Action start -Config dual      Qwen3.5-4B planner on 8080 + Holo-3.1-4B grounder on 8081
+#   nf-serve.ps1 -Action start -Config trained   fine-tuned: Poodle-4B + planner LoRA W on 8080, Holo + grounder LoRA v2 on 8081
 #   nf-serve.ps1 -Action stop | status
 # Everything lives under C:\nightfoll (llama, models, logs, run). Settings can be overridden with a
 # C:\nightfoll\serve.local.ps1 that sets variables such as $CtxHolo, $CtxQwen, $ImageMaxTokens.
 param(
   [ValidateSet("start", "stop", "status")][string]$Action = "status",
-  [ValidateSet("single", "dual")][string]$Config = "single"
+  [ValidateSet("single", "dual", "trained")][string]$Config = "single"
 )
 $ErrorActionPreference = "Stop"
 $Root = "C:\nightfoll"
@@ -19,7 +20,8 @@ New-Item -ItemType Directory -Force $Logs, $Run | Out-Null
 # defaults, tuned in BENCHMARKS.md
 $CtxHolo = 12288          # config single (Holo also plans: tool schema is 4.3k tokens)
 $CtxQwen = 6144
-if ($Config -eq "dual") { $CtxHolo = 8192 }  # headroom: both models resident
+$CtxPoodle = 16384        # config trained: the 52-tool prompt alone is about 6.1k tokens, plus session memory and the reply
+if ($Config -ne "single") { $CtxHolo = 8192 }  # headroom: both models resident
 $ImageMaxTokens = 0        # 0 = model default (llama.cpp caps Holo at 2116)
 $ImageMinTokens = 1024     # H Company advice; measured 24/24 vs 20/24 clicks on the ScreenSpot-v2 sample, see BENCHMARKS.md
 $CacheRamMiB = 512         # host-RAM prompt cache cap per server (llama.cpp default is 8192, too much for 16 GB)
@@ -44,12 +46,13 @@ function Stop-Servers {
   }
 }
 
-function Start-One($name, $port, $model, $mmproj, $ctx, $extraEnv) {
+function Start-One($name, $port, $model, $mmproj, $ctx, $extraEnv, $lora) {
   $a = @("-m", "`"$Models\$model`"", "--host", "0.0.0.0", "--port", $port, "-ngl", "999",
     "-c", $ctx, "-np", "1", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--jinja",
     "--cache-reuse", "256", "--cache-ram", $CacheRamMiB, "--no-webui", "--metrics",
-    "-t", $Threads, "--slot-save-path", "`"$Run\slots-$name`"", "--alias", $name)
+    "-t", $Threads, "--load-mode", "none", "--slot-save-path", "`"$Run\slots-$name`"", "--alias", $name)
   if ($mmproj) { $a += @("--mmproj", "`"$Models\$mmproj`"") }
+  if ($lora) { $a += @("--lora", "`"$Models\$lora`"") }
   if ($mmproj -and $ImageMinTokens -gt 0) { $a += @("--image-min-tokens", $ImageMinTokens) }
   if ($mmproj -and $ImageMaxTokens -gt 0) { $a += @("--image-max-tokens", $ImageMaxTokens) }
   New-Item -ItemType Directory -Force "$Run\slots-$name" | Out-Null
@@ -70,6 +73,29 @@ function Wait-Healthy($port, $timeoutSec = 180) {
     } catch { Start-Sleep -Milliseconds 700 }
   }
   return $false
+}
+
+# The first image request after a start pays a one-time GPU warm-up (about 18 s measured on
+# 2026-12-20, then about 1.2 s per click). Pay it here instead of on the user's first click.
+function Warm-Vision($port) {
+  Add-Type -AssemblyName System.Drawing
+  $bmp = New-Object System.Drawing.Bitmap 1280, 800
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.Clear([System.Drawing.Color]::White)
+  $g.FillRectangle([System.Drawing.Brushes]::SteelBlue, 40, 40, 200, 48)
+  $ms = New-Object System.IO.MemoryStream
+  $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+  $b64 = [Convert]::ToBase64String($ms.ToArray())
+  $g.Dispose(); $bmp.Dispose()
+  $body = @{ model = "warm"; max_tokens = 8; temperature = 0; messages = @(@{ role = "user"; content = @(
+    @{ type = "image_url"; image_url = @{ url = "data:image/png;base64,$b64" } },
+    @{ type = "text"; text = "Click the blue button." }) }) } | ConvertTo-Json -Depth 8
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  try {
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Method Post -ContentType "application/json" `
+      -Body $body "http://127.0.0.1:$port/v1/chat/completions" | Out-Null
+    Write-Host "vision warm-up on $port took $([int]$t.Elapsed.TotalSeconds) s"
+  } catch { Write-Warning "vision warm-up on $port failed: $_" }
 }
 
 switch ($Action) {
@@ -98,6 +124,12 @@ switch ($Action) {
     if ($Config -eq "single") {
       Start-One "holo" 8081 "Holo-3.1-4B.Q4_K_M.gguf" "Holo-3.1-4B.mmproj-f16.gguf" $CtxHolo $noThink
       if (-not (Wait-Healthy 8081)) { throw "holo did not become healthy, see $Logs\holo.err.log" }
+    } elseif ($Config -eq "trained") {
+      Start-One "poodle" 8080 "Underdog-Poodle-4B.i1-Q4_K_M.gguf" $null $CtxPoodle $noThink "W-plan03-lora-f16.gguf"
+      if (-not (Wait-Healthy 8080)) { throw "poodle did not become healthy, see $Logs\poodle.err.log" }
+      Start-One "holo" 8081 "Holo-3.1-4B.Q4_K_M.gguf" "Holo-3.1-4B.mmproj-f16.gguf" $CtxHolo $noThink "ground-v2-lora-f16.gguf"
+      if (-not (Wait-Healthy 8081)) { throw "holo did not become healthy, see $Logs\holo.err.log" }
+      Warm-Vision 8081
     } else {
       Start-One "qwen" 8080 "Qwen3.5-4B-Q4_K_M.gguf" $null $CtxQwen $noThink
       if (-not (Wait-Healthy 8080)) { throw "qwen did not become healthy, see $Logs\qwen.err.log" }

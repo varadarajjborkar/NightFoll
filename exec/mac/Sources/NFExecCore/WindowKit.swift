@@ -34,7 +34,7 @@ enum WindowKit {
     }
 
     static func frontWindowID() -> CGWindowID? {
-        guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
+        guard let front = AppResolver.frontmost() else { return nil }
         return list(onScreenOnly: true).first { $0.pid == front.processIdentifier }?.id
     }
 

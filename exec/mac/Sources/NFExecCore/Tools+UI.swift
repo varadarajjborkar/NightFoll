@@ -31,6 +31,9 @@ final class ElementStore: @unchecked Sendable {
 }
 
 enum UITree {
+    /// Apps that were asked once to build their accessibility tree (AXManualAccessibility).
+    nonisolated(unsafe) static var requestedManual = Set<pid_t>()
+
     static let attrs: [CFString] = [
         kAXRoleAttribute as CFString, kAXTitleAttribute as CFString, kAXDescriptionAttribute as CFString,
         kAXValueAttribute as CFString, kAXPositionAttribute as CFString, kAXSizeAttribute as CFString,
@@ -80,13 +83,40 @@ enum UITree {
         return one.count > n ? String(one.prefix(n)) + "..." : one
     }
 
+    /// Roles whose label is built from the text inside them when they have none (a chat row, a table cell).
+    static let aggregating: Set<String> = ["AXRow", "AXCell", "AXGroup"]
+
+    /// "Me | Photos | 09:10": the first few static texts below a row, in reading order. A bare row
+    /// has no label of its own, and the planner needs one to choose it ("open the chat named Me").
+    static func aggregateLabel(_ node: Node) -> String? {
+        if node.role == "AXGroup", let f = node.frame, f.height > 120 || f.width < 100 { return nil }
+        var parts: [String] = []
+        var visited = 0
+        func walk(_ els: [AXUIElement], _ depth: Int) {
+            for c in els {
+                guard parts.count < 4, visited < 16 else { return }
+                visited += 1
+                let n = read(c)
+                if n.role == "AXStaticText" || n.role == "AXTextField" {
+                    let t = !n.value.isEmpty ? n.value : n.label
+                    if !t.isEmpty, !parts.contains(t) { parts.append(clip(t, 40)) }
+                } else if depth < 2 {
+                    walk(n.children, depth + 1)
+                }
+            }
+        }
+        walk(node.children, 0)
+        return parts.isEmpty ? nil : parts.joined(separator: " | ")
+    }
+
     static func build(root: AXUIElement, maxDepth: Int, maxNodes: Int) -> (text: String, count: Int, truncated: Bool) {
         var lines: [String] = []
         var count = 0
         var truncated = false
         func walk(_ el: AXUIElement, depth: Int, indent: Int) {
             if count >= maxNodes { truncated = true; return }
-            let n = read(el)
+            var n = read(el)
+            if n.label.isEmpty, n.value.isEmpty, aggregating.contains(n.role), let agg = aggregateLabel(n) { n.label = agg }
             let role = n.role.hasPrefix("AX") ? String(n.role.dropFirst(2)) : n.role
             let hasText = !n.label.isEmpty || !n.value.isEmpty
             let show = !(passive.contains(n.role) && !hasText)
@@ -120,12 +150,22 @@ extension ToolRegistry {
             try AX.requireTrusted("reading the accessibility tree")
             let maxDepth = max(1, min(40, args.int("max_depth") ?? 12))
             let maxNodes = max(1, min(3000, args.int("max_nodes") ?? 400))
-            guard let front = NSWorkspace.shared.frontmostApplication else { throw ToolFailure(.notFound, "no frontmost application") }
+            guard let front = AppResolver.frontmost() else { throw ToolFailure(.notFound, "no frontmost application") }
             guard let win = AX.focusedWindow(of: front.processIdentifier) else {
                 throw ToolFailure(.notFound, "\(front.localizedName ?? "the front app") has no open window")
             }
             ElementStore.shared.reset()
-            let built = UITree.build(root: win, maxDepth: maxDepth, maxNodes: maxNodes)
+            var built = UITree.build(root: win, maxDepth: maxDepth, maxNodes: maxNodes)
+            // Chromium and Electron apps build their accessibility tree only when an assistive
+            // technology asks for it. A near-empty tree gets one request (once per app run) and a re-read.
+            if built.count < 8, UITree.requestedManual.insert(front.processIdentifier).inserted {
+                let appEl = AXUIElementCreateApplication(front.processIdentifier)
+                if AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
+                    usleep(250_000)
+                    ElementStore.shared.reset()
+                    built = UITree.build(root: AX.focusedWindow(of: front.processIdentifier) ?? win, maxDepth: maxDepth, maxNodes: maxNodes)
+                }
+            }
             let appName = front.localizedName ?? "?"
             let title = AX.string(win, kAXTitleAttribute) ?? ""
             return ToolOutput("\(built.count) elements in \(appName)\(title.isEmpty ? "" : ": \(title)").",
@@ -281,8 +321,8 @@ enum ScreenGrab {
 
     static func capture(window: Bool, maxSide: Int) async throws -> Shot {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let frontName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+        let frontPID = AppResolver.frontmost()?.processIdentifier
+        let frontName = AppResolver.frontmost()?.localizedName ?? ""
         var filter: SCContentFilter
         var region: CGRect
         var kind = "screen"

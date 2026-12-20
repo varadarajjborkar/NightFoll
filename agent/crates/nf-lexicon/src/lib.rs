@@ -12,10 +12,74 @@ const STOP: &[&str] = &[
     "be", "my", "me", "he", "we", "so", "no",
 ];
 const PROTECT: &[&str] = &[
-    "open", "quit", "close", "hide", "show", "turn", "on", "off", "the", "volume", "tab", "to",
-    "by", "percent", "play", "pause", "next", "set", "up", "down", "of", "in", "a", "mute", "go",
-    "for", "me", "take", "add", "remove", "from", "dock", "settings", "can", "you", "please",
-    "hey", "lock", "sleep",
+    "open",
+    "quit",
+    "close",
+    "hide",
+    "show",
+    "turn",
+    "on",
+    "off",
+    "the",
+    "volume",
+    "tab",
+    "to",
+    "by",
+    "percent",
+    "play",
+    "pause",
+    "next",
+    "set",
+    "up",
+    "down",
+    "of",
+    "in",
+    "a",
+    "mute",
+    "go",
+    "for",
+    "me",
+    "take",
+    "add",
+    "remove",
+    "from",
+    "dock",
+    "settings",
+    "can",
+    "you",
+    "please",
+    "hey",
+    "lock",
+    "sleep",
+    "click",
+    "clicks",
+    "tap",
+    "press",
+    "select",
+    "scroll",
+    "type",
+    "search",
+    "find",
+    "chat",
+    "chats",
+    "send",
+    "call",
+    "start",
+    "stop",
+    "make",
+    "mode",
+    "dark",
+    "light",
+    "window",
+    "screen",
+    "bright",
+    "brightness",
+    "new",
+    "back",
+    "here",
+    "there",
+    "this",
+    "that",
 ];
 
 #[derive(Debug, Clone)]
@@ -184,6 +248,18 @@ mod tests {
             "Chrome", "Slack", "WhatsApp", "Postman", "Firefox", "Terminal", "Calendar", "Mail",
             "Finder",
         ])
+    }
+
+    #[test]
+    fn command_words_are_not_snapped() {
+        // Live demo 2026-12-20: "click on me chat" became "Clock on Me Chat" (Clock is installed).
+        let l = Lexicon::new(&["Clock", "Chess", "Photos", "Stocks", "Notes"]);
+        assert_eq!(
+            l.correct("Could you click on me chat?"),
+            "Could you click on me chat?"
+        );
+        assert_eq!(l.correct("select the chat"), "select the chat");
+        assert_eq!(l.correct("open clock"), "open Clock");
     }
 
     #[test]

@@ -1,0 +1,476 @@
+use crate::tree::Element;
+
+/// Which of several matching things the user meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quantifier {
+    /// Any one ("open any chat", "some random chat"): the first in reading order.
+    Any,
+    /// The nth one, counting from 1.
+    Nth(usize),
+    /// The last one.
+    Last,
+}
+
+/// What a "click, select or open ..." request points at on the screen.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Target {
+    /// Name words, lower case ("me", "varad").
+    pub name: Vec<String>,
+    /// The kind of thing: chat, profile, button, tab ...
+    pub noun: Option<String>,
+    /// Which one when the name does not say.
+    pub quant: Option<Quantifier>,
+}
+
+/// What the matcher decided.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pick {
+    /// One element clearly fits.
+    Ref {
+        /// Ref to click.
+        r#ref: String,
+        /// Its label.
+        label: String,
+    },
+    /// Several fit about equally (ref, label).
+    Ambiguous(Vec<(String, String)>),
+    /// Nothing fits well enough.
+    None,
+}
+
+const STRONG_VERBS: &[&str] = &["click", "press", "tap", "hit", "select", "choose", "pick"];
+const SOFT_VERBS: &[&str] = &["open"];
+const NOUNS: &[&str] = &[
+    "chat",
+    "conversation",
+    "thread",
+    "message",
+    "contact",
+    "profile",
+    "account",
+    "user",
+    "button",
+    "tab",
+    "link",
+    "option",
+    "item",
+    "row",
+    "entry",
+    "icon",
+    "file",
+    "folder",
+    "result",
+    "email",
+    "mail",
+    "checkbox",
+    "menu",
+    "field",
+];
+const DROP: &[&str] = &[
+    "the", "a", "an", "my", "that", "this", "on", "up", "of", "for", "please", "one", "ones",
+    "and", "then", "to", "in",
+];
+
+fn singular(w: &str) -> &str {
+    match w {
+        "chats" | "buttons" | "tabs" | "links" | "profiles" | "accounts" | "contacts" | "items"
+        | "rows" | "files" | "folders" | "results" | "emails" | "conversations" | "threads"
+        | "messages" | "options" | "icons" | "users" | "entries" => w.trim_end_matches('s'),
+        _ => w,
+    }
+}
+
+fn ordinal(w: &str) -> Option<Quantifier> {
+    Some(match w {
+        "first" | "1st" | "top" => Quantifier::Nth(1),
+        "second" | "2nd" => Quantifier::Nth(2),
+        "third" | "3rd" => Quantifier::Nth(3),
+        "fourth" | "4th" => Quantifier::Nth(4),
+        "fifth" | "5th" => Quantifier::Nth(5),
+        "last" | "bottom" => Quantifier::Last,
+        "any" | "some" | "random" | "whichever" => Quantifier::Any,
+        _ => return None,
+    })
+}
+
+fn tokens(request: &str) -> Vec<String> {
+    request
+        .to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Parse the thing a request points at. With `allow_verbless` a short reply
+/// such as "the first one" or "Varad" counts (used while a chooser is up).
+pub fn parse_target(request: &str, allow_verbless: bool) -> Option<Target> {
+    let toks = tokens(request);
+    let verb_at = toks
+        .iter()
+        .position(|t| STRONG_VERBS.contains(&t.as_str()) || SOFT_VERBS.contains(&t.as_str()));
+    let go_to = toks
+        .windows(2)
+        .position(|w| (w[0] == "go" || w[0] == "switch") && w[1] == "to");
+    let rest: &[String] = match (verb_at, go_to) {
+        (Some(i), _) => &toks[i + 1..],
+        (None, Some(i)) => &toks[i + 2..],
+        (None, None) if allow_verbless && toks.len() <= 6 => &toks[..],
+        _ => return None,
+    };
+    let mut t = Target::default();
+    let mut after_marker = false;
+    for w in rest {
+        let w = w.as_str();
+        if matches!(w, "named" | "called" | "labelled" | "labeled" | "titled") {
+            after_marker = true;
+            continue;
+        }
+        if DROP.contains(&w) {
+            continue;
+        }
+        if let Some(q) = ordinal(w) {
+            t.quant = Some(q);
+            continue;
+        }
+        let s = singular(w);
+        if NOUNS.contains(&s) && !after_marker {
+            if t.noun.is_none() {
+                t.noun = Some(s.to_string());
+            }
+            continue;
+        }
+        t.name.push(w.to_string());
+    }
+    if t.name.is_empty() && t.noun.is_none() && t.quant.is_none() {
+        return None;
+    }
+    Some(t)
+}
+
+/// Whether the request has a pointing verb (click, press, select, open, go to ...).
+pub fn has_verb(request: &str) -> bool {
+    let toks = tokens(request);
+    toks.iter()
+        .any(|w| STRONG_VERBS.contains(&w.as_str()) || SOFT_VERBS.contains(&w.as_str()))
+        || toks
+            .windows(2)
+            .any(|w| (w[0] == "go" || w[0] == "switch") && w[1] == "to")
+}
+
+/// Whether `request` asks to act on something on the screen rather than on an
+/// app or a system setting. Bare "open X" is an app launch, so it counts only
+/// with a kind of thing ("open the chat named me"), an ordinal or "any".
+/// `blocking` (a chooser or dialog is up) also admits short verbless replies.
+pub fn is_screen_request(request: &str, blocking: bool) -> bool {
+    let toks = tokens(request);
+    let Some(t) = parse_target(request, blocking) else {
+        return false;
+    };
+    let strong = toks.iter().any(|w| STRONG_VERBS.contains(&w.as_str()));
+    if !has_verb(request) {
+        return blocking;
+    }
+    strong || t.noun.is_some() || t.quant.is_some()
+}
+
+fn words(s: &str) -> Vec<String> {
+    tokens(s)
+}
+
+const CHROME: &[&str] = &[
+    "close",
+    "minimize",
+    "minimise",
+    "zoom",
+    "full screen",
+    "search",
+    "settings",
+    "menu",
+    "add",
+    "new chat",
+    "new",
+    "help",
+    "back",
+    "forward",
+    "cancel",
+    "more",
+    "sidebar",
+    "ok",
+];
+
+fn role_pool(noun: Option<&str>) -> &'static [&'static str] {
+    match noun {
+        Some(
+            "chat" | "conversation" | "thread" | "message" | "contact" | "email" | "mail" | "file"
+            | "folder" | "item" | "row" | "entry" | "result",
+        ) => &["Row", "Cell", "ListItem"],
+        Some("profile" | "account" | "user") => &[
+            "Button",
+            "Row",
+            "ListItem",
+            "Cell",
+            "Link",
+            "Hyperlink",
+            "Image",
+            "RadioButton",
+        ],
+        Some("button" | "icon" | "option") => &[
+            "Button",
+            "ToolbarButton",
+            "SplitButton",
+            "PopUpButton",
+            "MenuButton",
+            "Image",
+        ],
+        Some("tab") => &["Tab", "TabItem", "RadioButton", "Button"],
+        Some("link") => &["Link", "Hyperlink"],
+        Some("menu") => &["MenuItem", "MenuButton", "PopUpButton"],
+        Some("checkbox") => &["CheckBox", "Switch"],
+        Some("field") => &["TextField", "TextArea", "SearchField", "ComboBox", "Edit"],
+        _ => &[],
+    }
+}
+
+fn name_score(name: &[String], e: &Element) -> u32 {
+    let lead = words(e.lead());
+    let all = words(&e.label);
+    if name.is_empty() || lead.is_empty() {
+        return 0;
+    }
+    let hit = |hay: &[String], n: &str| {
+        hay.iter()
+            .any(|h| h == n || (n.len() >= 3 && h.len() > n.len() && h.starts_with(n)))
+    };
+    if lead == name {
+        return 100;
+    }
+    if name.iter().all(|n| hit(&lead, n)) {
+        let extra = lead.len().saturating_sub(name.len()).min(10) as u32;
+        return 85 - 3 * extra;
+    }
+    if name.iter().all(|n| hit(&all, n)) {
+        return 55;
+    }
+    let part = name.iter().filter(|n| hit(&lead, n)).count();
+    if part * 2 >= name.len() {
+        40
+    } else {
+        0
+    }
+}
+
+/// Match a target against the elements of the focused window.
+pub fn match_target(t: &Target, elements: &[Element]) -> Pick {
+    let pool = role_pool(t.noun.as_deref());
+    let mut cands: Vec<&Element> = elements.iter().filter(|e| e.is_actionable()).collect();
+    if !pool.is_empty() {
+        let in_pool: Vec<&Element> = cands
+            .iter()
+            .copied()
+            .filter(|e| pool.contains(&e.role.as_str()))
+            .collect();
+        if !in_pool.is_empty() {
+            cands = in_pool;
+        }
+    } else if t.noun.is_none() {
+        let non_text: Vec<&Element> = cands
+            .iter()
+            .copied()
+            .filter(|e| !e.is_text_input())
+            .collect();
+        if !non_text.is_empty() {
+            cands = non_text;
+        }
+    }
+    if !t.name.is_empty() {
+        let mut scored: Vec<(u32, &Element)> = cands
+            .iter()
+            .map(|e| (name_score(&t.name, e), *e))
+            .filter(|(s, _)| *s >= 70)
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.index.cmp(&b.1.index)));
+        // The same label twice (a Row and its inner Button) is one thing.
+        scored.dedup_by(|a, b| a.1.label == b.1.label && a.0 == b.0);
+        if scored.is_empty() {
+            return Pick::None;
+        }
+        if let Some(q) = t.quant {
+            let mut list: Vec<&Element> = scored.iter().map(|(_, e)| *e).collect();
+            sort_reading(&mut list);
+            return pick_quant(q, &list);
+        }
+        let best = scored[0].0;
+        let close: Vec<&(u32, &Element)> = scored.iter().filter(|(s, _)| best - s < 15).collect();
+        if close.len() > 1 {
+            return Pick::Ambiguous(
+                close
+                    .iter()
+                    .take(4)
+                    .map(|(_, e)| (e.r#ref.clone(), e.label.clone()))
+                    .collect(),
+            );
+        }
+        let e = scored[0].1;
+        return Pick::Ref {
+            r#ref: e.r#ref.clone(),
+            label: e.label.clone(),
+        };
+    }
+    let Some(q) = t.quant else {
+        return Pick::None;
+    };
+    let mut list: Vec<&Element> = cands
+        .into_iter()
+        .filter(|e| {
+            let l = e.lead().to_lowercase();
+            !CHROME.contains(&l.as_str())
+        })
+        .collect();
+    sort_reading(&mut list);
+    pick_quant(q, &list)
+}
+
+fn sort_reading(list: &mut Vec<&Element>) {
+    list.sort_by_key(|e| match e.frame {
+        Some((x, y, _, _)) => (y, x, e.index),
+        None => (i64::MAX, i64::MAX, e.index),
+    });
+}
+
+fn pick_quant(q: Quantifier, list: &[&Element]) -> Pick {
+    let e = match q {
+        Quantifier::Any => list.first(),
+        Quantifier::Nth(n) => list.get(n.saturating_sub(1)),
+        Quantifier::Last => list.last(),
+    };
+    match e {
+        Some(e) => Pick::Ref {
+            r#ref: e.r#ref.clone(),
+            label: e.label.clone(),
+        },
+        None => Pick::None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::parse_tree;
+
+    fn whatsapp() -> Vec<Element> {
+        parse_tree(
+            "e1 Button \"New chat\" @10,10,30,30\n\
+             e2 SearchField \"Search\" @50,10,200,30\n\
+             e3 Row \"Mum | tell me when you land | 10:42\" @0,100,300,60\n\
+             e4 Row \"Me | Photos | 09:10\" @0,160,300,60\n\
+             e5 Row \"Priya Sharma | ok | Yesterday\" @0,220,300,60\n\
+             e6 Row \"Work group | lunch? | Yesterday\" @0,280,300,60\n\
+             e7 TextArea \"Type a message\" @310,500,400,40",
+        )
+    }
+
+    fn pick_ref(p: Pick) -> String {
+        match p {
+            Pick::Ref { r#ref, .. } => r#ref,
+            x => panic!("{x:?}"),
+        }
+    }
+
+    #[test]
+    fn open_the_chat_named_me_picks_the_row_led_by_me_not_one_that_mentions_me() {
+        let t = parse_target("open the chat named me", false).unwrap();
+        assert_eq!(t.noun.as_deref(), Some("chat"));
+        assert_eq!(t.name, ["me"]);
+        assert_eq!(pick_ref(match_target(&t, &whatsapp())), "e4");
+    }
+
+    #[test]
+    fn open_any_chat_takes_the_first_row_and_skips_chrome_buttons() {
+        for r in [
+            "open any chat",
+            "open some random chat",
+            "open a random chat",
+        ] {
+            let t = parse_target(r, false).unwrap();
+            assert_eq!(t.quant, Some(Quantifier::Any), "{r}");
+            assert_eq!(pick_ref(match_target(&t, &whatsapp())), "e3", "{r}");
+        }
+        let t = parse_target("open the last chat", false).unwrap();
+        assert_eq!(pick_ref(match_target(&t, &whatsapp())), "e6");
+        let t = parse_target("open the second chat", false).unwrap();
+        assert_eq!(pick_ref(match_target(&t, &whatsapp())), "e4");
+    }
+
+    #[test]
+    fn a_name_that_is_not_there_matches_nothing() {
+        let t = parse_target("open the chat named zed", false).unwrap();
+        assert_eq!(match_target(&t, &whatsapp()), Pick::None);
+    }
+
+    #[test]
+    fn two_rows_with_the_same_lead_are_ambiguous() {
+        let els = parse_tree(
+            "e1 Row \"Priya | a | 1\" @0,0,10,10\ne2 Row \"Priya | b | 2\" @0,20,10,10\ne3 Row \"Sam | c | 3\" @0,40,10,10",
+        );
+        let t = parse_target("open the priya chat", false).unwrap();
+        match match_target(&t, &els) {
+            Pick::Ambiguous(v) => assert_eq!(v.len(), 2),
+            x => panic!("{x:?}"),
+        }
+    }
+
+    #[test]
+    fn chrome_profiles() {
+        let els = parse_tree(
+            "e2 Button \"Close\" @0,0,20,20\ne14 Button \"Varad\" @100,200,150,150\ne15 Button \"Guest\" @300,200,150,150\ne16 Button \"Add\" @500,200,150,150",
+        );
+        let t = parse_target("pick the varad profile", false).unwrap();
+        assert_eq!(pick_ref(match_target(&t, &els)), "e14");
+        let t = parse_target("choose the first profile", false).unwrap();
+        assert_eq!(pick_ref(match_target(&t, &els)), "e14");
+        let t = parse_target("guest", true).unwrap();
+        assert_eq!(pick_ref(match_target(&t, &els)), "e15");
+        let t = parse_target("the second one", true).unwrap();
+        assert_eq!(pick_ref(match_target(&t, &els)), "e15");
+    }
+
+    #[test]
+    fn clicking_a_named_button_by_prefix_or_word() {
+        let els =
+            parse_tree("e1 Button \"Save as PDF...\" @0,0,10,10\ne2 Button \"Cancel\" @20,0,10,10");
+        let t = parse_target("click save", false).unwrap();
+        assert_eq!(pick_ref(match_target(&t, &els)), "e1");
+        let t = parse_target("press the cancel button", false).unwrap();
+        assert_eq!(pick_ref(match_target(&t, &els)), "e2");
+    }
+
+    #[test]
+    fn which_requests_are_about_the_screen() {
+        for r in [
+            "open the chat named me",
+            "open any chat",
+            "click the save button",
+            "select the varad profile",
+            "click save",
+            "choose the second one",
+            "switch to the last tab",
+        ] {
+            assert!(is_screen_request(r, false), "{r}");
+        }
+        for r in [
+            "open chrome",
+            "open safari",
+            "go to whatsapp",
+            "turn the volume down",
+            "switch to slack",
+            "close the tab",
+            "what is the time",
+        ] {
+            assert!(!is_screen_request(r, false), "{r}");
+        }
+        assert!(!is_screen_request("varad", false));
+        assert!(is_screen_request("varad", true));
+        assert!(is_screen_request("the first one", true));
+    }
+}

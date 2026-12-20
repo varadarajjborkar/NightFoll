@@ -1458,6 +1458,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-screen"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "nf-telemetry"
 version = "0.1.0"
 dependencies = [
@@ -1513,6 +1520,7 @@ dependencies = [
  "nf-mcp",
  "nf-planner",
  "nf-safety",
+ "nf-screen",
  "nf-telemetry",
  "nf-testkit",
  "nf-voice",

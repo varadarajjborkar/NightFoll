@@ -74,6 +74,12 @@ pub struct MockState {
     pub focused_secure: bool,
     /// Every text typed by `ui_type`, in order.
     pub typed: Vec<String>,
+    /// Element lines `ui_tree` returns for the focused window (`e1 Button "OK" @0,0,10,10`);
+    /// `None` makes `ui_tree` answer that the app has no open window.
+    pub ui_tree: Option<String>,
+    /// A scripted perception stream. `Some` makes the mock list and serve the executor extras
+    /// `perception_poll` and `perception_status` (outside the spec, like the real executor).
+    pub perception: Option<MockPerception>,
 }
 
 impl Default for MockState {
@@ -106,7 +112,41 @@ impl Default for MockState {
             front_window_title: None,
             focused_secure: false,
             typed: Vec::new(),
+            ui_tree: None,
+            perception: None,
         }
+    }
+}
+
+/// A scripted change-event stream for the mock executor. Tests push events (from a call hook,
+/// "between" calls) and the mock serves them through `perception_poll`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct MockPerception {
+    /// Events so far (the JSON the executor sends).
+    pub events: Vec<Value>,
+    /// Monotonic clock of the fake stream, in milliseconds.
+    pub clock_ms: u64,
+    /// Polls that still report "not settled" after the last event.
+    pub settle_polls: u32,
+    /// How many polls report "not settled" after each new event.
+    pub settle_after: u32,
+    /// Times `perception_poll` was called.
+    pub polls: u32,
+    /// Make every poll report an unsettled screen (a stream that never settles).
+    pub never_settles: bool,
+}
+
+impl MockPerception {
+    /// Add an event. `bbox` is optional; `significance` 0 to 1.
+    pub fn push(&mut self, kind: &str, app: &str, title: &str, significance: f64) {
+        self.clock_ms += 50;
+        let seq = self.events.len() as u64 + 1;
+        self.events.push(json!({
+            "seq": seq, "t_ms": self.clock_ms, "kind": kind, "app": app, "title": title,
+            "area": significance / 2.0, "significance": significance,
+        }));
+        self.settle_polls = self.settle_after.max(1);
     }
 }
 
@@ -342,6 +382,24 @@ impl MockExecutor {
                 }
                 v
             })
+            .chain(self.extra_tools())
+            .collect()
+    }
+
+    /// Executor extras outside the spec: only when a perception stream is scripted.
+    fn extra_tools(&self) -> Vec<Value> {
+        if self.state().perception.is_none() {
+            return Vec::new();
+        }
+        ["perception_poll", "perception_status"]
+            .iter()
+            .map(|n| {
+                json!({
+                    "name": n,
+                    "description": "executor extra: screen change events",
+                    "inputSchema": {"type": "object", "properties": {}, "additionalProperties": true},
+                })
+            })
             .collect()
     }
 
@@ -355,7 +413,8 @@ impl MockExecutor {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
-        if self.cfg.hide_tools.contains(&name) || self.catalog.get(&name).is_none() {
+        let extra = name.starts_with("perception_") && self.state().perception.is_some();
+        if self.cfg.hide_tools.contains(&name) || (self.catalog.get(&name).is_none() && !extra) {
             return Err((-32602, format!("unknown tool: {name}")));
         }
         self.calls
@@ -417,7 +476,11 @@ impl MockExecutor {
     }
 
     fn is_read_only(&self, name: &str) -> bool {
-        name.contains("_get_") || name.ends_with("_list") || name == "app_list_running"
+        name.contains("_get_")
+            || name.ends_with("_list")
+            || name == "app_list_running"
+            || name == "ui_tree"
+            || name.starts_with("perception_")
     }
 
     fn run_tool(&self, name: &str, a: &Value, meta: &Value) -> ToolOutcome {
@@ -791,6 +854,64 @@ impl MockExecutor {
             }
             "ui_click" | "ui_move" | "ui_drag" | "ui_scroll" | "ui_key" => {
                 pointer_tool(&mut s, name, a)
+            }
+            "ui_tree" => match s.ui_tree.clone() {
+                Some(t) => {
+                    let n = t.lines().filter(|l| !l.trim().is_empty()).count();
+                    let front = s.running.first().cloned().unwrap_or_default();
+                    let mut o = ToolOutcome::success(format!("{n} elements in {front}."));
+                    o.data.insert("app".into(), json!(front));
+                    o.data.insert("nodes".into(), json!(n));
+                    o.data.insert("truncated".into(), json!(false));
+                    o.data.insert("tree".into(), json!(t));
+                    o
+                }
+                None => {
+                    ToolOutcome::failure(ErrorCode::NotFound, "the front app has no open window")
+                }
+            },
+            "perception_poll" => {
+                let since = int("since").unwrap_or(0).max(0) as u64;
+                let front = s.running.first().cloned().unwrap_or_default();
+                let title = s
+                    .windows
+                    .iter()
+                    .find(|w| w.focused)
+                    .map(|w| w.title.clone())
+                    .unwrap_or_default();
+                let Some(p) = s.perception.as_mut() else {
+                    return ToolOutcome::failure(ErrorCode::Unsupported, "no perception");
+                };
+                p.polls += 1;
+                let events: Vec<Value> = p
+                    .events
+                    .iter()
+                    .filter(|e| e["seq"].as_u64().unwrap_or(0) > since)
+                    .cloned()
+                    .collect();
+                let unsettled = p.never_settles || p.settle_polls > 0;
+                if p.settle_polls > 0 {
+                    p.settle_polls -= 1;
+                }
+                let mut o = ToolOutcome::success(format!("{} events", events.len()));
+                o.data.insert("seq".into(), json!(p.events.len()));
+                o.data.insert("events".into(), json!(events));
+                o.data.insert(
+                    "state".into(),
+                    json!({
+                        "front_app": front, "window_title": title,
+                        "quiet_ms": if unsettled { 40 } else { 600 },
+                        "settled": !unsettled, "masked_cells": 0, "streaming": true,
+                    }),
+                );
+                o
+            }
+            "perception_status" => {
+                let mut o = ToolOutcome::success("perception ready");
+                o.data.insert("streaming".into(), json!(true));
+                o.data.insert("accessibility".into(), json!(true));
+                o.data.insert("screen_recording".into(), json!(true));
+                o
             }
             "screen_capture" => match &self.cfg.screen {
                 Some(sc) => {

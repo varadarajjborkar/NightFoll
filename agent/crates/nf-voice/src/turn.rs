@@ -27,12 +27,14 @@ pub fn is_hanging(text: &str) -> bool {
     HANGING.contains(&last.as_str())
 }
 
+/// Decides when a pause ends the turn: a short pause after a complete phrase, a longer one after a hanging word.
 pub struct TurnDetector {
     short_ms: u64,
     long_ms: u64,
 }
 
 impl TurnDetector {
+    /// Detector with the pause lengths from `cfg`.
     pub fn new(cfg: &VoiceConfig) -> Self {
         Self {
             short_ms: cfg.turn_silence_ms,

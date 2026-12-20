@@ -10,6 +10,8 @@ pub enum Route {
     Fast,
     /// The planner produced the calls.
     Planner,
+    /// A named thing on the screen was clicked by accessibility ref or by the vision grounder.
+    Screen,
     /// The planner answered with text (a question or "cannot do").
     Reply,
     /// Every call was refused by the safety gate.
@@ -18,6 +20,8 @@ pub enum Route {
     Cancelled,
     /// Something failed before or during execution.
     Error,
+    /// Only filler words ("uh", "um", "okay"): nothing to do, nothing said.
+    Ignored,
 }
 
 /// One executed tool call.
@@ -154,6 +158,32 @@ pub struct ContextInfo {
     pub reads: u32,
 }
 
+/// What screen perception did for one request. Counts, kinds and timings only: never window
+/// titles, labels or pixels.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PerceptionInfo {
+    /// Estimated tokens of the `[screen]` block (0 when none was added).
+    pub block_tokens: usize,
+    /// Elements shown in the block.
+    pub shown: usize,
+    /// Actionable elements left out of the block.
+    pub hidden: usize,
+    /// Rounds of the observe-act-verify loop (1 when it did not continue).
+    pub rounds: u32,
+    /// Change events seen after actions.
+    pub events: u32,
+    /// Waits for the screen that ended with a settled screen.
+    pub settled: u32,
+    /// Waits that hit the cap or saw no reaction.
+    pub unsettled: u32,
+    /// How the target was found: `ref`, `ambiguous`, `vision` or `none`.
+    pub target: Option<String>,
+    /// Time spent on perception (reads, waits), milliseconds.
+    pub ms: f64,
+    /// `perception_poll` and `ui_tree` calls made.
+    pub reads: u32,
+}
+
 /// Everything about one handled request.
 #[derive(Debug, Clone, Serialize)]
 pub struct RequestReport {
@@ -192,6 +222,8 @@ pub struct RequestReport {
     pub planner: Option<PlannerInfo>,
     /// Machine context details; `None` when `context.machine` is off.
     pub context: Option<ContextInfo>,
+    /// Screen perception details; `None` when it did nothing for this request.
+    pub perception: Option<PerceptionInfo>,
 }
 
 impl RequestReport {
@@ -214,12 +246,13 @@ impl RequestReport {
             replanned: false,
             planner: None,
             context: None,
+            perception: None,
         }
     }
 
     /// Whether every executed call succeeded and nothing was refused.
     pub fn succeeded(&self) -> bool {
-        matches!(self.route, Route::Fast | Route::Planner)
+        matches!(self.route, Route::Fast | Route::Planner | Route::Screen)
             && self.refusals.is_empty()
             && self.calls.iter().all(|c| c.ok == Some(true))
     }
@@ -230,7 +263,9 @@ impl RequestReport {
         let route = match self.route {
             Route::Fast => format!("fast path ({})", self.rules.join(", ")),
             Route::Planner => "planner".to_string(),
+            Route::Screen => "screen target".to_string(),
             Route::Reply => "planner reply".to_string(),
+            Route::Ignored => "ignored (filler only)".to_string(),
             Route::Refused => "refused".to_string(),
             Route::Cancelled => "cancelled".to_string(),
             Route::Error => "error".to_string(),
