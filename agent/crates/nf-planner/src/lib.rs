@@ -29,8 +29,9 @@ mod tools;
 
 pub use client::{init_tls, ChatClient, ChatResult, HostHealth, RawToolCall, Usage};
 pub use context::{
-    build_user_message, platform_notes, system_prompt, PlanContext, RecentAction, ANDROID_NOTES,
-    SYSTEM_PROMPT, SYSTEM_PROMPT_V2, SYSTEM_PROMPT_V3,
+    build_user_message, build_user_message_v6, platform_notes, split_block, system_prompt, Order6,
+    PlanContext, RecentAction, Sections6, ANDROID_NOTES, SYSTEM_PROMPT, SYSTEM_PROMPT_V2,
+    SYSTEM_PROMPT_V3, SYSTEM_PROMPT_V6,
 };
 pub use error::PlannerError;
 pub use inline::parse_inline_tool_calls;

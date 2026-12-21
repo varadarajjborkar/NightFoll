@@ -332,6 +332,16 @@ Speech-to-text may garble them, so match sound-alikes. An os terms: line in the 
     /// mentions nothing the always-on section does not already say. A core term is repeated
     /// only as a one-line alias when the words were not among its shown synonyms.
     pub fn lookup(&self, request: &str, max_chars: usize) -> Option<String> {
+        self.lookup_with(request, max_chars, true)
+    }
+
+    /// Like [`OsTerms::lookup`] for a prompt with no always-on section (prompt v6): every term
+    /// the request names gets its line, core terms included.
+    pub fn lookup_named(&self, request: &str, max_chars: usize) -> Option<String> {
+        self.lookup_with(request, max_chars, false)
+    }
+
+    fn lookup_with(&self, request: &str, max_chars: usize, core_shown: bool) -> Option<String> {
         let mut out = String::new();
         let mut used = HashSet::new();
         for h in self.find(request) {
@@ -343,7 +353,7 @@ Speech-to-text may garble them, so match sound-alikes. An os terms: line in the 
             if matches!(t.kind.as_str(), "pane" | "setting") || !used.insert(t.id.clone()) {
                 continue;
             }
-            let l = if t.core {
+            let l = if t.core && core_shown {
                 if self.is_shown(t, &h) || is_plural_of_shown(t, &h) {
                     continue;
                 }

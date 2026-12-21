@@ -286,7 +286,7 @@ impl Agent {
         }
     }
 
-    fn px_info(rep: &mut RequestReport) -> &mut PerceptionInfo {
+    pub(super) fn px_info(rep: &mut RequestReport) -> &mut PerceptionInfo {
         rep.perception.get_or_insert_with(PerceptionInfo::default)
     }
 

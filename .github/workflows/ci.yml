@@ -37,6 +37,8 @@ jobs:
           workspaces: agent
       - name: Install ALSA headers (nf-voice microphone capture builds alsa-sys on Linux)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+      - name: Drop the cached sherpa-onnx prebuilt libs (a restored cache keeps the folder without the .a files, and the build script trusts the folder)
+        run: rm -rf target/sherpa-onnx-prebuilt && cargo clean -p sherpa-onnx-sys
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy

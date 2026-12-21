@@ -61,6 +61,121 @@ pub fn skeleton(k: &str) -> String {
     out
 }
 
+/// A phonetic key for one name word, tuned for names said in English and Indian English: vowel
+/// runs collapse to one `A` (aa, a, ee, i, oo, u and the final a or ah are the same), `th dh bh kh
+/// gh jh sh ph ch` fold to their plain consonant, `w` is `v`, `z` is `j`, a silent `h` and doubled
+/// letters vanish, `c` is `s` before e, i, y and `k` elsewhere, `y` is a vowel except before a vowel
+/// at the start ("Yash"). Two words with the same key sound alike for a listener who does not
+/// know the spelling.
+pub fn name_key(word: &str) -> String {
+    let w: String = word
+        .chars()
+        .filter(|c| c.is_alphabetic())
+        .flat_map(char::to_lowercase)
+        .collect();
+    let mut t = w;
+    for (a, b) in [
+        ("tch", "C"),
+        ("ch", "C"),
+        ("sh", "s"),
+        ("ph", "f"),
+        ("bh", "b"),
+        ("dh", "d"),
+        ("th", "t"),
+        ("kh", "k"),
+        ("gh", "g"),
+        ("jh", "j"),
+        ("ck", "k"),
+        ("wr", "r"),
+        ("kn", "n"),
+        ("qu", "kv"),
+        ("x", "ks"),
+        ("q", "k"),
+        ("z", "j"),
+        ("w", "v"),
+    ] {
+        t = t.replace(a, b);
+    }
+    let cs: Vec<char> = t.chars().collect();
+    let is_v = |c: char| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u');
+    let mut out = String::new();
+    for (i, &c) in cs.iter().enumerate() {
+        let prev = i.checked_sub(1).map(|j| cs[j]);
+        let next = cs.get(i + 1).copied();
+        let ch = match c {
+            c if is_v(c) => 'A',
+            'y' if i == 0 && next.is_some_and(is_v) => 'y',
+            'y' => 'A',
+            // A silent h after a vowel or between consonants; an initial h is dropped too.
+            'h' => continue,
+            'c' if matches!(next, Some('e' | 'i' | 'y')) => 's',
+            'c' => 'k',
+            'C' => 'c',
+            c => c,
+        };
+        let _ = prev;
+        if out.ends_with(ch) {
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn cons_skeleton(k: &str) -> String {
+    k.chars().filter(|c| *c != 'A').collect()
+}
+
+/// How alike a heard name sounds to a name on the screen, 0 to 100, or `None`. Spoken words and
+/// name words may be split differently ("R in Bains", "Aaryan Bains"; "Me Jet", "MeJet"): the
+/// keys are compared joined. The first syllable may be dropped or changed when the rest matches
+/// at length ("Anshu Verma", "Priyanshu Verma"). Short names need the same key; a near key counts
+/// only when the consonants are the same. Callers match against the visible candidates only (a
+/// closed set) and keep their margin rule, so a sound match never beats an exact or a clearly
+/// better label.
+pub fn phonetic_score(spoken: &[String], name: &[String]) -> Option<u32> {
+    let sk: String = spoken.iter().map(|w| name_key(w)).collect();
+    let nk: String = name.iter().map(|w| name_key(w)).collect();
+    let (sl, nl) = (sk.chars().count(), nk.chars().count());
+    if sl < 3 || nl < 3 {
+        return None;
+    }
+    if sk == nk {
+        return Some(82);
+    }
+    // A leading vowel run is the part people drop or add ("Ryan" for "Aaryan").
+    let strip = |k: &str| k.strip_prefix('A').unwrap_or(k).to_string();
+    let (a, b) = (strip(&sk), strip(&nk));
+    if a == b && a.chars().count() >= 4 {
+        return Some(78);
+    }
+    // The first syllable dropped: what is left must be long and equal.
+    let tail = |long: &str, short: &str| {
+        long.ends_with(short)
+            && long.chars().count() - short.chars().count() <= 3
+            && short.chars().count() >= 7
+    };
+    if tail(&nk, &sk) {
+        return Some(74);
+    }
+    if tail(&sk, &nk) {
+        return Some(70);
+    }
+    // The first sound changed ("Bavya" for "Bhavya" is the same key; "Davya" is one sound off).
+    let (c1, c2): (Vec<char>, Vec<char>) = (sk.chars().collect(), nk.chars().collect());
+    if c1.len() == c2.len() && c1.len() >= 7 && c1[1..] == c2[1..] && c1[0] != 'A' && c2[0] != 'A' {
+        return Some(72);
+    }
+    // Near keys with the same consonants (the vowels differ).
+    if sl.min(nl) >= 8
+        && similarity(&sk, &nk) >= 0.85
+        && similarity(&cons_skeleton(&sk), &cons_skeleton(&nk)) >= 0.97
+    {
+        return Some(76);
+    }
+    None
+}
+
 /// Edit distance (insert, delete, substitute) in letters.
 pub fn levenshtein(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
@@ -281,5 +396,62 @@ mod tests {
         assert!(similarity("abc", "abc") > 0.99);
         assert_eq!(sound_key("Vaibhav"), sound_key("Vaibav"));
         assert_eq!(skeleton("vaibav"), "vbv");
+    }
+
+    fn ph(a: &str, b: &str) -> Option<u32> {
+        phonetic_score(&words(a), &words(b))
+    }
+
+    #[test]
+    fn names_that_sound_alike_match() {
+        for (a, b) in [
+            ("Ryan Bains", "Aaryan Bains"),
+            ("R in Bains", "Aaryan Bains"),
+            ("Me Jet", "MeJet"),
+            ("Mi Jet", "MeJet"),
+            ("my jet", "MeJet"),
+            ("Atarov Sarav", "Atharv Sarav"),
+            ("Anshu Verma", "Priyanshu Verma"),
+            ("Avya Kapoor", "Bhavya Kapoor"),
+            ("Bavya Kapoor", "Bhavya Kapoor"),
+            ("Dhruv Malhotra", "Druv Malhotra"),
+            ("Pooja Sharma", "Puja Sharma"),
+            ("Kavitha Rao", "Kavita Rao"),
+            ("Shreya Iyer", "Sreya Iyer"),
+            ("Phalguni Shah", "Falguni Shah"),
+            ("Neeraj Chopra", "Niraj Chopra"),
+            ("Sandeep Nair", "Sandip Nair"),
+            ("Zoya Khan", "Joya Khan"),
+            ("Wasim Akram", "Vasim Akram"),
+            ("Muhammad Ali", "Mohammed Ali"),
+            ("Siddharth Menon", "Sidharth Menon"),
+            ("Rajesh Kumar", "Rajesh Kumaar"),
+            ("Vaibhav Naudiyal", "Vybhav Naudial"),
+            ("Katherine Lee", "Catherine Lee"),
+        ] {
+            assert!(ph(a, b).is_some(), "{a} should sound like {b}");
+        }
+    }
+
+    #[test]
+    fn different_names_do_not_match() {
+        for (a, b) in [
+            ("Aaryan Bains", "Vikram Bains"),
+            ("Priya Nair", "Riya Nair"),
+            ("Priya", "Riya"),
+            ("Rahul Sharma", "Rohan Sharma"),
+            ("Ankit Jain", "Anjali Jain"),
+            ("Neha Gupta", "Nitin Gupta"),
+            ("Karan Johar", "Karan Arora"),
+            ("Vikram Rao", "Vikas Rao"),
+            ("Aarav Mehta", "Arav Mehra"),
+            ("Deepak Roy", "Dipika Roy"),
+            ("Sam Lee", "Tom Lee"),
+            ("Anita Desai", "Amit Desai"),
+            ("Ishaan", "Ishita"),
+            ("Mohan Das", "Mohit Das"),
+        ] {
+            assert!(ph(a, b).is_none(), "{a} must not match {b}: {:?}", ph(a, b));
+        }
     }
 }

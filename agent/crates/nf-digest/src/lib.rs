@@ -8,9 +8,14 @@ mod digest;
 mod ids;
 mod mention;
 mod retrieve;
+mod salience;
 
 pub use digest::{
     est_tokens, Digest, DigestInput, DigestOpts, Digester, Fact, TabInfo, LEGEND, TAB_LEGEND,
 };
 pub use ids::{IdEntry, IdMemory};
 pub use retrieve::{ScreenHints, Selection, ToolRetriever, CORE};
+pub use salience::{
+    decide as salience_decide, focus_line, named_element, ordinal_among, ordinal_pick,
+    parse_utterance, rank_elements, Cand, Ordinal, Utterance, Verb, Verdict, Weights,
+};

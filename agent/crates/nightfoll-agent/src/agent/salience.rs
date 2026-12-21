@@ -1,0 +1,369 @@
+//! Prompt v6 and the precedence rule (workstream prompt-v6).
+//!
+//! One ladder everywhere: conversation, then the front window, then other windows and tabs, then
+//! installed apps and OS components, then the web. This module applies it in three places: the
+//! fast path (a name rule yields to a clear match in the front window), the screen route (only a
+//! single-clause click-like utterance, options from the ranker) and the planner prompt (`[focus]`,
+//! `[conversation]`, dynamic tools). The ranker is `nf_digest::salience`.
+//!
+//! Switches: `planner.prompt_version = 6` or `NIGHTFOLL_PROMPT6=A|B` (the section order of the
+//! prompt, see `docs/design/prompt-v6.md`); `NIGHTFOLL_P6_LAYOUT=0` keeps the old prompt and only
+//! routes; `NIGHTFOLL_P6_ROUTING=0` keeps the old routes and only changes the prompt;
+//! `NIGHTFOLL_SALIENCE=name=value,...` overrides ranker weights (grid search).
+
+use super::*;
+use nf_digest::{
+    focus_line, named_element, ordinal_among, ordinal_pick, parse_utterance, rank_elements,
+    salience_decide, Digest, Verdict, Weights,
+};
+use nf_planner::Order6;
+use std::collections::VecDeque;
+
+/// One finished request, as the conversation section tells it.
+struct Turn {
+    request: String,
+    did: String,
+    entity: Option<String>,
+    pending: bool,
+}
+
+/// Prompt v6 state: the switches, the weights and the last turns.
+pub(crate) struct SalState {
+    /// Prompt layout v6 (sections, `[focus]`, `[conversation]`, dynamic tools).
+    pub(crate) layout: bool,
+    /// Precedence in the routes.
+    pub(crate) routing: bool,
+    pub(crate) order: Order6,
+    pub(crate) weights: Weights,
+    turns: Mutex<VecDeque<Turn>>,
+    /// The request as spoken named the OS, an app or the Mac (the device routing strips "on my
+    /// Mac" from the text before the pipeline sees it).
+    scoped: std::sync::atomic::AtomicBool,
+}
+
+impl SalState {
+    pub(crate) fn new(cfg: &Config) -> Self {
+        let env = std::env::var("NIGHTFOLL_PROMPT6").unwrap_or_default();
+        let on =
+            cfg.planner.prompt_version == 6 || matches!(env.as_str(), "A" | "B" | "a" | "b" | "1");
+        let off = |k: &str| std::env::var(k).is_ok_and(|v| v == "0");
+        let b = env.eq_ignore_ascii_case("b")
+            || (env.is_empty() && cfg.planner.prompt6_order.eq_ignore_ascii_case("b"));
+        let mut weights = Weights::default();
+        if let Ok(o) = std::env::var("NIGHTFOLL_SALIENCE") {
+            weights = weights.with_overrides(&o);
+        }
+        Self {
+            layout: on && !off("NIGHTFOLL_P6_LAYOUT"),
+            routing: on && !off("NIGHTFOLL_P6_ROUTING"),
+            order: if b { Order6::Literal } else { Order6::Near },
+            weights,
+            turns: Mutex::new(VecDeque::new()),
+            scoped: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn set_scoped(&self, said: &str) {
+        self.scoped.store(
+            parse_utterance(said).scoped(),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+
+    /// Whether the request, as spoken or as the pipeline sees it, names a global place.
+    pub(crate) fn is_scoped(&self, now: &str) -> bool {
+        self.scoped.load(std::sync::atomic::Ordering::SeqCst) || parse_utterance(now).scoped()
+    }
+
+    /// Labels the last three turns named or acted on.
+    fn named(&self) -> Vec<String> {
+        let g = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter()
+            .filter_map(|t| {
+                t.entity
+                    .as_ref()
+                    .map(|e| e.split(" (").next().unwrap_or(e).to_string())
+            })
+            .collect()
+    }
+}
+
+/// What the gate decided.
+pub(super) enum SalOut {
+    /// Nothing clear: the old flow goes on.
+    Pass,
+    /// Two actions in one utterance: no click route, the planner takes it.
+    Compound,
+    /// Click this.
+    Click(ToolCall),
+    /// A question was put (or the request is finished).
+    Handled,
+}
+
+/// Calls that name something global (an app, a pane, a site, a tab by title).
+fn name_based(calls: &[ToolCall], ordinal: bool) -> bool {
+    !calls.is_empty()
+        && calls.iter().all(|c| match c.name.as_str() {
+            "settings_open" | "app_open" | "app_focus" | "browser_open_url" | "file_open" => true,
+            // A tab chosen by its title; "the last tab", "next tab" are positions.
+            "browser_tab_switch" => !ordinal && c.arguments.get("relative").is_none(),
+            _ => false,
+        })
+}
+
+impl Agent {
+    /// The precedence gate. `fast` is what the fast path matched (then only a clear match in the
+    /// front window overrides it); `None` is the deferred path.
+    pub(super) async fn salience_gate(
+        &self,
+        tr: &Transcript,
+        fast: Option<&[ToolCall]>,
+        strict: bool,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> SalOut {
+        let strict = strict || fast.is_some();
+        if !self.sal.routing || !self.cfg.perception.enabled || self.platform == Platform::Android {
+            return SalOut::Pass;
+        }
+        let u = parse_utterance(&tr.text);
+        if fast.is_some_and(|c| !name_based(c, u.ordinal.is_some())) {
+            return SalOut::Pass;
+        }
+        // "in system settings", "the settings app": the OS is named, it wins the ladder.
+        if self.sal.is_scoped(&tr.text) {
+            return SalOut::Pass;
+        }
+        if u.compound {
+            return if strict {
+                SalOut::Pass
+            } else {
+                SalOut::Compound
+            };
+        }
+        if !u.click_like() {
+            return SalOut::Pass;
+        }
+        // A sentence with no verb is a name only when it is short ("Me Jet"); a long one is talk.
+        if matches!(u.verbs.first(), Some(nf_digest::Verb::Bare)) && u.words.len() > 4 {
+            return SalOut::Pass;
+        }
+        // Before the intents, swipes and boards only an explicit click verb is ours: a bare
+        // phrase ("next short") may be theirs, and the deferred gate still sees it after them.
+        if fast.is_none() && strict && !matches!(u.verbs.first(), Some(nf_digest::Verb::Click)) {
+            return SalOut::Pass;
+        }
+        let Some(els) = self
+            .px_elements(cancel, rep, Some(Duration::from_millis(1500)))
+            .await
+        else {
+            return SalOut::Pass;
+        };
+        let w = &self.sal.weights;
+        let named = self.sal.named();
+        let list = rank_elements(&u, &els, &named, w);
+        // "his chat", "that one": nothing is named, the conversation names it.
+        if let Some(c) = named_element(&u, &els, &named) {
+            return self.sal_click(rep, &els, &c.r#ref, &c.reason);
+        }
+        if u.ordinal.is_some() {
+            if let Some(c) = ordinal_among(&u, &list, &els, w) {
+                return self.sal_click(rep, &els, &c.r#ref, &c.reason);
+            }
+            if list.first().is_none_or(|t| f64::from(t.name) < w.ask_floor) {
+                if let Some(c) = ordinal_pick(&u, &els) {
+                    return self.sal_click(rep, &els, &c.r#ref, &c.reason);
+                }
+            }
+        }
+        // A bare phrase with no verb is a name only when it is (nearly) the whole label: "not"
+        // is the start of "Notifications", not a request for it.
+        let bare = matches!(u.verbs.first(), Some(nf_digest::Verb::Bare));
+        match salience_decide(&list, w) {
+            Verdict::Act(c) if bare && c.name < 100 && c.cover < 0.75 => SalOut::Pass,
+            Verdict::Act(c) => {
+                // A global rule gives way only to a whole, clear name in the window in front:
+                // "open terminal" is the app, not a file called "Terminal usage guide".
+                let partial = c.name < 100 && c.cover < 0.75;
+                if strict && (f64::from(c.name) < w.act_floor || partial) {
+                    return SalOut::Pass;
+                }
+                // An app named in full beats a label that only starts with the name.
+                if partial
+                    && self
+                        .fast
+                        .resolver()
+                        .apps()
+                        .resolve(&c.span, false)
+                        .is_some()
+                {
+                    return SalOut::Pass;
+                }
+                self.sal_click(rep, &els, &c.r#ref, &c.reason)
+            }
+            Verdict::Ask(cs) if cs.len() >= 2 => {
+                let refs: Vec<String> = cs.iter().map(|c| c.r#ref.clone()).collect();
+                let choices = nf_screen::choices_of(&els, &refs);
+                if choices.len() < 2 {
+                    return SalOut::Pass;
+                }
+                rep.rules.push("salience_ask".into());
+                Self::px_info(rep).target = Some("ambiguous".into());
+                self.ask_which(rep, choices, self.px.epoch());
+                SalOut::Handled
+            }
+            _ => SalOut::Pass,
+        }
+    }
+
+    fn sal_click(
+        &self,
+        rep: &mut RequestReport,
+        els: &[nf_screen::Element],
+        r: &str,
+        why: &str,
+    ) -> SalOut {
+        self.note_chosen(els, r, None);
+        rep.rules.push(format!("salience:{why}"));
+        Self::px_info(rep).target = Some("ref".into());
+        SalOut::Click(ToolCall::new("ui_click", json!({ "ref": r })))
+    }
+
+    /// The `[focus]` section and whether the screen answers the request (then the OS terms are
+    /// left out and `settings_open` is not offered).
+    pub(super) async fn sal_focus(
+        &self,
+        tr: &Transcript,
+        dg: Option<&Digest>,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> (Option<String>, bool) {
+        if !self.sal.layout || self.platform == Platform::Android || !self.cfg.perception.enabled {
+            return (None, false);
+        }
+        let u = parse_utterance(&tr.text);
+        // Two actions in one sentence: no element is "the" target, the planner splits it.
+        if u.compound {
+            return (None, false);
+        }
+        let Some(els) = self
+            .px_elements(cancel, rep, Some(Duration::from_millis(1500)))
+            .await
+        else {
+            return (None, false);
+        };
+        let w = &self.sal.weights;
+        let list = rank_elements(&u, &els, &self.sal.named(), w);
+        let id_of = |r: &str| {
+            dg.and_then(|d| d.entries.iter().find(|e| e.r#ref == r))
+                .map(|e| e.id.clone())
+        };
+        let mut lines: Vec<String> = Vec::new();
+        if u.ordinal.is_some() {
+            let pick = ordinal_among(&u, &list, &els, w).or_else(|| ordinal_pick(&u, &els));
+            if let Some(c) = pick {
+                lines.push(focus_line(&c, id_of(&c.r#ref).as_deref()));
+            }
+        }
+        for c in list
+            .iter()
+            .filter(|c| f64::from(c.name) >= w.ask_floor - 15.0)
+            .take(3)
+        {
+            if lines
+                .iter()
+                .any(|l| l.contains(&format!("\"{}\"", c.label)))
+            {
+                continue;
+            }
+            lines.push(focus_line(c, id_of(&c.r#ref).as_deref()));
+        }
+        let wins = !u.scoped() && matches!(salience_decide(&list, w), Verdict::Act(_));
+        ((!lines.is_empty()).then(|| lines.join("\n")), wins)
+    }
+
+    /// The `[conversation]` section: the last three requests in the user's words, what was done
+    /// and the entities named.
+    pub(super) fn sal_conversation(&self) -> Option<String> {
+        if !self.sal.layout {
+            return None;
+        }
+        let g = self.sal.turns.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_empty() {
+            return None;
+        }
+        let mut out = Vec::new();
+        for t in g.iter() {
+            out.push(format!("user said: \"{}\" -> {}", t.request, t.did));
+        }
+        if let Some(t) = g.back().filter(|t| t.pending) {
+            out.push(format!("waiting for the answer to: {}", t.did));
+        }
+        let ents: Vec<String> = g.iter().filter_map(|t| t.entity.clone()).collect();
+        if !ents.is_empty() {
+            out.push(format!("named: {}", ents.join("; ")));
+        }
+        Some(out.join("\n"))
+    }
+
+    /// Remember a finished request for the next prompt.
+    pub(super) fn sal_record(&self, tr: &Transcript, rep: &RequestReport) {
+        if !self.sal.layout {
+            return;
+        }
+        let els = self.px.last_elements();
+        let mut did: Vec<String> = Vec::new();
+        let mut entity = None;
+        for c in rep.calls.iter().filter(|c| c.ok == Some(true)).take(3) {
+            if c.tool == "ui_click" {
+                let label = c
+                    .args
+                    .get("ref")
+                    .and_then(Value::as_str)
+                    .and_then(|r| els.iter().find(|e| e.r#ref == r));
+                if let Some(e) = label {
+                    entity = Some(format!("{} ({})", e.lead(), e.role.to_lowercase()));
+                    did.push(format!("clicked \"{}\"", e.lead()));
+                    continue;
+                }
+            }
+            let arg = ["app", "url", "pane", "match", "text"]
+                .iter()
+                .find_map(|k| c.args.get(*k).and_then(Value::as_str))
+                .unwrap_or("");
+            if let ("app_open" | "app_focus", false) = (c.tool.as_str(), arg.is_empty()) {
+                entity = Some(format!("{arg} (app)"));
+            }
+            did.push(format!("{} {}", c.tool, arg).trim().to_string());
+        }
+        let pending =
+            rep.route == Route::Reply && rep.reply.as_deref().is_some_and(|r| r.contains('?'));
+        let did = if !did.is_empty() {
+            did.join(", ")
+        } else if pending {
+            format!(
+                "asked \"{}\"",
+                rep.reply
+                    .clone()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(120)
+                    .collect::<String>()
+            )
+        } else if rep.route == Route::Ignored {
+            "nothing (not a request)".to_string()
+        } else {
+            "nothing done".to_string()
+        };
+        let mut g = self.sal.turns.lock().unwrap_or_else(|e| e.into_inner());
+        g.push_back(Turn {
+            request: tr.text.chars().take(160).collect(),
+            did,
+            entity,
+            pending,
+        });
+        while g.len() > 3 {
+            g.pop_front();
+        }
+    }
+}

@@ -10,7 +10,8 @@ from nf_train.toolcalls import ToolCall, android_tools, openai_tools, render_too
 
 # hashes measured on the production code before the Android share was added: macOS and Windows prompts must not change
 PINNED = {"macos": "2ae166c20307e34c", "windows": "dc5f94819257a555"}
-TOOLS_SHA = "a2032bbaaef8775e"
+# per platform, measured on dev at the 2026-12-21 merge; the Android share leaves them unchanged
+TOOLS_SHA = {"macos": "faaffad08099d0a1", "windows": "b8d4a16354b00695"}
 
 
 def _h(s):
@@ -23,7 +24,7 @@ def test_desktop_prompts_and_tools_byte_identical():
         row = {"platform": p, "source": "nightfoll-templates", "context": {"frontmost_app": "Finder"}, "messages": [{"role": "user", "content": "x"}], "tools": "nightfoll",
                "target": {"kind": "calls", "calls": [{"name": "app_open", "arguments": {"app": "Safari"}}]}}
         assert tool_platform(row) == p
-        assert _h(json.dumps(pick_tools(row, random.Random(0), 1.0, p), sort_keys=True)) == TOOLS_SHA
+        assert _h(json.dumps(pick_tools(row, random.Random(0), 1.0, p), sort_keys=True)) == TOOLS_SHA[p]
         assert build_messages(row)[0]["content"] == planner_system(p, {"frontmost_app": "Finder"})
 
 

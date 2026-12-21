@@ -151,6 +151,11 @@ pub struct PlannerConfig {
     /// for the current platform to the system prompt, and per-request lookups of rarer
     /// terms to the context. See `spec/os_terms/` and the project notes.
     pub os_knowledge: bool,
+    /// Prompt v6 only: where the sections of the user message go. `"A"` puts what matters most
+    /// nearest the request (os terms, apps, screen, focus, conversation); `"B"` (the default
+    /// order, chosen by the eval) is the user's literal order (conversation, screen, focus, apps, os
+    /// terms).
+    pub prompt6_order: String,
 }
 
 impl Default for PlannerConfig {
@@ -167,6 +172,7 @@ impl Default for PlannerConfig {
             recent_actions: 5,
             prompt_version: 3,
             os_knowledge: true,
+            prompt6_order: "B".into(),
         }
     }
 }
@@ -1456,8 +1462,8 @@ impl Config {
         if self.planner.repair_retries > 3 {
             errs.push("planner.repair_retries must be at most 3".into());
         }
-        if !(2..=5).contains(&self.planner.prompt_version) {
-            errs.push("planner.prompt_version must be 2, 3, 4 or 5".into());
+        if !(2..=6).contains(&self.planner.prompt_version) {
+            errs.push("planner.prompt_version must be 2, 3, 4, 5 or 6".into());
         }
         if !(200..=6000).contains(&self.context.budget_chars) {
             errs.push("context.budget_chars must be within 200..=6000".into());

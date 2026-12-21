@@ -65,11 +65,11 @@ def openai_tools(spec: dict[str, Any] | None = None, platform: str | None = None
     return out
 
 
-ANDROID_SPEC_PATH = Path(TOOLS_SPEC_PATH).parent / "proposals" / "tools.0.4.0-android.json"
+ANDROID_SPEC_PATH = Path(TOOLS_SPEC_PATH).parent / "tools.0.4.0.json"
 
 
 def android_spec() -> dict[str, Any]:
-    """The 0.4.0 draft (spec/proposals): the 52 desktop tools unchanged plus ui_swipe, device_nav, device_info and app_list_installed; its Android slice has 19 tools."""
+    """Spec 0.4.0 (spec/versions, promoted from the Android draft): the desktop tools plus ui_swipe, device_nav, device_info and app_list_installed; its Android slice has 19 tools."""
     return load_spec(str(ANDROID_SPEC_PATH))
 
 

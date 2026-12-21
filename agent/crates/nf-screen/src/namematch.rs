@@ -320,6 +320,11 @@ fn form_score_text(spoken: &[String], form: &str) -> u32 {
             return 73;
         }
     }
+    // Names said another way: the same phonetic key joined across word splits, a dropped or
+    // changed first syllable ("Ryan Bains" for "Aaryan Bains", "Me Jet" for "MeJet").
+    if let Some(p) = nf_fuzzy::phonetic_score(spoken, &f) {
+        return p;
+    }
     // The same sound: the spoken letters against runs of the form's words.
     for len in 1..=f.len().min(spoken.len() + 1) {
         for start in 0..=f.len() - len {
@@ -700,7 +705,9 @@ mod tests {
         let any = Context::ANY;
         assert_eq!(picked("Zerodha Kyte", &rows, &any), Some(0));
         assert_eq!(picked("Swiggi Instamart", &rows, &any), Some(2));
-        assert_eq!(picked("phone pay", &rows, &any), None);
+        // Same sound as PhonePe, and the only candidate that sounds like it (closed set).
+        assert_eq!(picked("phone pay", &rows, &any), Some(1));
+        assert_eq!(picked("phone bay", &rows, &any), None);
         assert_eq!(picked("fone pe", &rows, &any), Some(1));
     }
 
@@ -771,5 +778,42 @@ mod tests {
         assert!(lone[0].confidence > 0.95);
         let heard = rank("fygma", &cands[..1], &Context::ANY);
         assert!(heard.is_empty() || heard[0].confidence < lone[0].confidence);
+    }
+
+    #[test]
+    fn heard_names_find_the_visible_name_by_sound() {
+        for (spoken, title) in [
+            ("Ryan Bains", "Aaryan Bains | okay sending now | 8:02 AM"),
+            ("R in Bains", "Aaryan Bains"),
+            ("my jet", "MeJet"),
+            ("Anshu Verma", "Priyanshu Verma"),
+            ("Avya Kapoor", "Bhavya Kapoor"),
+            ("Atarov Sarav", "Atharv Sarav"),
+        ] {
+            assert!(
+                score(spoken, title) >= CLOSE,
+                "{spoken} vs {title}: {}",
+                score(spoken, title)
+            );
+        }
+        for (spoken, title) in [
+            ("Aaryan Bains", "Vikram Bains"),
+            ("Priya", "Riya"),
+            ("Rahul Sharma", "Rohan Sharma"),
+            ("Neha Gupta", "Nitin Gupta"),
+        ] {
+            assert!(
+                score(spoken, title) < CLOSE,
+                "{spoken} vs {title}: {}",
+                score(spoken, title)
+            );
+        }
+        // A sound match never beats the exact label.
+        let c = vec![
+            Candidate::new("Aaryan Bains", Kind::Row),
+            Candidate::new("Ryan Bains", Kind::Row),
+        ];
+        let r = rank("Ryan Bains", &c, &Context::ANY);
+        assert_eq!(r[0].index, 1);
     }
 }

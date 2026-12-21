@@ -15,6 +15,7 @@ mod phone;
 mod pointer;
 mod pointrec;
 mod repair;
+mod salience;
 mod scrollfix;
 mod skills;
 mod stale;
@@ -266,6 +267,8 @@ pub struct Agent {
     phone: PhoneHub,
     /// Chains layer: the standing "which one?" of a search.
     chains: chains::ChainState,
+    /// Prompt v6: ranker weights, switches and the last turns.
+    sal: salience::SalState,
 }
 
 #[cfg(feature = "mock")]
@@ -369,12 +372,20 @@ impl Agent {
             )
             .map_err(|e| anyhow!(e))?,
         );
+        let sal = salience::SalState::new(&cfg);
         let planner = Planner::new(
             ChatClient::new(&cfg.planner)?,
             toolset,
             cfg.planner.repair_retries,
         )
-        .with_prompt_version(cfg.planner.prompt_version);
+        .with_prompt_version(if sal.layout {
+            6
+        } else if cfg.planner.prompt_version == 6 {
+            3
+        } else {
+            cfg.planner.prompt_version
+        })
+        .with_order6(sal.order);
         let planner = if cfg.planner.os_knowledge {
             planner.with_os_knowledge(opts.platform)
         } else {
@@ -427,6 +438,7 @@ impl Agent {
             ents: Mutex::new(nf_context::entities::Store::default()),
             phone: PhoneHub::new(&cfg),
             chains: chains::ChainState::default(),
+            sal,
             history: HistoryState::open(&cfg),
             cfg,
             platform: opts.platform,
@@ -1242,6 +1254,7 @@ impl Agent {
         self.chains
             .question
             .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.sal.set_scoped(&tr.text);
         // "On my phone, ...", `--target phone`: the phone's own agent serves the request.
         let tr = match self.phone_route(tr).await {
             Routed::Host(tr) => tr,
@@ -1264,6 +1277,7 @@ impl Agent {
                 .await;
         }
         self.history_record(&tr, &rep);
+        self.sal_record(&tr, &rep);
         self.px.mark_request();
         self.hub.disarm();
         rep.stages = trace.stages();
@@ -1317,13 +1331,37 @@ impl Agent {
         let pre = pre.or_else(|| click.map(|c| vec![c]));
         // "Go to Chrome", "switch to Comet" with that app installed or running: focus it. The
         // screen route would click wherever the word is on the page.
-        let pre = pre.or_else(|| {
-            self.fast
-                .bare_app_switch(&tr.text)
-                .map(|app| vec![ToolCall::new("app_focus", json!({ "app": app }))])
-        });
+        let pre = match pre {
+            Some(p) => Some(p),
+            None => match self.fast.bare_app_switch(&tr.text) {
+                Some(app) => {
+                    let calls = vec![ToolCall::new("app_focus", json!({ "app": app }))];
+                    // "go to settings" with a Settings button in front: the button.
+                    match self
+                        .salience_gate(tr, Some(&calls), true, cancel, rep)
+                        .await
+                    {
+                        salience::SalOut::Click(c) => Some(vec![c]),
+                        salience::SalOut::Handled => return,
+                        _ => Some(calls),
+                    }
+                }
+                None => None,
+            },
+        };
         // 0b2. Requests that sit inside long sentences or need the screen: scroll to the end, a tab by
         // name, "open X" with an X tab open, a row of a list, "close Wi-Fi" in System Settings.
+        // The precedence gate first: "open bains" with three accounts on the page is a question,
+        // not a switch to a tab.
+        let pre = if pre.is_none() {
+            match self.salience_gate(tr, None, true, cancel, rep).await {
+                salience::SalOut::Click(c) => Some(vec![c]),
+                salience::SalOut::Handled => return,
+                _ => None,
+            }
+        } else {
+            pre
+        };
         if pre.is_none() && self.mac_intents(tr, trace, cancel, rep, started).await {
             return;
         }
@@ -1378,8 +1416,17 @@ impl Agent {
             }
             self.set_decided(&fctx);
             match decision {
-                Decision::Match(m) => {
+                Decision::Match(mut m) => {
                     rep.rules = m.rules.iter().map(|r| r.to_string()).collect();
+                    // Precedence: a global name rule yields to a clear match in the front window.
+                    match self
+                        .salience_gate(tr, Some(&m.calls), true, cancel, rep)
+                        .await
+                    {
+                        salience::SalOut::Click(c) => m.calls = vec![c],
+                        salience::SalOut::Handled => return,
+                        _ => {}
+                    }
                     rep.resolutions = m
                         .resolutions
                         .iter()
@@ -1401,7 +1448,12 @@ impl Agent {
                         [c] if c.name == "browser_open_url" => Some(nf_attention::Fast::Site),
                         _ => None,
                     };
-                    let on_screen = if self.att_on() {
+                    // An explicit scope word ("the Music app", "the Mac's trash", "sound settings")
+                    // names the global place: what is on the screen does not compete.
+                    let scoped = self.sal.routing && self.sal.is_scoped(&tr.text);
+                    let on_screen = if scoped {
+                        None
+                    } else if self.att_on() {
                         match fast_kind {
                             Some(k) => match self.attention_open(tr, k, cancel, rep).await {
                                 AttnOpen::Call(c) => Some(c),
@@ -1457,7 +1509,18 @@ impl Agent {
                     if self.search_open_ended(tr, cancel, rep).await {
                         return;
                     }
-                    let on_screen = if self.att_on() {
+                    // Precedence: conversation, front window, then the rest. One clear match acts,
+                    // two close ones are a question, two actions in one sentence go to the planner.
+                    let (mut forced, mut skip_screen) = (None, false);
+                    match self.salience_gate(tr, None, false, cancel, rep).await {
+                        salience::SalOut::Click(c) => forced = Some(c),
+                        salience::SalOut::Handled => return,
+                        salience::SalOut::Compound => skip_screen = true,
+                        salience::SalOut::Pass => {}
+                    }
+                    let on_screen = if forced.is_some() || skip_screen {
+                        None
+                    } else if self.att_on() {
                         match self
                             .attention_open(tr, nf_attention::Fast::Nothing, cancel, rep)
                             .await
@@ -1469,7 +1532,7 @@ impl Agent {
                     } else {
                         self.open_on_screen_call(tr, cancel, rep).await
                     };
-                    let sr = if on_screen.is_some() {
+                    let sr = if on_screen.is_some() || forced.is_some() || skip_screen {
                         ScreenRoute::Planner
                     } else {
                         self.screen_route(tr, trace, cancel, rep, started).await
@@ -1477,7 +1540,9 @@ impl Agent {
                     if matches!(sr, ScreenRoute::Handled) {
                         return;
                     }
-                    if let Some(c) = on_screen {
+                    if let Some(c) = forced {
+                        (vec![c], Route::Screen)
+                    } else if let Some(c) = on_screen {
                         rep.rules.push("on_screen_open".into());
                         (vec![c], Route::Screen)
                     } else if let ScreenRoute::Calls(c) = sr {
@@ -1813,12 +1878,38 @@ impl Agent {
             (a, b) => a.or(b),
         };
         self.set_decided(&snap);
+        let (focus, screen_wins) = if prior.is_empty() {
+            self.sal_focus(tr, dg.as_ref().map(|d| &d.digest), cancel, rep)
+                .await
+        } else {
+            (None, false)
+        };
         let ctx = {
             let mut c = self.context.lock().unwrap_or_else(|e| e.into_inner());
             c.frontmost_app = snap.frontmost_app.clone();
             c.snapshot_line = snap.compact_line();
             c.context_block = block;
+            c.focus = focus;
+            c.conversation = self.sal_conversation();
+            c.hide_os = screen_wins;
             c.clone()
+        };
+        // The tools are dynamic too: with the target on the screen and no word naming the OS,
+        // Settings is not offered.
+        let tools: Option<Vec<String>> = if screen_wins {
+            let base: Vec<String> = match dg.as_ref().and_then(|d| d.tools.clone()) {
+                Some(t) => t,
+                None => self
+                    .planner
+                    .tools()
+                    .names()
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+            };
+            Some(base.into_iter().filter(|n| n != "settings_open").collect())
+        } else {
+            dg.as_ref().and_then(|d| d.tools.clone())
         };
         let g = trace.stage("planner");
         let res = self
@@ -1829,7 +1920,7 @@ impl Agent {
                     context: &ctx,
                     prior,
                 },
-                dg.as_ref().and_then(|d| d.tools.as_deref()),
+                tools.as_deref(),
             )
             .await;
         g.finish();

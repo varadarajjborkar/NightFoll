@@ -60,6 +60,7 @@ pub struct Planner {
     tools: Arc<ToolSet>,
     repair_retries: u32,
     prompt_version: u32,
+    order6: crate::context::Order6,
     os: Option<&'static OsTerms>,
     notes: Option<&'static str>,
 }
@@ -75,6 +76,7 @@ impl Planner {
             tools,
             repair_retries,
             prompt_version: 3,
+            order6: crate::context::Order6::Near,
             os: None,
             notes: None,
         }
@@ -99,8 +101,9 @@ impl Planner {
     pub fn system_text(&self) -> String {
         let base = system_prompt(self.prompt_version);
         let mut text = match self.os {
-            Some(os) => format!("{base}\n\n{}", os.core_block()),
-            None => base.to_string(),
+            // Prompt v6 has no always-on glossary: the terms a request names go in its own section.
+            Some(os) if self.prompt_version != 6 => format!("{base}\n\n{}", os.core_block()),
+            _ => base.to_string(),
         };
         if let Some(n) = self.notes {
             text.push_str("\n\n");
@@ -109,7 +112,13 @@ impl Planner {
         text
     }
 
-    /// Use the system prompt of this version (2 or 3, default 3).
+    /// Section order of the v6 user message (see [`crate::context::Order6`]).
+    pub fn with_order6(mut self, order: crate::context::Order6) -> Self {
+        self.order6 = order;
+        self
+    }
+
+    /// Use the system prompt of this version (2 to 6, default 3).
     pub fn with_prompt_version(mut self, version: u32) -> Self {
         self.prompt_version = version;
         self
@@ -208,7 +217,24 @@ impl Planner {
     }
 
     fn initial_messages(&self, req: &PlanRequest<'_>) -> Vec<Value> {
-        let user = match self
+        let user = if self.prompt_version == 6 {
+            let os = self
+                .os
+                .and_then(|os| os.lookup_named(req.transcript, OS_LOOKUP_CHARS));
+            crate::context::build_user_message_v6(
+                req.context,
+                os.as_deref(),
+                req.transcript,
+                self.order6,
+            )
+        } else {
+            self.initial_user(req)
+        };
+        self.messages_with(req, user)
+    }
+
+    fn initial_user(&self, req: &PlanRequest<'_>) -> String {
+        match self
             .os
             .and_then(|os| os.lookup(req.transcript, OS_LOOKUP_CHARS))
         {
@@ -221,7 +247,10 @@ impl Planner {
                 build_user_message(&ctx, req.transcript)
             }
             None => build_user_message(req.context, req.transcript),
-        };
+        }
+    }
+
+    fn messages_with(&self, req: &PlanRequest<'_>, user: String) -> Vec<Value> {
         let mut m = vec![
             json!({"role": "system", "content": self.system_text()}),
             json!({"role": "user", "content": user}),
