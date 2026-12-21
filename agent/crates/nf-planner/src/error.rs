@@ -4,7 +4,7 @@ use std::time::Duration;
 #[derive(Debug, thiserror::Error)]
 pub enum PlannerError {
     /// The model host could not be reached.
-    #[error("cannot reach the planner host at {url}: {message}")]
+    #[error("cannot reach the model host at {url}: {message}")]
     Connect {
         /// URL tried.
         url: String,
@@ -12,8 +12,17 @@ pub enum PlannerError {
         message: String,
     },
     /// The request exceeded the configured timeout.
-    #[error("planner request timed out after {0:?}")]
+    #[error("model request timed out after {0:?}")]
     Timeout(Duration),
+    /// The TCP connection to the host was not made in time: the host is off, asleep, or not
+    /// listening (a busy model is not this: it would accept and answer late).
+    #[error("could not connect to the model host at {url} within {after:?}")]
+    ConnectTimeout {
+        /// URL tried.
+        url: String,
+        /// The connect timeout that elapsed.
+        after: Duration,
+    },
     /// The server answered with a non-success status.
     #[error("planner host returned HTTP {status}: {body}")]
     Http {

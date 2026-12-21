@@ -190,6 +190,21 @@ pub struct MockConfig {
     /// What `screen_capture` returns for `target: "window"` (the front window, possibly on another
     /// display); `None` serves `screen` for both targets.
     pub window_screen: Option<MockScreen>,
+    /// Play a state-binding executor (spec 0.5.0): `ui_tree` and `screen_capture` return a
+    /// `state_id`, every `ui_*` action advances an epoch, and an action that carries a state_id
+    /// from before the last action is refused with `outcome.status = stale_state`. Off by default.
+    pub state_binding: bool,
+}
+
+/// The mock's state-binding book (only used when `MockConfig::state_binding` is on).
+#[derive(Debug, Default)]
+struct Binding {
+    seq: u64,
+    live: Vec<String>,
+    /// When set, every `ui_*` action is refused as stale with this reason (`screen_off`).
+    refuse: Option<String>,
+    /// Number of calls refused as stale.
+    refused: u64,
 }
 
 /// A fake screenshot for `screen_capture`.
@@ -224,6 +239,7 @@ impl Default for MockConfig {
             screen: None,
             report_region: false,
             window_screen: None,
+            state_binding: false,
         }
     }
 }
@@ -239,6 +255,7 @@ pub struct MockExecutor {
     hook: Arc<Mutex<Option<CallHook>>>,
     args_hook: Arc<Mutex<Option<ArgsHook>>>,
     call_counter: Arc<AtomicUsize>,
+    binding: Arc<Mutex<Binding>>,
 }
 
 /// Like [`CallHook`] but also sees the call's arguments, so a test can play an app: a click on
@@ -272,6 +289,7 @@ impl MockExecutor {
             hook: Arc::new(Mutex::new(None)),
             args_hook: Arc::new(Mutex::new(None)),
             call_counter: Arc::new(AtomicUsize::new(0)),
+            binding: Arc::new(Mutex::new(Binding::default())),
         }
     }
 
@@ -497,13 +515,23 @@ impl MockExecutor {
         if let Some(d) = self.cfg.delays.get(&name) {
             tokio::time::sleep(*d).await;
         }
-        let mut outcome = if self.cfg.dry_run && !self.is_read_only(&name) {
+        let refusal = if self.cfg.state_binding {
+            self.state_refusal(&name, &args)
+        } else {
+            None
+        };
+        let mut outcome = if let Some(r) = refusal.clone() {
+            r
+        } else if self.cfg.dry_run && !self.is_read_only(&name) {
             ToolOutcome::success(format!("Dry run: would run {name}"))
         } else {
             self.run_tool(&name, &args, &meta)
         };
         if self.cfg.dry_run {
             outcome.data.insert("dry_run".into(), json!(true));
+        }
+        if self.cfg.state_binding && refusal.is_none() {
+            self.bind_after(&name, &mut outcome);
         }
         let v = outcome.to_value();
         let mut result = json!({
@@ -529,6 +557,72 @@ impl MockExecutor {
             result["structuredContent"] = v;
         }
         Ok(result)
+    }
+
+    /// Make every later `ui_*` action fail as stale with this reason (`"screen_off"`), or `None`
+    /// to let them run again. Needs `MockConfig::state_binding`.
+    pub fn refuse_actions(&self, reason: Option<&str>) {
+        self.binding
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .refuse = reason.map(str::to_string);
+    }
+
+    /// How many calls were refused as stale so far.
+    pub fn stale_refusals(&self) -> u64 {
+        self.binding
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .refused
+    }
+
+    fn acts_on_screen(name: &str) -> bool {
+        name.starts_with("ui_") && name != "ui_tree"
+    }
+
+    fn state_refusal(&self, name: &str, a: &Value) -> Option<ToolOutcome> {
+        if !Self::acts_on_screen(name) {
+            return None;
+        }
+        let mut b = self.binding.lock().unwrap_or_else(|e| e.into_inner());
+        let why = if let Some(r) = b.refuse.clone() {
+            Some((r, "the screen is not usable".to_string()))
+        } else {
+            a.get("state_id").and_then(Value::as_str).and_then(|id| {
+                (!b.live.iter().any(|l| l == id)).then(|| {
+                    (
+                        "epoch".to_string(),
+                        "an action ran after this observation".to_string(),
+                    )
+                })
+            })
+        };
+        let (reason, msg) = why?;
+        b.refused += 1;
+        let mut o = ToolOutcome::failure(
+            ErrorCode::Failed,
+            format!("Not run: {msg} (stale_state: {reason}); observe again."),
+        );
+        o.data.insert(
+            "outcome".into(),
+            json!({"status": "stale_state", "admitted": false, "dispatched": false,
+                   "verified": false, "reason": reason, "observe_again": true}),
+        );
+        Some(o)
+    }
+
+    fn bind_after(&self, name: &str, outcome: &mut ToolOutcome) {
+        let mut b = self.binding.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(name, "ui_tree" | "screen_capture") {
+            if outcome.ok {
+                b.seq += 1;
+                let id = format!("mock-{}", b.seq);
+                b.live.push(id.clone());
+                outcome.data.insert("state_id".into(), json!(id));
+            }
+        } else if Self::acts_on_screen(name) {
+            b.live.clear();
+        }
     }
 
     fn is_read_only(&self, name: &str) -> bool {

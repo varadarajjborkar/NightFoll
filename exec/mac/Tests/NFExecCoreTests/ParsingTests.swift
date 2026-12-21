@@ -74,6 +74,19 @@ final class AliasTests: XCTestCase {
         XCTAssertEqual(try AppResolver.resolve("SystemUIServer", in: pool).name, "SystemUIServer")
     }
 
+    func testOneOrTwoLettersNeverPrefixMatchAnApp() throws {
+        // Demo 2026-12-21: a bare "X" opened Xcode. Short queries find an app only by its exact name.
+        let pool = [app("Xcode"), app("Safari"), app("Zoom"), app("Slack"), app("X")]
+        XCTAssertEqual(try AppResolver.resolve("X", in: pool).name, "X")
+        let without = [app("Xcode"), app("Safari"), app("Zoom"), app("Slack")]
+        for q in ["X", "x", "Z", "sa", "Sl"] {
+            XCTAssertThrowsError(try AppResolver.resolve(q, in: without), q) {
+                XCTAssertEqual(($0 as? ToolFailure)?.code, .notFound)
+            }
+        }
+        XCTAssertEqual(try AppResolver.resolve("zoo", in: without).name, "Zoom")
+    }
+
     func testRunningWinsOverInstalledDuplicate() throws {
         let a = AppInfo(name: "Notes", bundleID: "com.apple.Notes", url: URL(fileURLWithPath: "/System/Applications/Notes.app"), pid: 10)
         let b = AppInfo(name: "Notes Pro", bundleID: "x.notespro", url: URL(fileURLWithPath: "/Applications/Notes Pro.app"), pid: nil)

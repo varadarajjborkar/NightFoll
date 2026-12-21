@@ -151,6 +151,37 @@ impl ToolOutcome {
             .unwrap_or(false)
     }
 
+    /// The id of the observation this result is (`ui_tree`, `screen_capture`, spec 0.5.0).
+    pub fn state_id(&self) -> Option<&str> {
+        self.data.get("state_id").and_then(Value::as_str)
+    }
+
+    /// The `outcome.status` of a mutating result (spec 0.5.0): `dispatched`, `not_dispatched`,
+    /// `refused`, `stale_state` or `uncertain`.
+    pub fn outcome_status(&self) -> Option<&str> {
+        self.data.get("outcome")?.get("status")?.as_str()
+    }
+
+    /// Why the executor refused the call as stale (`epoch`, `app_changed`, `screen_off`, ...),
+    /// when it did: nothing was sent, and the agent must observe again.
+    pub fn stale_reason(&self) -> Option<&str> {
+        let o = self.data.get("outcome")?;
+        (o.get("status")?.as_str()? == "stale_state")
+            .then(|| o.get("reason").and_then(Value::as_str).unwrap_or("unknown"))
+    }
+
+    /// A stale refusal that observing again cannot fix: the screen is off or locked. The user
+    /// has to wake or unlock the phone; a replan would only be refused again.
+    pub fn needs_the_user(&self) -> bool {
+        matches!(self.stale_reason(), Some("screen_off" | "keyguard"))
+    }
+
+    /// Input may have reached the device but the call did not end cleanly (`uncertain`): the
+    /// effect is unknown, never assume nothing happened.
+    pub fn is_uncertain(&self) -> bool {
+        self.outcome_status() == Some("uncertain")
+    }
+
     /// JSON form, as handed back to the planner in tool messages.
     pub fn to_value(&self) -> Value {
         let mut m = Map::new();
@@ -180,6 +211,29 @@ mod tests {
         assert!(o.ok);
         assert_eq!(o.data["volume"], 40);
         assert_eq!(o.to_value(), v);
+    }
+
+    #[test]
+    fn state_binding_facts_are_read_from_the_result() {
+        let obs = ToolOutcome::from_value(&json!({"ok": true, "summary": "x", "state_id": "st-1"}))
+            .unwrap();
+        assert_eq!(obs.state_id(), Some("st-1"));
+        assert_eq!(obs.stale_reason(), None);
+        let stale = ToolOutcome::from_value(&json!({"ok": false, "summary": "x",
+            "error": {"code": "failed", "message": "x"},
+            "outcome": {"status": "stale_state", "reason": "epoch", "observe_again": true}}))
+        .unwrap();
+        assert_eq!(stale.stale_reason(), Some("epoch"));
+        assert!(!stale.needs_the_user());
+        let off = ToolOutcome::from_value(&json!({"ok": false, "summary": "x",
+            "outcome": {"status": "stale_state", "reason": "screen_off"}}))
+        .unwrap();
+        assert!(off.needs_the_user());
+        let unsure = ToolOutcome::from_value(&json!({"ok": false, "summary": "x",
+            "outcome": {"status": "uncertain", "dispatched": null}}))
+        .unwrap();
+        assert!(unsure.is_uncertain());
+        assert_eq!(unsure.stale_reason(), None);
     }
 
     #[test]

@@ -161,6 +161,35 @@ pub(super) fn describe_unknown_refs(calls: &mut [ToolCall]) -> usize {
     n
 }
 
+/// A `screen:` description that carries more than the target (the planner copied the rest of the
+/// sentence: "show more? I want it expanded. Yeah", "clear in the recent posts because I do not
+/// want those") is cut at the sentence end and before a reason clause. The cut is by sentence
+/// structure, so it holds for any label and any app.
+pub(super) fn trim_descriptions(calls: &mut [ToolCall]) -> usize {
+    let mut n = 0;
+    for c in calls.iter_mut() {
+        let tool = c.name.clone();
+        for key in REF_KEYS {
+            if role_of(&tool, key).is_none() {
+                continue;
+            }
+            let Some(raw) = c.arguments.get(key).and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(d) = description(raw) else { continue };
+            let t = nf_screen::trim_label(d);
+            if t.is_empty() || t == d {
+                continue;
+            }
+            if let Some(a) = c.arguments.as_object_mut() {
+                a.insert(key.to_string(), Value::String(format!("{PREFIX}{t}")));
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 /// The description of a `screen:` ref, `None` for any other string.
 fn description(value: &str) -> Option<&str> {
     let v = value.trim();
@@ -226,10 +255,17 @@ fn fix_vague(calls: &mut [ToolCall], request: &str) -> Result<usize, String> {
             let Some(d) = description(raw) else {
                 continue;
             };
-            if !is_vague(d) {
+            // "the chat button" for "chat from work version": the planner kept the kind and lost
+            // the name; the name from the request is what tells the option from its siblings.
+            let named = (tool != "ui_scroll" && nf_screen::names_only_a_kind(d))
+                .then(|| nf_screen::named_option(request))
+                .flatten();
+            if !is_vague(d) && named.is_none() {
                 continue;
             }
-            let better = if tool == "ui_scroll" {
+            let better = if named.is_some() {
+                named
+            } else if tool == "ui_scroll" {
                 describe_area(request)
             } else {
                 describe_request(request)
@@ -543,6 +579,15 @@ impl Agent {
                 return Err(Miss::Unsure(unsure(q.desc)));
             }
         }
+        // A very confident first pass needs no second opinion: the second pass never vetoed a
+        // wrong point above this level in the calibration (docs/design/pointer-precision.md 2c).
+        if let Some(c) = out.grounded.confidence {
+            if pc.skip_verify_conf > 0.0 && c >= f64::from(pc.skip_verify_conf) {
+                out.check = "conf";
+                trail.chosen = Some(out.screen);
+                return Ok(out);
+            }
+        }
         let t = Instant::now();
         let first = out.grounded.point;
         let v = self
@@ -720,9 +765,25 @@ impl Agent {
             crops.extend(pc.vote_scales.iter().map(|f| (at(s), *f)));
         }
         let g = trace.stage("grounder");
+        // The passes run one after the other (the host serves one request at a time), so stop as
+        // soon as the outcome is fixed: the best group can no longer reach the vote, or already
+        // holds the majority of every pass that could still come. The decision is the same as
+        // after all passes; only the passes that could not change it are not asked.
+        let tol =
+            f64::from(pc.agree) * f64::from(trail.image_px.0).hypot(f64::from(trail.image_px.1));
+        let min = pc.vote_min as usize;
+        let seed = votes.clone();
+        let planned = crops.len();
         let more = self
             .grounder
-            .vote_encoded(&shot.bytes, q.instruction, &crops)
+            .vote_encoded_until(&shot.bytes, q.instruction, &crops, |got, asked| {
+                let pts: Vec<(f64, f64)> = seed
+                    .iter()
+                    .copied()
+                    .chain(got.iter().map(|p| (p.x, p.y)))
+                    .collect();
+                vote_decided(&pts, planned - asked, tol, min)
+            })
             .await;
         g.finish();
         votes.extend(more.ok()?.into_iter().map(|p| (p.x, p.y)));
@@ -834,7 +895,7 @@ impl Agent {
         cancel: &CancelToken,
         rep: &mut RequestReport,
     ) -> Result<Vec<Note>, String> {
-        let rewritten = describe_unknown_refs(calls);
+        let rewritten = describe_unknown_refs(calls) + trim_descriptions(calls);
         let rewritten = rewritten + fix_vague(calls, request)?;
         if rewritten > 0 {
             tracing::info!(
@@ -1000,8 +1061,81 @@ impl Agent {
     }
 }
 
+/// True when `left` more passes cannot change whether [`cascade::vote`] resolves: the best group of
+/// `points` (within `tol`) cannot reach `min` and a majority even if every pass left joined it, or
+/// it already holds both.
+pub(super) fn vote_decided(points: &[(f64, f64)], left: usize, tol: f64, min: usize) -> bool {
+    let best = points
+        .iter()
+        .map(|p| {
+            points
+                .iter()
+                .filter(|q| (q.0 - p.0).hypot(q.1 - p.1) <= tol)
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    let total = points.len() + left;
+    let need = min.max(total / 2 + 1);
+    best + left < need || (best >= min && best * 2 > total)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_vote_stops_when_the_rest_cannot_change_it() {
+        let tol = 10.0;
+        let a = (100.0, 100.0);
+        let far = |x: f64| (x, 500.0);
+        // first plus three crops, three of four must agree (min 3): one crop in, nothing is decided
+        assert!(!vote_decided(&[a, a], 2, tol, 3));
+        // two crops agree with the first: three of four is fixed
+        assert!(vote_decided(&[a, a, a], 1, tol, 3));
+        // two crops disagree with the first and each other: three can no longer meet
+        assert!(vote_decided(&[a, far(300.0), far(700.0)], 1, tol, 3));
+        // one disagrees: still possible
+        assert!(!vote_decided(&[a, a, far(300.0)], 1, tol, 3));
+        // nothing left to ask
+        assert!(vote_decided(&[a, a, far(300.0)], 0, tol, 3));
+        // with the second pass in the votes (five points when all asked)
+        assert!(!vote_decided(&[a, a], 3, tol, 3));
+        assert!(
+            vote_decided(&[a, a, a], 2, tol, 3),
+            "three of five is a majority already"
+        );
+        assert!(!vote_decided(&[a, a, far(300.0)], 2, tol, 3));
+    }
+
+    #[test]
+    fn stopping_early_never_changes_the_vote() {
+        // every ordered list of agree/disagree answers: the decision after all passes equals the
+        // decision at the stop
+        let tol = 10.0;
+        for mask in 0u32..(1 << 5) {
+            let all: Vec<(f64, f64)> = std::iter::once((0.0, 0.0))
+                .chain((0..5).map(|i| {
+                    if mask >> i & 1 == 1 {
+                        (0.0, 0.0)
+                    } else {
+                        (100.0 * (i + 1) as f64, 700.0)
+                    }
+                }))
+                .collect();
+            let full = nf_screen::cascade::vote(&all, tol, 3).is_some();
+            for k in 1..=5 {
+                let so_far = &all[..=k];
+                if vote_decided(so_far, 5 - k, tol, 3) {
+                    assert_eq!(
+                        nf_screen::cascade::vote(so_far, tol, 3).is_some(),
+                        full,
+                        "mask {mask:05b} stopped after {k}"
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
     use super::*;
 
     fn call(name: &str, args: Value) -> ToolCall {
@@ -1188,5 +1322,34 @@ mod tests {
         // every route that clicks a described target ends in vision_click or resolve_screen_refs
         assert!(include_str!("perception.rs").contains(".vision_click("));
         assert!(include_str!("skills.rs").contains(".vision_click("));
+    }
+
+    #[test]
+    fn a_description_stops_at_the_sentence_end_and_at_a_reason() {
+        for (said, want) in [
+            (
+                "screen:show more? I want to ex I want it expanded. Yeah",
+                "show more",
+            ),
+            (
+                "screen:clear in the recent posts because I don't want those",
+                "clear in the recent posts",
+            ),
+            (
+                "screen:the play button since I can't hear it",
+                "the play button",
+            ),
+            ("screen:archive as I do not need them", "archive"),
+            ("screen:Save as", "Save as"),
+            ("screen:settings.json tab", "settings.json tab"),
+        ] {
+            let mut calls = vec![call("ui_click", json!({ "ref": said }))];
+            trim_descriptions(&mut calls);
+            assert_eq!(
+                calls[0].arguments["ref"],
+                format!("screen:{want}"),
+                "{said}"
+            );
+        }
     }
 }

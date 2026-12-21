@@ -59,7 +59,9 @@ impl Agent {
                 "I did not tap anything: {} ({}).",
                 e.detail, e.code
             )),
-            _ => Press::Not("I could not tap it.".into()),
+            _ => {
+                Press::Not(Self::stale_note(&steps).unwrap_or_else(|| "I could not tap it.".into()))
+            }
         }
     }
 

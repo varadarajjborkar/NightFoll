@@ -4,6 +4,39 @@
 
 Tests: `python3 -m unittest discover -s spec/tests -v` (needs `jsonschema`).
 
+## 0.6.0 (window layout, 2026-12-21)
+
+Additive over 0.5.0 (`versions/tools.0.5.0.json`, kept loadable; `gen_window_arrange.py` derives 0.6.0 from it). One new tool, macOS only for now:
+
+| `window_arrange` | Detail |
+|---|---|
+| `windows` | 1 to 4 `{app, title?}` to arrange, in order; omitted: the last arrangement, or the front window with `position`, `adjust` or `percent` |
+| `direction` | `columns` (default), `rows`, `grid` (2 by 2; 3 windows: two above, one across), `main_left`, `main_right`, `main_top`, `main_bottom` (the first window is the big one, the others are stacked on the other side) |
+| `ratios` | relative sizes (`[70, 30]`, `[2, 1]`): one per window for columns and rows; two values (first column or main window against the rest) for grid and main_*; default equal, main_* 2 to 1 |
+| `position` | `left`, `right`, `top`, `bottom`: the one window given goes to that half, or to the first or last place of the last arrangement |
+| `adjust`, `step` | `bigger` or `smaller` for one window of the last arrangement, by `step` percent of the display (default 10); the others scale to fill the rest |
+| `percent` | make one window this percent of the display along the layout's main axis; the others scale to fill the rest |
+| `which` | with `adjust` or `percent` and no window named: the window of the last arrangement on this side ("the left one") |
+| `display` | index, `next`, `previous`, `main`; default the display of the first window |
+
+The frames use the visible area of the display (menu bar and Dock excluded). A window with a minimum size that will not shrink keeps its size and the others take what is left.
+
+No window is brought to the front: windows are moved and resized through Accessibility only (a minimized window is restored first). The planner prompt is unchanged: the tool is offered to the fast path only (`nf-planner` `FAST_PATH_ONLY_TOOLS`) until a planner round is trained with it.
+
+## 0.5.0 (state-bound actions, 2026-12-21)
+
+Additive over 0.4.0 (`versions/tools.0.4.0.json`, kept loadable; `gen_state_bound.py` derives 0.5.0 from it). A tap planned on one screen must never land on another: every observation gets an id, and an acting call that names an out-of-date observation is refused before anything is sent.
+
+| Change | Detail |
+|---|---|
+| `state_id` result field | on `ui_tree` and `screen_capture`: the id of that observation |
+| `state_id` argument (optional) | on `ui_click`, `ui_move`, `ui_drag`, `ui_scroll`, `ui_swipe`, `ui_type`, `ui_key`: the observation the call was planned on. Set by the agent, never by the planner (the planner tool list hides it) |
+| `continues` argument (optional) | the next step of one gesture on one observation (second click of a click-click move): skips only the epoch check |
+| `outcome` result field | on those tools: `status` (`dispatched`, `not_dispatched`, `refused`, `stale_state`, `uncertain`), `admitted`, `grounded`, `dispatched` (true, false or null for unknown), `verified` (always false), `state_id`, `epoch_before`, `epoch_after`, and for `stale_state` a `reason` and `observe_again` |
+| `error_codes` | unchanged: a refused stale call is `ok: false`, `error.code` `failed`, `outcome.status` `stale_state` |
+
+Rules (see `conventions.state_binding`): the executor keeps an epoch that advances whenever input may have been dispatched (also on a failed or timed out call), so an observation made before an action is stale for the next one. Before an acting call runs, one cheap probe (never a UI dump) checks that the screen is on and unlocked and that the front app, window and geometry are those of the observation. Android refs die with the epoch; macOS refs address live accessibility elements and are checked against the front app only. A screen that is off or locked refuses every acting call, bound or not (volume and media keys excepted on Android). `NF_STATE_TTL_MS` (default 45000) sets the age limit and `NF_REQUIRE_STATE=1` refuses a coordinate action that names no observation.
+
 ## 0.3.1 (user decision 2026-12-19)
 
 Compatible patch over 0.3.0 (`versions/tools.0.3.0.json`): only the `ui_key` risk rule changed, no schema change, no new tool. `cmd+q`, `command+q`, `ctrl+q`, `alt+f4`, `cmd+delete` and `cmd+backspace` no longer ask for confirmation (quit and move-to-Trash stay instant, as the typed tools are). `cmd+shift+delete` (empty Trash), force quit (`cmd+option+esc`), `ctrl+alt+delete`, `shift+delete`, `ctrl+shift+delete`, `cmd+opt+q` and `cmd+shift+q` still ask. A test compares the two files and fails on any other difference.

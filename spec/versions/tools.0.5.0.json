@@ -1,0 +1,1825 @@
+{
+  "version": "0.5.0",
+  "error_codes": [
+    "not_found",
+    "ambiguous",
+    "permission_denied",
+    "unsupported",
+    "timeout",
+    "failed"
+  ],
+  "result_shape": {
+    "ok": "boolean",
+    "summary": "one short sentence",
+    "dry_run": "optional boolean; true when the executor ran in dry-run mode and reported what it would do instead of acting",
+    "error": {
+      "code": "one of error_codes",
+      "message": "string"
+    },
+    "state_id": "optional string; on ui_tree and screen_capture results, the id of this observation",
+    "outcome": {
+      "status": "dispatched | refused | stale_state | failed | uncertain. stale_state: not run, the observation is out of date (see reason and observe_again). uncertain: input may have reached the device but the call did not finish cleanly",
+      "admitted": "boolean; the call passed validation and the freshness check",
+      "grounded": "boolean or null; the target (ref or point) resolved to a place on the screen; null when the action has no target",
+      "dispatched": "true, false or null (unknown: do not assume nothing happened)",
+      "verified": "false for every executor: dispatch and native acceptance are not application-level verification; the agent verifies from a fresh observation",
+      "state_id": "the observation the action was bound to, when one was given or implied",
+      "epoch_before": "integer; the executor's resource epoch when the call was admitted",
+      "epoch_after": "integer; the epoch after the call (it advances whenever input may have been dispatched, also when the call failed or timed out)",
+      "reason": "stale_state only: epoch | expired | unknown_state | app_changed | window_changed | geometry_changed | screen_off | keyguard | no_observation",
+      "observe_again": "stale_state only: true; take a new observation before any location-bound action"
+    }
+  },
+  "conventions": {
+    "coordinates": "Pointer tools (ui_click, ui_move, ui_drag, ui_scroll) take x and y in screen space, the same space as the @x,y,w,h frames that ui_tree prints. macOS: logical points, origin at the top-left of the main display, y downward; secondary displays continue to the right or left (negative values possible). Windows: physical pixels (the executor is per-monitor DPI aware), origin at the top-left of the virtual desktop, y downward. Never send Retina backing pixels. A screenshot pixel (px, py) from screen_capture maps to x = origin_x + px * screen_per_pixel, y = origin_y + py * screen_per_pixel, using the origin_x, origin_y and screen_per_pixel fields of that result; a grounder that returns 0 to 1000 normalised coordinates first scales them by the image width and height. A point outside every display is rejected with failed.",
+    "modifiers": {
+      "values": [
+        "cmd",
+        "shift",
+        "option",
+        "alt",
+        "ctrl",
+        "win",
+        "super"
+      ],
+      "macos": "cmd, win and super are Command; ctrl is Control; option and alt are Option; shift is Shift",
+      "windows": "cmd and ctrl are Control; win and super are the Windows key; option and alt are Alt; shift is Shift",
+      "note": "the mapping is the same one ui_key chords use, so cmd-click opens a link in a new tab on both systems"
+    },
+    "holds": "hold_ms, duration_ms and every other time argument are capped at 10000 ms by the schema and again by the executor. Anything pressed during a call (mouse buttons, modifiers, keys) is released before the call returns, also on error, timeout or cancellation, and an executor that is stopped releases whatever it still holds. Held input never outlives the call, so there are no separate key-down or key-up tools.",
+    "risk_rules": "A tool may carry risk_rules, a list of {risk, reason, when}. A call is treated as confirm when its tool risk is confirm or any rule matches. when maps an argument name to conditions that must all hold: equals (value), in (list of strings), ends_with_any (list of suffixes), present (true). Strings compare case-insensitively with spaces ignored.",
+    "android": {
+      "coordinates": "Android: physical pixels of the display in its current rotation, origin at the top-left, y downward, one display. A screenshot pixel (px, py) maps with screen_per_pixel as above (1 when the capture is not downscaled). The frames in ui_tree are the same space.",
+      "touch": "A touch screen has no pointer: ui_click is a tap (button left, count up to 3, hold_ms is a long press), ui_move and modifiers are not supported and fail with unsupported, ui_drag is a finger drag (path waypoints are followed by an executor that can dispatch multi-point gestures; the ADB executor may reduce a path to its end points), ui_scroll dy above 0 moves the finger up (content scrolls down).",
+      "keys": "ui_key chords on Android also accept navigation and media key names: back, home, recents, menu, enter, tab, escape, backspace, delete, space, up, down, left, right, pageup, pagedown, volume_up, volume_down, mute, play_pause, next, previous, search. The power key is refused (system_lock is the way to lock). cmd maps to Control, as on Windows.",
+      "device": "device_info tells the agent which platform it is driving; the agent then selects the Android tool list and the Android block of the OS prompt."
+    },
+    "state_binding": "Actions are bound to the observation they were planned on (0.5.0). ui_tree and screen_capture results carry state_id. The executor keeps a resource epoch that advances whenever input may have been dispatched (also on a failed or uncertain call), so an observation made before an action is stale for every later one. ui_click, ui_move, ui_drag, ui_scroll, ui_swipe, ui_type and ui_key accept state_id; a call that targets a place (ref, x and y, from_ref, to_ref) with an observation that is stale is refused (ok false, error.code failed, outcome.status stale_state, outcome.observe_again true) and nothing is sent. Before it dispatches, the executor also takes a cheap freshness check that never re-reads the whole UI: the front app and window, the screen geometry, and whether the screen is on and unlocked (Android) or the front app pid and target window frame (macOS). A screen that is off or locked refuses every action that needs a screen, bound or not. Android refs die with the epoch (they are screen positions); macOS refs address live accessibility elements and are checked against the front app only. continues: true marks the next step of one gesture on one observation (the second click of a click-click move) and skips only the epoch check. Native acceptance is not application-level verification: outcome.verified is always false and the agent confirms the effect from a fresh observation."
+  },
+  "tools": [
+    {
+      "name": "app_open",
+      "description": "Open or launch an application and bring it to the front.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_quit",
+      "description": "Quit an application gracefully.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          },
+          "force": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "additionalProperties": false
+      },
+      "risk_rules": [
+        {
+          "risk": "confirm",
+          "reason": "force quit discards unsaved work",
+          "when": {
+            "force": {
+              "equals": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "app_focus",
+      "description": "Bring a running application to the front.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_hide",
+      "description": "Hide an application's windows.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_list_running",
+      "description": "List running applications with the frontmost one marked.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "audio_get_volume",
+      "description": "Get output volume (0-100) and mute state.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "audio_set_volume",
+      "description": "Set output volume to an absolute percentage.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "percent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "audio_change_volume",
+      "description": "Raise or lower output volume by a signed number of percentage points.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "delta": {
+            "type": "integer",
+            "minimum": -100,
+            "maximum": 100,
+            "description": "signed percentage points"
+          }
+        },
+        "required": [
+          "delta"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "audio_mute",
+      "description": "Mute or unmute output.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "muted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "muted"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "audio_set_output_device",
+      "description": "Switch the audio output device.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "display_set_brightness",
+      "description": "Set built-in display brightness to an absolute percentage.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "percent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "display_change_brightness",
+      "description": "Raise or lower display brightness by signed percentage points.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "delta": {
+            "type": "integer",
+            "minimum": -100,
+            "maximum": 100,
+            "description": "signed percentage points"
+          }
+        },
+        "required": [
+          "delta"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "display_get_brightness",
+      "description": "Get built-in display brightness as a percentage (field brightness). Read-only.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "display_set_dark_mode",
+      "description": "Turn system dark mode on or off.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "display_get_dark_mode",
+      "description": "Get whether system dark mode is on (field dark_mode). Read-only.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "display_set_night_light",
+      "description": "Turn Night Shift (macOS) or Night light (Windows) on or off.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "system_toggle",
+      "description": "Turn a system feature on or off.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "enum": [
+              "wifi",
+              "bluetooth",
+              "do_not_disturb",
+              "airplane_mode"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "feature",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "risk_rules": [
+        {
+          "risk": "confirm",
+          "reason": "turning Wi-Fi off can cut NightFoll off from its model host",
+          "when": {
+            "feature": {
+              "equals": "wifi"
+            },
+            "enabled": {
+              "equals": false
+            }
+          }
+        },
+        {
+          "risk": "confirm",
+          "reason": "airplane mode cuts every network link, including the model host",
+          "when": {
+            "feature": {
+              "equals": "airplane_mode"
+            },
+            "enabled": {
+              "equals": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "system_get_toggle",
+      "description": "Get the on/off state of the features system_toggle supports. Read-only. With feature, returns enabled for that feature; without it, returns toggles with every feature (null when the state cannot be read).",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "enum": [
+              "wifi",
+              "bluetooth",
+              "do_not_disturb",
+              "airplane_mode"
+            ],
+            "description": "omit to read all features"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "system_lock",
+      "description": "Lock the screen.",
+      "risk": "confirm",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "system_sleep",
+      "description": "Put the computer to sleep.",
+      "risk": "confirm",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "system_screenshot",
+      "description": "Save a screenshot of the screen or the front window to the default location.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "enum": [
+              "screen",
+              "window"
+            ],
+            "default": "screen"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "settings_open",
+      "description": "Open system settings at a pane or sub-pane. Accepts the canonical ids, spoken names (\"battery\", \"screen recording\", \"wi fi\"), a com.apple.*-extension id or an x-apple.systempreferences: link.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "string",
+            "description": "canonical pane id (defaults to general when omitted), e.g. wifi, bluetooth, network, vpn, displays, sound, notifications, focus, battery, battery_health, keyboard, mouse, trackpad, privacy, privacy_camera, privacy_microphone, privacy_screen_recording, privacy_accessibility, privacy_full_disk, privacy_location, accessibility, accessibility_display, accessibility_zoom, appearance, desktop_dock, control_center, spotlight, siri, wallpaper, lock_screen, touch_id, general, about, software_update, storage, users, date_time, language_region, printers, sharing, time_machine, login_items, screen_time, apple_id, icloud, game_center, family. Unknown names are matched loosely",
+            "default": "general"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "dock_list",
+      "description": "List apps pinned to the macOS Dock or the Windows taskbar.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "dock_remove",
+      "description": "Unpin an app from the macOS Dock or the Windows taskbar.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "dock_add",
+      "description": "Pin an app to the macOS Dock or the Windows taskbar.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_list",
+      "description": "List open windows with app, title and display.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_focus",
+      "description": "Focus a window by app and optional title match.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_close",
+      "description": "Close the front window, or a window matched by app and title.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_minimize",
+      "description": "Minimize the front window or a matched window.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_maximize",
+      "description": "Maximize or zoom the front window or a matched window.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "application name as the user said it; executor resolves aliases"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_move_to_display",
+      "description": "Move the front window to another display.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "display": {
+            "type": "string",
+            "description": "next, previous, main, or a display index starting at 1"
+          }
+        },
+        "required": [
+          "display"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_tab_list",
+      "description": "List tabs of the front browser window.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "browser": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_tab_switch",
+      "description": "Switch to a tab by 1-based index (negative counts from the end), relative to the current tab (next or previous, wrapping around), or by title/url match.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "browser": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer"
+          },
+          "match": {
+            "type": "string"
+          },
+          "relative": {
+            "type": "string",
+            "enum": [
+              "next",
+              "previous"
+            ],
+            "description": "move one tab right (next) or left (previous) of the current tab, wrapping at the ends; use instead of index or match"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_tab_close",
+      "description": "Close the current tab, a tab by index, or tabs matching text.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "browser": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer"
+          },
+          "match": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_tab_new",
+      "description": "Open a new tab, optionally at a URL.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "browser": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_open_url",
+      "description": "Open a URL in the default or given browser.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "browser": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_reload",
+      "description": "Reload the current tab.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "browser": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "media_play_pause",
+      "description": "Toggle play/pause of the current media.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "media_next",
+      "description": "Skip to the next track.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "media_previous",
+      "description": "Go to the previous track.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "camera_open",
+      "description": "Open the platform camera app (Photo Booth on macOS, Camera on Windows).",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "file_open",
+      "description": "Open a file or folder with its default app.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "risk_rules": [
+        {
+          "risk": "confirm",
+          "reason": "opening a program or installer runs code",
+          "when": {
+            "path": {
+              "ends_with_any": [
+                ".exe",
+                ".msi",
+                ".bat",
+                ".cmd",
+                ".ps1",
+                ".vbs",
+                ".scr",
+                ".com",
+                ".jar",
+                ".lnk",
+                ".app",
+                ".command",
+                ".sh",
+                ".pkg",
+                ".dmg",
+                ".workflow",
+                ".scpt",
+                ".terminal"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_reveal",
+      "description": "Reveal a file in Finder or File Explorer.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "file_search",
+      "description": "Search files by name or content (Spotlight on macOS, Windows Search on Windows).",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 10,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ui_tree",
+      "description": "Return a compact accessibility / UI Automation tree of the front window with element refs.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "max_depth": {
+            "type": "integer",
+            "default": 12
+          },
+          "max_nodes": {
+            "type": "integer",
+            "default": 400
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ui_click",
+      "description": "Click an element by ref from ui_tree, or a screen point. Optional modifiers are held during the click (cmd-click, shift-click) and hold_ms presses and holds before releasing.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number",
+            "description": "screen x. Same space as the @x,y,w,h frames printed by ui_tree: logical points on macOS, physical pixels on Windows, origin at the top-left of the main display, y grows downward, other displays can be negative. From a screenshot pixel px use x = origin_x + px * screen_per_pixel from the screen_capture result"
+          },
+          "y": {
+            "type": "number",
+            "description": "screen y, same convention as x (origin_y + py * screen_per_pixel for a screenshot pixel py)"
+          },
+          "button": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ],
+            "default": "left"
+          },
+          "count": {
+            "type": "integer",
+            "default": 1,
+            "maximum": 3
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cmd",
+                "shift",
+                "option",
+                "alt",
+                "ctrl",
+                "win",
+                "super"
+              ]
+            },
+            "maxItems": 4,
+            "description": "keys held during the action, released after it; cmd is Command on macOS and Ctrl on Windows, alt and option are the same key, win and super are the Windows key (Command on macOS)"
+          },
+          "hold_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "press and hold this long, then release (long press); needs count 1; at most 10000"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ui_type",
+      "description": "Type text into the focused element or an element by ref.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ui_key",
+      "description": "Press a key chord, e.g. cmd+w, ctrl+shift+t, enter, esc. With hold_ms the chord is held down that long, then released (push-to-talk, games); the key is not auto-repeated.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chord": {
+            "type": "string"
+          },
+          "hold_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "hold the chord down this long before releasing; at most 10000"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
+          }
+        },
+        "required": [
+          "chord"
+        ],
+        "additionalProperties": false
+      },
+      "risk_rules": [
+        {
+          "risk": "confirm",
+          "reason": "force quits, logs out, deletes permanently or empties the Trash",
+          "when": {
+            "chord": {
+              "in": [
+                "cmd+option+esc",
+                "ctrl+alt+delete",
+                "shift+delete",
+                "ctrl+shift+delete",
+                "cmd+shift+delete",
+                "cmd+opt+q",
+                "cmd+shift+q"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui_scroll",
+      "description": "Scroll the element under the pointer, by ref, or at a screen point (the pointer moves there first). Positive dy scrolls down and positive dx scrolls right. A magnitude under 50 is lines (wheel notches); 50 or more is pixels.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "dx": {
+            "type": "integer",
+            "description": "horizontal amount, positive scrolls right; magnitude under 50 is lines, 50 or more is pixels"
+          },
+          "dy": {
+            "type": "integer",
+            "description": "vertical amount, positive scrolls down; magnitude under 50 is lines, 50 or more is pixels"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number",
+            "description": "scroll at this screen x (give both x and y); screen point, same coordinates as ui_click"
+          },
+          "y": {
+            "type": "number",
+            "description": "scroll at this screen y"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ui_move",
+      "description": "Move the pointer to an element ref or a screen point, optionally dwelling there (hover menus, tooltips).",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "element ref from ui_tree; the pointer goes to its center"
+          },
+          "x": {
+            "type": "number",
+            "description": "screen point, same coordinates as ui_click"
+          },
+          "y": {
+            "type": "number"
+          },
+          "hold_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "stay at the target this long before returning; at most 10000"
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cmd",
+                "shift",
+                "option",
+                "alt",
+                "ctrl",
+                "win",
+                "super"
+              ]
+            },
+            "maxItems": 4,
+            "description": "keys held during the action, released after it; cmd is Command on macOS and Ctrl on Windows, alt and option are the same key, win and super are the Windows key (Command on macOS)"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ui_drag",
+      "description": "Press at a start point, move to an end point, and release (sliders, files to folders, text selection, window edges, canvas strokes). The button is always released.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "from_ref": {
+            "type": "string",
+            "description": "start at the center of this element ref from ui_tree"
+          },
+          "from_x": {
+            "type": "number",
+            "description": "start x; screen point, same coordinates as ui_click"
+          },
+          "from_y": {
+            "type": "number"
+          },
+          "to_ref": {
+            "type": "string",
+            "description": "end at the center of this element ref"
+          },
+          "to_x": {
+            "type": "number",
+            "description": "end x; screen point, same coordinates as ui_click"
+          },
+          "to_y": {
+            "type": "number"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200,
+            "description": "optional waypoints visited in order between start and end, for curves and strokes"
+          },
+          "button": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ],
+            "default": "left"
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cmd",
+                "shift",
+                "option",
+                "alt",
+                "ctrl",
+                "win",
+                "super"
+              ]
+            },
+            "maxItems": 4,
+            "description": "keys held during the action, released after it; cmd is Command on macOS and Ctrl on Windows, alt and option are the same key, win and super are the Windows key (Command on macOS)"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 400,
+            "description": "time spent moving from start to end; at most 10000"
+          },
+          "hold_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "hold the button this long at the start before moving (drag-and-hold UIs); at most 10000"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "screen_capture",
+      "description": "Capture the main display or front window as an image for the vision fallback.",
+      "risk": "safe",
+      "platforms": [
+        "macos",
+        "windows",
+        "android"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "enum": [
+              "screen",
+              "window"
+            ],
+            "default": "window"
+          },
+          "max_side": {
+            "type": "integer",
+            "default": 1280
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "menu_select",
+      "description": "Open a menu of the front app's menu bar, or press an item by its title path (File, Edit, View, Window, Help, the Apple menu). Matches titles loosely (case, ellipsis, sound-alikes). Needs no Automation permission.",
+      "risk": "safe",
+      "platforms": [
+        "macos"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "description": "menu titles from the menu bar item down, as written on screen without the trailing ellipsis or shortcut, e.g. [\"File\", \"Export as PDF\"] or [\"Edit\", \"Find\", \"Find...\"]. A path of one title opens that menu and leaves it open; a longer path presses the last item"
+          },
+          "app": {
+            "type": "string",
+            "description": "app name; defaults to the app in front"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "menu_list",
+      "description": "Read the titles of a menu level without opening anything: the menu bar titles of the front app (no path), the items under a path, or the menu bar extras (Control Center, Wi-Fi, Bluetooth, Battery, Clock) with scope extras.",
+      "risk": "safe",
+      "platforms": [
+        "macos"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0,
+            "maxItems": 6,
+            "description": "menu titles to descend; omit for the top level"
+          },
+          "app": {
+            "type": "string",
+            "description": "app name; defaults to the app in front"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "app",
+              "extras"
+            ],
+            "default": "app",
+            "description": "app: the app's menu bar; extras: the status items at the right of the menu bar"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "menubar_click",
+      "description": "Click a status item at the right of the menu bar to open its menu or panel: control_center, wifi, bluetooth, battery, clock, sound, focus, screen_mirroring, display, airdrop, vpn, time_machine, input_menu, user, siri, spotlight, or any title shown there. Not for the front app's own menus (menu_select).",
+      "risk": "safe",
+      "platforms": [
+        "macos"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "status item name, e.g. control_center, wifi, battery, clock"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "control_center",
+      "description": "Control Center. open or close the panel; toggle one of its tiles (wifi, bluetooth, airdrop, focus, stage_manager, screen_mirroring, dark_mode, night_shift, true_tone, keyboard_brightness, now_playing); list the tiles it shows. With enabled set, toggle only changes the tile when it differs. Brightness and volume have their own tools.",
+      "risk": "safe",
+      "platforms": [
+        "macos"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "open",
+              "close",
+              "toggle",
+              "list"
+            ]
+          },
+          "item": {
+            "type": "string",
+            "description": "tile name for toggle, e.g. airdrop, focus, stage_manager; free text is matched loosely"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "wanted state for toggle; omit to flip the tile"
+          },
+          "keep_open": {
+            "type": "boolean",
+            "default": false,
+            "description": "leave the panel open after toggle or list (default: close it again)"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "risk_rules": [
+        {
+          "risk": "confirm",
+          "reason": "turning Wi-Fi off can cut NightFoll off from its model host",
+          "when": {
+            "action": {
+              "equals": "toggle"
+            },
+            "item": {
+              "equals": "wifi"
+            },
+            "enabled": {
+              "equals": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui_swipe",
+      "description": "Swipe a finger across a touch screen in a direction. direction is the way the finger moves: up moves the content up and reveals what is below (next video in a feed), down goes back to what is above, left and right page sideways. Starts at a ref, at a screen point, or at the middle of the screen.",
+      "risk": "safe",
+      "platforms": [
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "left",
+              "right"
+            ]
+          },
+          "ref": {
+            "type": "string",
+            "description": "start at the center of this element ref from ui_tree"
+          },
+          "x": {
+            "type": "number",
+            "description": "start x in screen pixels (give both x and y)"
+          },
+          "y": {
+            "type": "number",
+            "description": "start y in screen pixels"
+          },
+          "distance": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 1,
+            "default": 0.5,
+            "description": "length as a fraction of the screen side along the direction"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 250,
+            "description": "time the finger spends moving; a short swipe flings, a long one scrolls and stops"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
+          }
+        },
+        "required": [
+          "direction"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "device_nav",
+      "description": "System navigation on a phone: back, home, recents, pull down the notification shade or the quick settings, or close the shade again.",
+      "risk": "safe",
+      "platforms": [
+        "android"
+      ],
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "enum": [
+              "back",
+              "home",
+              "recents",
+              "notifications",
+              "quick_settings",
+              "close_shade"
+            ]
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "device_info",
+      "description": "Describe the device this executor drives: platform, model, OS version, screen size and density, rotation, locale, battery, whether the screen is on and locked, and the foreground app.",
+      "risk": "safe",
+      "platforms": [
+        "android"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_list_installed",
+      "description": "List installed apps (package names and, when known, display names), optionally filtered by a word.",
+      "risk": "safe",
+      "platforms": [
+        "android"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "keep apps whose name or package contains this word"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

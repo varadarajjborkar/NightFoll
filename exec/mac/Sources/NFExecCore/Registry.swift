@@ -41,14 +41,52 @@ public final class ToolRegistry: @unchecked Sendable {
         guard let handler = handlers[name] else {
             return finish(Self.failure(ToolFailure(.unsupported, "\(name) is not implemented on macOS")))
         }
+        let args = Args(arguments, dry: config.dryRun, allowSecure: allowSecure)
+        // State-bound actions (spec 0.5.0): refuse a call whose observation is out of date, before
+        // anything is sent. A dry run dispatches nothing, so it skips this unless a test asks.
+        let book = StateBook.shared
+        let binds = StateBinding.bound.contains(name) && (!dryRun || book.enforceInDryRun)
+        var boundID: String?
+        var place = false
+        if binds {
+            let t = StateBinding.target(name, args)
+            place = t.place
+            let probe = book.probe()
+            do {
+                if probe.locked == true {
+                    throw StaleState(reason: "keyguard", message: "the Mac is locked; nothing was sent. Unlock it first")
+                }
+                boundID = try book.check(explicit: args.string("state_id"), usesRef: t.ref, place: t.place,
+                                         continues: args.bool("continues") ?? false, probe: probe)
+            } catch let s as StaleState {
+                return finish(Self.failure(StateBinding.staleFailure(s, epoch: book.epoch)))
+            } catch {
+                return finish(Self.failure(ToolFailure(.failed, "\(error)")))
+            }
+        }
+        // From here input may be dispatched: every earlier observation is stale, also if the call fails.
+        var epochs = (before: book.epoch, after: book.epoch)
+        if StateBinding.advances(name) && (!dryRun || book.enforceInDryRun) { epochs = book.advance() }
         do {
-            let out = try await handler(Args(arguments, dry: config.dryRun, allowSecure: allowSecure))
+            let out = try await handler(args)
             var obj = out.fields
             obj["ok"] = .bool(true)
             obj["summary"] = .string(out.summary)
+            if binds {
+                obj["outcome"] = StateBinding.outcome(status: dryRun ? "not_dispatched" : "dispatched", admitted: true,
+                                                      grounded: place ? true : nil, dispatched: !dryRun, stateID: boundID,
+                                                      before: epochs.before, after: epochs.after)
+            }
             return finish(obj, out.images)
         } catch let f as ToolFailure {
-            return finish(Self.failure(f))
+            var r = Self.failure(f)
+            if binds, r["outcome"] == nil {
+                let sent = epochs.after > epochs.before
+                r["outcome"] = StateBinding.outcome(status: sent ? "uncertain" : "refused", admitted: true,
+                                                    grounded: place ? !sent ? false : true : nil, dispatched: sent ? nil : false,
+                                                    stateID: boundID, before: epochs.before, after: epochs.after)
+            }
+            return finish(r)
         } catch {
             return finish(Self.failure(ToolFailure(.failed, "\(error)")))
         }
@@ -56,8 +94,13 @@ public final class ToolRegistry: @unchecked Sendable {
 
     static func failure(_ f: ToolFailure) -> [String: Value] {
         var err: [String: Value] = ["code": .string(f.code.rawValue), "message": .string(f.message)]
-        for (k, v) in f.extra { err[k] = v }
-        return ["ok": .bool(false), "summary": .string(f.message), "error": .object(err)]
+        var top: [String: Value] = [:]
+        for (k, v) in f.extra {
+            if k == ToolFailure.outcomeKey { top["outcome"] = v } else { err[k] = v }
+        }
+        var r: [String: Value] = ["ok": .bool(false), "summary": .string(f.message), "error": .object(err)]
+        for (k, v) in top { r[k] = v }
+        return r
     }
 
     /// MCP-shaped result for tools/call.

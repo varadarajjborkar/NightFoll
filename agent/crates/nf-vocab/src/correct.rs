@@ -237,6 +237,29 @@ const COMMON: &[&str] = &[
     "feels",
 ];
 
+/// The 10,000 most frequent English words (see `data/README.md`).
+static COMMON_10K: &str = include_str!("../data/common_words_10k.txt");
+
+/// Whether `word` (lower case letters and digits) is an ordinary English word: in the built-in list of
+/// the most frequent words or in the short list of names that also read as words.
+pub fn is_common_word(word: &str) -> bool {
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+    static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    SET.get_or_init(|| {
+        COMMON_10K
+            .lines()
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+            .collect()
+    })
+    .contains(word)
+        || COMMON.contains(&word)
+}
+
+/// Least base score a span of five letters or fewer needs.
+const SHORT_MIN: f64 = 0.93;
+
 /// Function words that never belong inside a multi-word name ("not has" is not "Notes").
 const STOP: &[&str] = &[
     "not", "has", "had", "have", "was", "were", "is", "are", "am", "be", "been", "what", "whats",
@@ -253,6 +276,14 @@ const VS_PARTICLES: &[&str] = &["vs", "versus", "vsc"];
 const CUE_BEFORE: &[&str] = &[
     "open", "close", "quit", "launch", "minimize", "maximize", "hide", "switch", "to", "on", "in",
     "from", "select", "click", "tap", "bring", "start", "show", "of", "into",
+];
+
+/// Words that put the next word in the verb slot ("I'm wiring", "it should", "I don't know"): what
+/// follows is a verb, never a name.
+const SUBJECTS: &[&str] = &[
+    "i", "im", "ive", "id", "ill", "you", "youre", "we", "were", "they", "theyre", "he", "she",
+    "it", "its", "dont", "didnt", "doesnt", "cant", "wont", "wouldnt", "couldnt", "shouldnt",
+    "isnt", "arent", "wasnt", "not", "who",
 ];
 
 /// Words after a span that expect a name before them.
@@ -510,7 +541,21 @@ impl Corrector {
                 let after = tokens.get(start + len).map(|t| t.core.as_str());
                 let cue = before.is_some_and(|b| CUE_BEFORE.contains(&b))
                     || after.is_some_and(|a| CUE_AFTER.contains(&a));
+                if len == 1 && before.is_some_and(|b| SUBJECTS.contains(&b)) {
+                    continue;
+                }
                 let common = len == 1 && COMMON.contains(&words[0].as_str());
+                // Ordinary English ("I don't know", "select", "should", "I'm waiting") is not rewritten
+                // into a term (Known, Selected, Sound, Warning) unless a cue says a name is meant:
+                // "open ___", "___ browser". A span that already is the term was skipped above.
+                // Words of the short COMMON list (shots, comment ...) are the known sound-alikes of names and
+                // keep their penalty path instead.
+                if !cue
+                    && words.iter().all(|w| is_common_word(w))
+                    && !words.iter().any(|w| COMMON.contains(&w.as_str()))
+                {
+                    continue;
+                }
                 let squashed = squash(&words.concat());
                 for (fp, ti, form) in &forms {
                     if known[*ti].contains(&squashed) {
@@ -526,6 +571,10 @@ impl Corrector {
                     let Some(base) = match_score(&sp, fp) else {
                         continue;
                     };
+                    // A short word is a short word: it needs near-identical sound, not a loose match.
+                    if !cue && !common && squashed.chars().count() <= 5 && base < SHORT_MIN {
+                        continue;
+                    }
                     let mut score = base + self.cfg.boosts[term.source.rank() as usize];
                     if cue {
                         score += self.cfg.cue_bonus;
@@ -710,5 +759,68 @@ mod tests {
     fn punctuation_survives() {
         assert_eq!(fix(0.6, "Open Comment, browser."), "Open Comment, browser.");
         assert_eq!(fix(0.6, "Open comet browser."), "Open comet browser.");
+    }
+}
+
+#[cfg(test)]
+mod common_word_tests {
+    use super::*;
+
+    /// Terms like the ones the screen and the installed apps gave the demo of 2026-12-21.
+    fn screen_vocab() -> Vocabulary {
+        let mut v = Vocabulary::new();
+        for t in [
+            "Known Networks",
+            "Known",
+            "Selected",
+            "Sound",
+            "Warning",
+            "Network",
+            "Wi-Fi",
+        ] {
+            v.add(t, Source::Visible);
+        }
+        v.add("Comet", Source::Running);
+        v.add("ComicVerse", Source::Visible);
+        v
+    }
+
+    fn fix(s: &str) -> String {
+        Corrector::default().correct(s, &screen_vocab()).text
+    }
+
+    #[test]
+    fn the_demo_over_corrections_are_gone() {
+        for s in [
+            "I don't know why.",
+            "Could you please select the other network in known networks?",
+            "No, it should read from the screen, right? Obviously.",
+            "I'm waiting.",
+            "I mean they need to understand this because I'm wiring in the screen",
+            "Could you select the other network on known networks?",
+        ] {
+            assert_eq!(fix(s), s, "{s}");
+        }
+    }
+
+    #[test]
+    fn the_good_corrections_stay() {
+        assert_eq!(
+            fix("Could you open comment browser?"),
+            "Could you open Comet browser?"
+        );
+        // Already reads as the term (same letters): left as said, the tab matcher squashes both.
+        assert_eq!(fix("open Comic Verse tab"), "open Comic Verse tab");
+        assert_eq!(fix("please open comic verse"), "please open comic verse");
+        assert_eq!(fix("open comicverce tab"), "open ComicVerse tab");
+    }
+
+    #[test]
+    fn common_words_are_known() {
+        for w in ["know", "select", "should", "waiting", "sound", "known"] {
+            assert!(is_common_word(w), "{w}");
+        }
+        assert!(!is_common_word("comicverse"));
+        assert!(!is_common_word("varadaraj"));
     }
 }

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Generate spec/tools.json (0.4.0) from spec/versions/tools.0.3.2.json.
+"""Generate spec/versions/tools.0.4.0.json (frozen since 0.5.0) from spec/versions/tools.0.3.2.json.
 
 The spec is additive over 0.3.2: every 0.3.2 tool keeps its schema, risk and rules. Tools the
 Android executor implements gain "android" in `platforms` (descriptions and schemas are
 untouched, so the macOS and Windows planner prompts stay byte-identical); four tools are new
-(ui_swipe, device_nav, device_info, app_list_installed). Promoted 2026-12-21: spec/tools.json is
-this script's output, so edit the script (or a later version), not the file. Run from the repo
-root, then regenerate the macOS executor's embedded copy:
+(ui_swipe, device_nav, device_info, app_list_installed). Promoted 2026-12-21; since spec 0.5.0 (state-bound
+actions) spec/tools.json is the output of spec/gen_state_bound.py over this file, and this file is
+frozen. Run from the repo root:
 
     python3 -I exec/android/scripts/gen_spec.py
+    python3 -I spec/gen_state_bound.py
     python3 -I exec/mac/scripts/gen_spec.py
 """
 import copy
@@ -17,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SRC = ROOT / "spec" / "versions" / "tools.0.3.2.json"
-OUT = ROOT / "spec" / "tools.json"
+OUT = ROOT / "spec" / "versions" / "tools.0.4.0.json"
 
 # 0.3.2 tools that the Android executor implements (the rest stay macOS and Windows only).
 ANDROID_TOOLS = [

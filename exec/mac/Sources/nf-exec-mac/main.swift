@@ -16,6 +16,8 @@ if args.contains("--help") || args.contains("-h") {
       --permissions          print TCC permission status as JSON and exit (never prompts)
       --request-permissions  ask macOS for Accessibility, Screen Recording and Automation consent (shows prompts)
       --list-implemented     print the tools this build implements and exit
+      --diagnose-menubar     print the menu bar status items this build can see (read only, no clicks) and exit
+      --diagnose-tabs [name] print the tab strip of a running browser as this build reads it (read only) and exit
     """)
     exit(0)
 }
@@ -24,6 +26,15 @@ if args.contains("--list-implemented") {
     let missing = Spec.tools.map(\.name).filter { !reg.implemented.contains($0) }
     print("implemented \(reg.implemented.count)/\(Spec.tools.count)")
     if !missing.isEmpty { print("missing: \(missing.joined(separator: ", "))") }
+    exit(0)
+}
+if let i = args.firstIndex(of: "--diagnose-tabs") {
+    let name = args.dropFirst(i + 1).first.flatMap { $0.hasPrefix("--") ? nil : $0 }
+    print(TabStripDiagnostic.report(browser: name), terminator: "")
+    exit(0)
+}
+if args.contains("--diagnose-menubar") {
+    print(MenuBarDiagnostic.report(), terminator: "")
     exit(0)
 }
 if args.contains("--permissions") {

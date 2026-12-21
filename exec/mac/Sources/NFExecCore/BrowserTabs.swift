@@ -96,6 +96,8 @@ struct TabSnapshot {
     var tabs: [BrowserKit.Tab] = []
     var windowTitle: String = ""
     var windowCount: Int = 1
+    /// What the strip finder saw when it found no tabs (roles and counts), for the message.
+    var probe: String = ""
     var active: BrowserKit.Tab? { tabs.first { $0.active } }
 }
 
@@ -109,6 +111,12 @@ protocol TabDriver: AnyObject {
     func pressTab(_ index: Int) -> Bool
     func type(_ text: String) throws
     func openURL(_ url: URL) async throws
+    /// Presses the close button inside this 1-based tab, when the browser exposes one.
+    func closeTab(_ index: Int) -> Bool
+}
+
+extension TabDriver {
+    func closeTab(_ index: Int) -> Bool { false }
 }
 
 /// Tab control with the keyboard and the tab strip, no Apple Events. Every action focuses the
@@ -147,6 +155,7 @@ struct KeyboardTabs {
         guard !s.tabs.isEmpty else {
             return ToolOutput("I cannot read the tab strip of \(browser.name); its front window is titled '\(s.windowTitle)'.",
                               fields(["tabs": .array([]), "count": .int(0), "readable": .bool(false), "window_title": .string(s.windowTitle),
+                                      "probe": .string(s.probe),
                                       "hint": .string("Switch by number (tab 1 to 8, last tab) or next and previous tab; those work without reading the strip.")]))
         }
         let a = s.active
@@ -251,7 +260,7 @@ struct KeyboardTabs {
         let hits = try BrowserAX.select(before.tabs, index: nil, match: text)
         var target = hits[0]
         if hits.count > 1 {
-            let exact = hits.filter { Fuzzy.normalize($0.title) == Fuzzy.normalize(text) }
+            let exact = hits.filter { TabTitles.key($0.title) == TabTitles.key(text) }
             if exact.count == 1 { target = exact[0] } else if let other = hits.first(where: { !$0.active }) { target = other } else {
                 throw ToolFailure(.ambiguous, "'\(text)' matches \(hits.count) tabs", extra: ["candidates": .array(hits.map(BrowserKit.tabValue))])
             }
@@ -312,6 +321,12 @@ struct KeyboardTabs {
             closed = [before.active?.title ?? (before.windowTitle.isEmpty ? "the current tab" : before.windowTitle)]
         } else {
             for t in targets {
+                // The tab's own close button when the browser exposes one: it needs no selection.
+                if driver.closeTab(t.index) {
+                    await pause(220)
+                    closed.append(t.title)
+                    continue
+                }
                 guard driver.pressTab(t.index) else {
                     throw ToolFailure(.failed, "could not select the tab '\(t.title)' in \(browser.name) to close it")
                 }
@@ -418,13 +433,28 @@ final class AXTabDriver: TabDriver {
     }
 
     private var strip: [BrowserAX.TabElement] = []
+    private var asked = false
 
     func snapshot() -> TabSnapshot {
         guard AXIsProcessTrusted() else { return TabSnapshot() }
-        strip = BrowserAX.tabs(pid: pid)
+        var read = BrowserAX.strip(pid: pid)
+        // The first read after the accessibility switch may come before the browser built its tree.
+        if read.tabs.isEmpty, !asked {
+            asked = true
+            usleep(400_000)
+            read = BrowserAX.strip(pid: pid)
+        }
+        strip = read.tabs
         let win = AX.focusedWindow(of: pid)
-        return TabSnapshot(tabs: strip.map(\.tab), windowTitle: win.flatMap { AX.string($0, kAXTitleAttribute) } ?? "",
-                           windowCount: max(1, AX.windows(of: pid).count))
+        var tabs = strip.map(\.tab)
+        let title = win.flatMap { AX.string($0, kAXTitleAttribute) } ?? ""
+        // A strip that marks no tab selected: the window title says which one is (the page title
+        // is the tab title with the browser's name added).
+        if !tabs.isEmpty, !tabs.contains(where: { $0.active }) {
+            let hits = tabs.indices.filter { !tabs[$0].title.isEmpty && title.hasPrefix(tabs[$0].title) }
+            if hits.count == 1 { tabs[hits[0]].active = true }
+        }
+        return TabSnapshot(tabs: tabs, windowTitle: TabTitles.clean(title), windowCount: max(1, AX.windows(of: pid).count), probe: read.probe)
     }
 
     func press(_ chord: String) throws { try Keyboard.press(chord: chord) }
@@ -432,7 +462,13 @@ final class AXTabDriver: TabDriver {
     func pressTab(_ index: Int) -> Bool {
         if strip.isEmpty { _ = snapshot() }
         guard let el = strip.first(where: { $0.tab.index == index }) else { return false }
-        return AXUIElementPerformAction(el.el, kAXPressAction as CFString) == .success
+        return el.node.press()
+    }
+
+    func closeTab(_ index: Int) -> Bool {
+        if strip.isEmpty { _ = snapshot() }
+        guard let el = strip.first(where: { $0.tab.index == index }), let b = TabStrip.closeButton(of: el.node) else { return false }
+        return b.press()
     }
 
     func type(_ text: String) throws { try Keyboard.type(text) }

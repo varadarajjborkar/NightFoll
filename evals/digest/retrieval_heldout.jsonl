@@ -1,0 +1,60 @@
+{"text": "could you make it quieter in here", "calls": [{"tool": "audio_change_volume"}]}
+{"text": "crank the sound up a little", "calls": [{"tool": "audio_change_volume"}]}
+{"text": "set the speaker level to forty percent", "calls": [{"tool": "audio_set_volume"}]}
+{"text": "how loud is it right now", "calls": [{"tool": "audio_get_volume"}]}
+{"text": "shut the audio off", "calls": [{"tool": "audio_mute"}]}
+{"text": "send the sound to my headphones", "calls": [{"tool": "audio_set_output_device"}]}
+{"text": "it's too bright, dim the screen a bit", "calls": [{"tool": "display_change_brightness"}]}
+{"text": "switch to the dark appearance", "calls": [{"tool": "display_set_dark_mode"}]}
+{"text": "warm up the display for the evening", "calls": [{"tool": "display_set_night_light"}]}
+{"text": "what is the brightness at", "calls": [{"tool": "display_get_brightness"}]}
+{"text": "flip bluetooth off", "calls": [{"tool": "system_toggle"}]}
+{"text": "put the laptop to sleep", "calls": [{"tool": "system_sleep"}]}
+{"text": "lock my computer", "calls": [{"tool": "system_lock"}]}
+{"text": "grab a picture of the whole screen", "calls": [{"tool": "system_screenshot"}]}
+{"text": "is wi-fi enabled right now", "calls": [{"tool": "system_get_toggle"}]}
+{"text": "take me to the privacy preferences", "calls": [{"tool": "settings_open"}]}
+{"text": "open the keyboard preferences", "calls": [{"tool": "settings_open"}]}
+{"text": "what's in my dock", "calls": [{"tool": "dock_list"}]}
+{"text": "add this app to the dock", "calls": [{"tool": "dock_add"}]}
+{"text": "drop slack from the dock", "calls": [{"tool": "dock_remove"}]}
+{"text": "which windows are open", "calls": [{"tool": "window_list"}]}
+{"text": "make this window fill the screen", "calls": [{"tool": "window_maximize"}]}
+{"text": "shrink this window to the dock", "calls": [{"tool": "window_minimize"}]}
+{"text": "shut this window", "calls": [{"tool": "window_close"}]}
+{"text": "send this window to my other monitor", "calls": [{"tool": "window_move_to_display"}]}
+{"text": "list my tabs", "calls": [{"tool": "browser_tab_list"}]}
+{"text": "jump to the next tab", "calls": [{"tool": "browser_tab_switch"}]}
+{"text": "kill the last tab", "calls": [{"tool": "browser_tab_close"}]}
+{"text": "start a fresh tab", "calls": [{"tool": "browser_tab_new"}]}
+{"text": "go to example.org", "calls": [{"tool": "browser_open_url"}]}
+{"text": "refresh the page", "calls": [{"tool": "browser_reload"}]}
+{"text": "pause the song", "calls": [{"tool": "media_play_pause"}]}
+{"text": "skip this track", "calls": [{"tool": "media_next"}]}
+{"text": "back to the previous song", "calls": [{"tool": "media_previous"}]}
+{"text": "turn the camera on", "calls": [{"tool": "camera_open"}]}
+{"text": "find my tax documents", "calls": [{"tool": "file_search"}]}
+{"text": "show that file in finder", "calls": [{"tool": "file_reveal"}]}
+{"text": "open the resume document", "calls": [{"tool": "file_open"}]}
+{"text": "what apps are running", "calls": [{"tool": "app_list_running"}]}
+{"text": "tuck chrome out of sight", "calls": [{"tool": "app_hide"}]}
+{"text": "which apps are installed", "calls": [{"tool": "app_list_installed"}]}
+{"text": "choose save as from the file menu", "calls": [{"tool": "menu_select"}]}
+{"text": "what's in the edit menu", "calls": [{"tool": "menu_list"}]}
+{"text": "click the wifi icon in the top bar", "calls": [{"tool": "menubar_click"}]}
+{"text": "open control centre", "calls": [{"tool": "control_center"}]}
+{"text": "press command and t", "calls": [{"tool": "ui_key"}]}
+{"text": "type hello into that box", "calls": [{"tool": "ui_type"}]}
+{"text": "click the blue button", "calls": [{"tool": "ui_click"}]}
+{"text": "scroll to the bottom", "calls": [{"tool": "ui_scroll"}]}
+{"text": "drag the icon into the folder", "calls": [{"tool": "ui_drag"}]}
+{"text": "put the mouse over the logo", "calls": [{"tool": "ui_move"}]}
+{"text": "quit the music app", "calls": [{"tool": "app_quit"}]}
+{"text": "bring notes to the front", "calls": [{"tool": "app_focus"}]}
+{"text": "launch the calculator", "calls": [{"tool": "app_open"}]}
+{"text": "make the sound lower and the screen darker", "calls": [{"tool": "audio_change_volume"}]}
+{"text": "mute it", "calls": [{"tool": "audio_mute"}]}
+{"text": "louder", "calls": [{"tool": "audio_change_volume"}]}
+{"text": "a bit dimmer please", "calls": [{"tool": "display_change_brightness"}]}
+{"text": "go back to the earlier song", "calls": [{"tool": "media_previous"}]}
+{"text": "get rid of this tab", "calls": [{"tool": "browser_tab_close"}]}

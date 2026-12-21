@@ -277,7 +277,7 @@ impl Agent {
         if !steps.is_empty() && steps.iter().all(|s| s.outcome.ok) {
             "Closed the comments.".into()
         } else {
-            "I could not press back.".into()
+            Self::stale_note(&steps).unwrap_or_else(|| "I could not press back.".into())
         }
     }
 }

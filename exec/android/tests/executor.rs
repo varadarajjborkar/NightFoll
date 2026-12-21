@@ -284,7 +284,13 @@ fn typing_into_a_ref_taps_it_first_and_guards_secure_refs() {
     let tap = cmds.iter().position(|c| c == "input tap 540 860").unwrap();
     let text = cmds.iter().position(|c| c == "input text 'asha'").unwrap();
     assert!(tap < text);
-    let pw = ref_of(t, "SecureTextField", "Password");
+    // the tap and the typing may have changed the screen: the refs are read again
+    let tree = ok(&s, "ui_tree", json!({}));
+    let pw = ref_of(
+        tree["tree"].as_str().unwrap(),
+        "SecureTextField",
+        "Password",
+    );
     assert_eq!(
         err_code(&call(&s, "ui_type", json!({"text": "pw", "ref": pw}))),
         "permission_denied"
@@ -329,17 +335,18 @@ fn apps_open_quit_list() {
     assert!(p
         .commands()
         .iter()
-        .any(|c| c == "am start -n com.instagram.android/.MainActivity"));
+        .any(|c| c == "am start -n 'com.instagram.android/.MainActivity' 2>&1"));
     ok(&s, "app_focus", json!({"app": "chrome"}));
     ok(&s, "app_quit", json!({"app": "instagram"}));
     assert!(p
         .commands()
         .iter()
-        .any(|c| c == "am force-stop com.instagram.android"));
+        .any(|c| c == "am force-stop 'com.instagram.android'"));
     assert_eq!(
         err_code(&call(&s, "app_open", json!({"app": "Zomato"}))),
         "not_found"
     );
+    p.set_focus("com.demo.reels", "com.demo.reels.MainActivity");
     let r = ok(&s, "app_list_running", json!({}));
     assert_eq!(r["apps"][0]["package"], "com.demo.reels");
     assert_eq!(r["apps"][0]["frontmost"], true);
@@ -450,7 +457,7 @@ fn raw_screencap_is_used_first_and_the_png_path_is_the_fallback() {
 }
 
 #[test]
-fn the_display_is_read_once_for_a_run_of_swipes_and_taps() {
+fn the_display_is_read_by_the_probe_only_one_round_trip_per_call() {
     let (p, s) = phone();
     for _ in 0..3 {
         ok(&s, "ui_swipe", json!({"direction": "up"}));
@@ -461,15 +468,16 @@ fn the_display_is_read_once_for_a_run_of_swipes_and_taps() {
         .iter()
         .filter(|c| c.starts_with("wm size"))
         .count();
-    assert_eq!(reads, 1, "{:?}", p.commands());
-    // a tree read reuses it too: the dump carries its own rotation
+    // the freshness probe of each of the four calls reads the display; nothing reads it twice
+    assert_eq!(reads, 4, "{:?}", p.commands());
+    // a tree read probes once and reuses the dump's own rotation
     ok(&s, "ui_tree", json!({}));
     let reads = p
         .commands()
         .iter()
         .filter(|c| c.starts_with("wm size"))
         .count();
-    assert_eq!(reads, 1);
+    assert_eq!(reads, 5);
 }
 
 #[test]
@@ -535,4 +543,306 @@ fn the_chat_screen_names_its_controls() {
     let rf = ref_of(tree, "Button", "Settings");
     ok(&s, "ui_click", json!({"ref": rf}));
     assert_eq!(p.state().hit.as_deref(), Some("Settings"));
+}
+
+// ---- state-bound actions (spec 0.5.0) -------------------------------------------------------
+
+fn stale_reason(r: &Value) -> &str {
+    assert_eq!(r["ok"], false, "expected a refusal: {r}");
+    assert_eq!(r["outcome"]["status"], "stale_state", "{r}");
+    assert_eq!(r["outcome"]["observe_again"], true);
+    assert_eq!(r["outcome"]["dispatched"], false);
+    r["outcome"]["reason"].as_str().unwrap()
+}
+
+#[test]
+fn observations_carry_a_state_id_and_a_tap_reports_separate_facts() {
+    let (p, s) = phone();
+    let tree = ok(&s, "ui_tree", json!({}));
+    let id = tree["state_id"].as_str().expect("ui_tree gives a state_id");
+    let shot = ok(&s, "screen_capture", json!({}));
+    assert_ne!(shot["state_id"].as_str().unwrap(), id);
+    let like = ref_of(tree["tree"].as_str().unwrap(), "Button", "Like");
+    let r = ok(&s, "ui_click", json!({"ref": like, "state_id": id}));
+    let o = &r["outcome"];
+    assert_eq!(o["status"], "dispatched");
+    assert_eq!(o["admitted"], true);
+    assert_eq!(o["grounded"], true);
+    assert_eq!(o["dispatched"], true);
+    assert_eq!(
+        o["verified"], false,
+        "native acceptance is not verification"
+    );
+    assert_eq!(o["state_id"], id);
+    assert_eq!(
+        o["epoch_after"].as_u64().unwrap(),
+        o["epoch_before"].as_u64().unwrap() + 1
+    );
+    assert_eq!(p.input_commands().len(), 1);
+}
+
+#[test]
+fn a_second_tap_on_the_same_observation_is_refused_and_nothing_is_sent() {
+    // the incident: taps planned on one screen landed on another after the screen changed
+    let (p, s) = phone();
+    let tree = ok(&s, "ui_tree", json!({}));
+    let id = tree["state_id"].as_str().unwrap().to_string();
+    let like = ref_of(tree["tree"].as_str().unwrap(), "Button", "Like");
+    ok(&s, "ui_click", json!({"ref": like, "state_id": id}));
+    let sent = p.input_commands().len();
+    let r = call(&s, "ui_click", json!({"x": 990, "y": 1172, "state_id": id}));
+    assert_eq!(stale_reason(&r), "epoch");
+    assert_eq!(err_code(&r), "failed", "the six spec codes stay");
+    assert!(r["summary"].as_str().unwrap().contains("stale_state"));
+    // a ref from the old tree is refused even when the caller names no state at all
+    let r = call(&s, "ui_click", json!({"ref": like}));
+    assert_eq!(stale_reason(&r), "epoch");
+    assert_eq!(
+        p.input_commands().len(),
+        sent,
+        "a refused call sends nothing"
+    );
+    // observing again makes the next tap legal
+    let id2 = ok(&s, "screen_capture", json!({}))["state_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &s,
+        "ui_click",
+        json!({"x": 990, "y": 1172, "state_id": id2}),
+    );
+    let r = call(
+        &s,
+        "ui_click",
+        json!({"x": 10, "y": 10, "state_id": "st-forged-1"}),
+    );
+    assert_eq!(stale_reason(&r), "unknown_state");
+}
+
+#[test]
+fn a_tap_by_point_without_a_state_still_runs_unless_the_executor_requires_one() {
+    let p = Arc::new(FakePhone::new());
+    let ex = Arc::new(Executor::new(p.clone()));
+    let s = Server::new(ex.clone());
+    ok(&s, "ui_click", json!({"x": 500, "y": 900}));
+    ex.set_require_state(true);
+    let r = call(&s, "ui_click", json!({"x": 500, "y": 900}));
+    assert_eq!(stale_reason(&r), "no_observation");
+    // a swipe that names no place is unbound
+    ok(&s, "ui_swipe", json!({"direction": "up"}));
+    let r = call(
+        &s,
+        "ui_swipe",
+        json!({"direction": "up", "x": 500, "y": 900}),
+    );
+    assert_eq!(stale_reason(&r), "no_observation");
+}
+
+#[test]
+fn a_front_app_that_changed_since_the_observation_refuses_the_tap() {
+    let (p, s) = phone();
+    let id = ok(&s, "screen_capture", json!({}))["state_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    p.set_focus("com.android.settings", "com.android.settings.Settings");
+    let r = call(&s, "ui_click", json!({"x": 500, "y": 900, "state_id": id}));
+    assert_eq!(stale_reason(&r), "app_changed");
+    assert!(p.input_commands().is_empty());
+    // the same app but another window
+    p.set_focus("com.demo.reels", "com.demo.reels.CommentsActivity");
+    let r = call(&s, "ui_click", json!({"x": 500, "y": 900, "state_id": id}));
+    assert_eq!(stale_reason(&r), "window_changed");
+    assert!(p.input_commands().is_empty());
+}
+
+#[test]
+fn a_screen_that_is_off_or_locked_refuses_every_action_that_needs_a_screen() {
+    let (p, s) = phone();
+    let id = ok(&s, "screen_capture", json!({}))["state_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    p.set_screen(false, false);
+    for (name, args) in [
+        ("ui_click", json!({"x": 500, "y": 900, "state_id": id})),
+        ("ui_click", json!({"x": 500, "y": 900})),
+        ("ui_swipe", json!({"direction": "up"})),
+        ("ui_scroll", json!({"dy": 3})),
+        ("ui_key", json!({"chord": "enter"})),
+        ("ui_type", json!({"text": "hello"})),
+        ("device_nav", json!({"target": "back"})),
+        ("app_open", json!({"app": "chrome"})),
+    ] {
+        let r = call(&s, name, args);
+        assert_eq!(stale_reason(&r), "screen_off", "{name}");
+    }
+    p.set_screen(true, true);
+    let r = call(&s, "device_nav", json!({"target": "home"}));
+    assert_eq!(stale_reason(&r), "keyguard");
+    let r = call(&s, "ui_swipe", json!({"direction": "up"}));
+    assert_eq!(stale_reason(&r), "keyguard");
+    assert!(p.input_commands().is_empty(), "{:?}", p.input_commands());
+    // volume and media keys land on no screen
+    ok(&s, "audio_change_volume", json!({"delta": -7}));
+    assert_eq!(p.input_commands().len(), 1);
+    // after the user unlocks, the old observation is still usable (nothing was dispatched)
+    p.set_screen(true, false);
+    ok(&s, "ui_click", json!({"x": 500, "y": 900, "state_id": id}));
+}
+
+#[test]
+fn unbound_fast_actions_advance_the_epoch_and_a_volume_key_does_not() {
+    let (_, s) = phone();
+    let id = ok(&s, "screen_capture", json!({}))["state_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&s, "audio_change_volume", json!({"delta": 7}));
+    ok(&s, "ui_click", json!({"x": 500, "y": 900, "state_id": id}));
+    let id2 = ok(&s, "screen_capture", json!({}))["state_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&s, "ui_swipe", json!({"direction": "up"}));
+    let r = call(&s, "ui_click", json!({"x": 500, "y": 900, "state_id": id2}));
+    assert_eq!(stale_reason(&r), "epoch", "a swipe moved the screen");
+}
+
+#[test]
+fn a_call_that_timed_out_is_uncertain_and_advances_the_epoch() {
+    let (_, s) = phone();
+    let ex = Executor::new(Arc::new(FakePhone::new()));
+    let o = ex.timeout_outcome("ui_click").expect("a mutating tool");
+    assert_eq!(o["status"], "uncertain");
+    assert_eq!(o["dispatched"], Value::Null, "unknown is not false");
+    assert_eq!(o["verified"], false);
+    assert!(ex.timeout_outcome("ui_tree").is_none());
+    assert!(ex.timeout_outcome("media_next").is_none());
+    drop(s);
+}
+
+// ---- app_open tells the truth (the demo of 2026-12-21: "Opened Youtube." with YouTube not open) --
+
+const YT: &str = "com.google.android.youtube";
+const YT_COMPONENT: &str = "com.google.android.youtube/.app.honeycomb.Shell$HomeActivity";
+
+fn phone_with_youtube(p: FakePhone) -> (Arc<FakePhone>, Server) {
+    let p = Arc::new(p.with_app(YT, YT_COMPONENT));
+    let ex = Executor::new(p.clone());
+    ex.set_verify_budget(std::time::Duration::from_millis(300));
+    (p, Server::new(Arc::new(ex)))
+}
+
+fn focus_of(p: &FakePhone) -> String {
+    let t = p.shell("dumpsys window | grep -m1 mCurrentFocus").unwrap();
+    t.trim().to_string()
+}
+
+#[test]
+fn the_fake_shell_expands_a_dollar_like_the_device_does() {
+    // the bug: the component with its `$` reaches `am` as `...Shell`, which does not exist
+    let p = FakePhone::new().with_app(YT, YT_COMPONENT);
+    let bare = p
+        .shell(&format!("am start -n {YT_COMPONENT} 2>&1"))
+        .unwrap();
+    assert!(bare.contains("Error type 3"), "{bare}");
+    let stdout_only = p.shell(&format!("am start -n {YT_COMPONENT}")).unwrap();
+    assert!(
+        !stdout_only.contains("Error"),
+        "stderr is not on stdout: {stdout_only}"
+    );
+    assert!(!focus_of(&p).contains(YT));
+    let quoted = p
+        .shell(&format!("am start -n '{YT_COMPONENT}' 2>&1"))
+        .unwrap();
+    assert!(!quoted.contains("Error"), "{quoted}");
+    assert!(focus_of(&p).contains(YT));
+}
+
+#[test]
+fn a_component_with_a_dollar_sign_is_quoted_and_the_app_really_comes_to_the_front() {
+    let (p, s) = phone_with_youtube(FakePhone::new());
+    let r = ok(&s, "app_open", json!({"app": "youtube"}));
+    assert_eq!(r["package"], YT);
+    assert_eq!(r["launched_via"], "component");
+    assert!(focus_of(&p).contains(YT), "{}", focus_of(&p));
+    let start = p
+        .commands()
+        .into_iter()
+        .find(|c| c.starts_with("am start"))
+        .unwrap();
+    assert!(start.contains(&format!("'{YT_COMPONENT}'")), "{start}");
+    assert!(
+        !p.commands().iter().any(|c| c.starts_with("monkey")),
+        "no fallback needed"
+    );
+}
+
+#[test]
+fn when_the_component_start_fails_monkey_opens_the_app() {
+    let p = FakePhone::new().with_broken_am(YT, YT_COMPONENT);
+    let p = Arc::new(p);
+    let ex = Executor::new(p.clone());
+    ex.set_verify_budget(std::time::Duration::from_millis(300));
+    let s = Server::new(Arc::new(ex));
+    let r = ok(&s, "app_open", json!({"app": "youtube"}));
+    assert_eq!(r["launched_via"], "monkey");
+    assert!(focus_of(&p).contains(YT));
+}
+
+#[test]
+fn an_app_that_never_reaches_the_front_is_an_honest_failure() {
+    let p = Arc::new(
+        FakePhone::new()
+            .with_stubborn_app(YT)
+            .with_app(YT, YT_COMPONENT),
+    );
+    let ex = Executor::new(p.clone());
+    ex.set_verify_budget(std::time::Duration::from_millis(200));
+    let s = Server::new(Arc::new(ex));
+    let r = call(&s, "app_open", json!({"app": "youtube"}));
+    assert_eq!(err_code(&r), "failed");
+    let msg = r["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("did not come to the front"), "{msg}");
+    assert!(msg.contains("Youtube"), "{msg}");
+    assert!(!msg.contains("Opened"), "{msg}");
+    assert!(
+        p.commands().iter().any(|c| c.starts_with("monkey")),
+        "tried the fallback"
+    );
+}
+
+#[test]
+fn a_slow_launch_is_waited_for_not_reported_as_a_failure() {
+    let (p, s) = phone_with_youtube(FakePhone::new().with_launch_delay(3));
+    let r = ok(&s, "app_open", json!({"app": "youtube"}));
+    assert_eq!(r["launched_via"], "component");
+    assert!(focus_of(&p).contains(YT));
+}
+
+#[test]
+fn opening_an_app_on_a_sleeping_or_locked_phone_says_so() {
+    let (p, s) = phone_with_youtube(FakePhone::new());
+    p.set_screen(false, false);
+    let r = call(&s, "app_open", json!({"app": "youtube"}));
+    assert_eq!(r["ok"], false);
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("screen is off"),
+        "{r}"
+    );
+    p.set_screen(true, true);
+    let r = call(&s, "app_open", json!({"app": "youtube"}));
+    assert!(
+        r["error"]["message"].as_str().unwrap().contains("locked"),
+        "{r}"
+    );
+    assert!(!p
+        .commands()
+        .iter()
+        .any(|c| c.starts_with("am start") || c.starts_with("monkey")));
 }

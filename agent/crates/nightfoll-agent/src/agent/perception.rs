@@ -76,6 +76,10 @@ impl Px {
     }
 
     /// The elements the last `[screen]` block showed the planner.
+    pub(super) fn last_elements(&self) -> Vec<Element> {
+        self.lock().elements.clone()
+    }
+
     pub(super) fn shown(&self) -> Vec<Element> {
         self.lock().shown.clone()
     }
@@ -99,6 +103,21 @@ impl Px {
     pub(super) fn mark_request(&self) {
         self.lock().state.mark_request();
     }
+}
+
+/// Tools that only read: lists, getters, a tree or a capture. Nothing else runs for a question.
+pub(super) fn is_read_tool(name: &str) -> bool {
+    name.contains("_list")
+        || name.contains("_get")
+        || matches!(
+            name,
+            "ui_tree"
+                | "screen_capture"
+                | "file_search"
+                | "device_info"
+                | "perception_poll"
+                | "attention_read"
+        )
 }
 
 /// Tools whose success can change what is on screen.
@@ -494,6 +513,24 @@ impl Agent {
         (!r.text.is_empty()).then_some(r.text)
     }
 
+    /// "open <name>" where the name is neither an installed app nor a known site: a candidate for
+    /// a row of the list in front (checked against the tree by the caller).
+    fn names_a_contact(&self, request: &str) -> bool {
+        let Some(t) = parse_target(request, false) else {
+            return false;
+        };
+        let strong = nf_screen::has_verb(request);
+        if !strong || t.noun.is_some() || t.quant.is_some() || t.name.is_empty() || t.name.len() > 4
+        {
+            return false;
+        }
+        let joined = t.name.join(" ");
+        let apps = self.fast.resolver().apps().clone();
+        apps.resolve(&joined, false).is_none()
+            && apps.resolve(&joined, true).is_none()
+            && nf_fastpath::lookup_site(&joined, true).is_none()
+    }
+
     /// "Click, select or open <thing on screen>": an accessibility ref when one element clearly
     /// fits, else the vision grounder, else the planner.
     pub(super) async fn screen_route(
@@ -509,8 +546,14 @@ impl Agent {
             return ScreenRoute::Planner;
         }
         let blocking = self.px.lock().state.blocking_surface().is_some();
+        // "Open Aryan Morkar": a name that is no app, asked while a list of people is in front,
+        // is a row of that list, not an app to launch.
+        let mut contact = false;
         if !is_screen_request(&tr.text, blocking) {
-            return ScreenRoute::Planner;
+            if !self.names_a_contact(&tr.text) {
+                return ScreenRoute::Planner;
+            }
+            contact = true;
         }
         let Some(target) = parse_target(&tr.text, blocking) else {
             return ScreenRoute::Planner;
@@ -519,10 +562,36 @@ impl Agent {
         self.px_poll(cancel, Some(rep)).await;
         let els = self.px_elements(cancel, rep, None).await;
         g.finish();
-        let pick = match &els {
+        if contact && !els.as_deref().is_some_and(nf_screen::looks_like_list) {
+            return ScreenRoute::Planner;
+        }
+        if contact {
+            rep.rules.push("contact_row".into());
+        }
+        let mut pick = match &els {
             Some(e) => match_target(&target, e),
             None => Pick::None,
         };
+        // "the chat at the top": a kind and a place, or two equal matches told apart by place.
+        if let (Some(place), Some(e)) = (nf_screen::place_of(&tr.text), &els) {
+            match &pick {
+                Pick::None if target.name.is_empty() => {
+                    pick = nf_screen::match_placed(&target, e, place);
+                }
+                Pick::Ambiguous(c) => {
+                    let refs: Vec<String> = c.iter().map(|(r, _)| r.clone()).collect();
+                    if let Some(r) = nf_screen::by_place(e, &refs, place) {
+                        let label = c
+                            .iter()
+                            .find(|(x, _)| *x == r)
+                            .map(|(_, l)| l.clone())
+                            .unwrap_or_default();
+                        pick = Pick::Ref { r#ref: r, label };
+                    }
+                }
+                _ => {}
+            }
+        }
         match pick {
             Pick::Ref { r#ref, .. } => {
                 // Two things with this name: a question, never a pick.
@@ -562,8 +631,10 @@ impl Agent {
                         .name
                         .iter()
                         .all(|w| NOT_A_THING.contains(&w.as_str()));
-                let may =
-                    cfg.vision_fallback && has_verb(&tr.text) && !(vague && target.quant.is_none());
+                let may = cfg.vision_fallback
+                    && !contact
+                    && has_verb(&tr.text)
+                    && !(vague && target.quant.is_none());
                 if !may {
                     Self::px_info(rep).target = Some("none".into());
                     return ScreenRoute::Planner;

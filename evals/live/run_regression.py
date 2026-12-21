@@ -42,11 +42,13 @@ def main():
     ap.add_argument("--agent", default=str(ROOT / "agent/target/release/nightfoll-agent"))
     ap.add_argument("--cases", default=str(HERE / "demo_regression.jsonl"))
     ap.add_argument("--out", default="")
+    ap.add_argument("--mock-state", default="", help="MockState JSON for the mock machine (a screen to read)")
     a = ap.parse_args()
     rows = [json.loads(line) for line in open(a.cases) if line.strip()]
     passed, results = 0, []
     for c in rows:
-        p = subprocess.run([a.agent, "--mock", "--yes", "--json", "run", "--text", c["text"]],
+        extra = ["--mock-state", a.mock_state] if a.mock_state else []
+        p = subprocess.run([a.agent, "--mock", *extra, "--yes", "--json", "run", "--text", c["text"]],
                            capture_output=True, text=True, timeout=120)
         rep = {}
         for line in p.stdout.splitlines():

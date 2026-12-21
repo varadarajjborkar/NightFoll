@@ -19,6 +19,7 @@ mod bench;
 mod check;
 mod context;
 mod machine_ctx;
+mod queue;
 mod report;
 mod stdin;
 
@@ -27,6 +28,7 @@ pub use agent::{Agent, AgentOptions, ExecutorChoice, StatusFn};
 pub use bench::run_context_bench;
 pub use bench::{run_bench, run_context_cpu, BenchReport, ContextBench};
 pub use check::{check_agent, check_hosts, probe_host, CheckReport, HostRole, HostStatus};
+pub use queue::{already_satisfied, drop_reason, is_acknowledgement};
 pub use report::{
     AttentionInfo, ContextInfo, ExecutedCall, FloorAction, FloorEvent, InputRouteInfo,
     PerceptionInfo, PlannerInfo, PointerResolution, RequestReport, Route, SkillInfo, SnapInfo,

@@ -180,6 +180,16 @@ impl Agent {
         (!els.is_empty()).then_some(els)
     }
 
+    /// The elements of the attended window as last read (no executor call).
+    pub(super) fn att_elements(&self) -> Vec<nf_screen::Element> {
+        self.att
+            .lock()
+            .att
+            .attended()
+            .map(|w| w.elements.clone())
+            .unwrap_or_default()
+    }
+
     /// Words worth biasing speech recognition towards: visible labels, window titles and running
     /// app names of the last read. Reads the cache only; never calls the executor.
     pub fn attention_vocabulary(&self) -> Vec<String> {

@@ -174,10 +174,15 @@ impl Server {
             Err(_) => {
                 // never leave a finger pressed on the glass behind a timed-out call
                 self.exec.on_timeout();
-                Err(ToolError::timeout(format!(
+                let mut e = ToolError::timeout(format!(
                     "{name} did not finish within {} s",
                     budget.as_secs()
-                )))
+                ));
+                // input may have reached the phone: say uncertain, and the epoch moves on
+                if let Some(o) = self.exec.timeout_outcome(name) {
+                    e = e.with("outcome", o);
+                }
+                Err(e)
             }
         }
     }

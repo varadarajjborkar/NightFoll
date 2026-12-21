@@ -35,11 +35,16 @@ enum AppToolkit: String, Equatable {
         if systemOwners.contains(name) || id.hasPrefix("com.apple.dock") || id == "com.apple.systemuiserver"
             || id == "com.apple.controlcenter" || id == "com.apple.notificationcenterui" { return .system }
         let chromiumIDs = ["com.google.chrome", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser",
-                           "com.operasoftware.opera", "org.chromium.chromium", "com.vivaldi.vivaldi"]
+                           "com.operasoftware.opera", "org.chromium.chromium", "com.vivaldi.vivaldi", "ai.perplexity.comet",
+                           "com.perplexity.comet", "com.sigmaos.sigmaos.macos", "com.openai.atlas", "app.zen-browser"]
         if chromiumIDs.contains(where: { id.hasPrefix($0) }) { return .chromium }
         let fw = Set(frameworks.map { $0.lowercased() })
         if fw.contains("electron framework.framework") { return .electron }
         if fw.contains("chromium embedded framework.framework") { return .chromium }
+        // A Chromium browser under any name ships "<Name> Framework.framework" next to "<Name> Helper" apps
+        // (Comet, Arc, Brave, Chrome all do); a native app has no framework with that shape and a Helper.
+        if fw.contains(where: { $0.hasSuffix(" framework.framework") && $0 != "electron framework.framework" }),
+           fw.contains(where: { $0.hasSuffix(" helper.app") || $0.hasSuffix(" helper (renderer).app") }) { return .chromium }
         let canvasMarks = ["sdl2.framework", "sdl3.framework", "qtcore.framework", "unityplayer.dylib", "unityplayer.framework",
                            "glfw.framework", "libjvm.dylib", "godot.framework"]
         if canvasMarks.contains(where: { fw.contains($0) }) { return .canvas }
@@ -49,7 +54,8 @@ enum AppToolkit: String, Equatable {
     }
 
     static let systemOwners: Set<String> = ["Dock", "Window Server", "WindowServer", "loginwindow", "SystemUIServer",
-                                           "Control Center", "ControlCenter", "Notification Center", "NotificationCenter"]
+                                           "Control Center", "Control Centre", "ControlCenter", "Notification Center", "Notification Centre",
+                                           "NotificationCenter", "Screenshot", "screencaptureui", "Spotlight", "WindowManager"]
 }
 
 /// The window an action lands in, from the window server.
@@ -60,6 +66,8 @@ struct PointerTargetWindow: Equatable {
     var owner: String
     var toolkit: AppToolkit
     var isFrontmostApp: Bool
+    /// Top-left of the window on screen, for the window-local stamp of a Chromium click. nil when unknown.
+    var origin: CGPoint? = nil
 }
 
 /// A decision: how the events of one action are delivered.
@@ -69,6 +77,8 @@ struct PointerPlan: Equatable {
     var windowNumber: Int?
     /// Use the SkyLight post and a primer click (Chromium and Electron).
     var skylight = false
+    /// Window top-left (screen points) for the window-local stamp.
+    var windowOrigin: CGPoint?
     /// Why this route (a short code that goes into the tool result).
     var reason: String
     var app: String?
@@ -90,7 +100,7 @@ enum RoutePolicy {
         case .pid:
             guard let t else { return .hid("no_window_under_point") }
             return PointerPlan(route: .pid, pid: t.pid, windowNumber: t.windowNumber,
-                               skylight: t.toolkit == .chromium || t.toolkit == .electron, reason: "forced_pid", app: t.owner)
+                               skylight: t.toolkit == .chromium || t.toolkit == .electron, windowOrigin: t.origin, reason: "forced_pid", app: t.owner)
         case .auto, .ax:
             guard let t else { return .hid("no_window_under_point") }
             if t.layer > maxPidLayer { return .hid("system_layer", app: t.owner) }
@@ -103,7 +113,7 @@ enum RoutePolicy {
             }
             if !t.isFrontmostApp, !c.backgroundPid { return .hid("background_app", app: t.owner) }
             return PointerPlan(route: .pid, pid: t.pid, windowNumber: t.windowNumber,
-                               skylight: t.toolkit == .chromium || t.toolkit == .electron, reason: "pid_ok", app: t.owner)
+                               skylight: t.toolkit == .chromium || t.toolkit == .electron, windowOrigin: t.origin, reason: "pid_ok", app: t.owner)
         }
     }
 }
@@ -116,23 +126,105 @@ enum WindowProbe {
     /// Test hook: replaces the lookup.
     nonisolated(unsafe) static var override: ((CGPoint) -> PointerTargetWindow?)?
 
-    static func window(at p: CGPoint) -> PointerTargetWindow? {
-        if let o = override { return o(p) }
-        guard let arr = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return nil }
-        let me = getpid()
-        for d in arr {  // front to back
-            guard let pid = d[kCGWindowOwnerPID as String] as? Int32, pid != me,
-                  let num = d[kCGWindowNumber as String] as? Int,
-                  let layer = d[kCGWindowLayer as String] as? Int,
-                  let bd = d[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
-            if let a = d[kCGWindowAlpha as String] as? Double, a < 0.05 { continue }
-            let rect = CGRect(x: bd["X"] ?? 0, y: bd["Y"] ?? 0, width: bd["Width"] ?? 0, height: bd["Height"] ?? 0)
-            guard rect.contains(p), rect.width > 1, rect.height > 1 else { continue }
-            let owner = d[kCGWindowOwnerName as String] as? String ?? ""
-            return PointerTargetWindow(pid: pid, windowNumber: num, layer: layer, owner: owner, toolkit: toolkit(pid: pid, owner: owner),
-                                       isFrontmostApp: AppResolver.frontmost()?.processIdentifier == pid)
+    /// One row of the window server's list, with the fields the picker needs.
+    struct WindowRecord: Equatable {
+        var pid: pid_t
+        var number: Int
+        var layer: Int
+        var owner: String
+        var bounds: CGRect
+        var alpha: Double = 1
+    }
+
+    /// Roles an accessibility hit-test returns for a real Dock icon or menu bar item.
+    static let systemControlRoles: Set<String> = ["AXDockItem", "AXMenuBarItem", "AXMenuBar", "AXMenuExtra", "AXMenuBarExtra"]
+
+    /// Reads the window list front to back as records. Windows without the usual keys are dropped.
+    static func records(from arr: [[String: Any]]) -> [WindowRecord] {
+        arr.compactMap { d in
+            guard let pid = (d[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let num = (d[kCGWindowNumber as String] as? NSNumber)?.intValue,
+                  let layer = (d[kCGWindowLayer as String] as? NSNumber)?.intValue,
+                  let bd = d[kCGWindowBounds as String] as? [String: Any] else { return nil }
+            func f(_ k: String) -> CGFloat { CGFloat((bd[k] as? NSNumber)?.doubleValue ?? 0) }
+            return WindowRecord(pid: pid, number: num, layer: layer, owner: d[kCGWindowOwnerName as String] as? String ?? "",
+                                bounds: CGRect(x: f("X"), y: f("Y"), width: f("Width"), height: f("Height")),
+                                alpha: (d[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1)
+        }
+    }
+
+    /// True when a window covers most of a display: a transparent overlay (the Dock keeps one for its
+    /// magnification and drag handling, Window Server, Control Center and the screenshot UI do too), not
+    /// something a click is aimed at.
+    static func coversDisplay(_ r: CGRect, displays: [CGRect]) -> Bool {
+        displays.contains { d in
+            let i = d.intersection(r)
+            return !i.isNull && i.width * i.height >= 0.8 * d.width * d.height
+        }
+    }
+
+    /// The window a click at `p` lands in: the topmost real one. Pure; `axRoles` is asked only when a system
+    /// overlay lies on top, to find out whether a real Dock icon or menu bar item is under the point.
+    /// - Our own windows (the agent cursor overlay) and nearly invisible windows never count.
+    /// - A window owned by a system process (Dock, Window Server, Control Center ...) that covers a display is
+    ///   an overlay; so is a full-display window above the app layer from an app that is not in front.
+    ///   Both are skipped unless the accessibility hit-test shows a real Dock or menu bar item there.
+    /// - Menus, popovers and the menu bar of the app in front stay (they are small or belong to it).
+    static func pick(at p: CGPoint, in windows: [WindowRecord], displays: [CGRect], me: pid_t, frontPid: pid_t?,
+                     axRoles: (CGPoint) -> [String]) -> WindowRecord? {
+        var overlayChecked: Bool?
+        func realControlUnderPoint() -> Bool {
+            if let c = overlayChecked { return c }
+            let c = axRoles(p).contains { systemControlRoles.contains($0) }
+            overlayChecked = c
+            return c
+        }
+        for w in windows {  // front to back
+            guard w.pid != me, w.alpha >= 0.05, w.bounds.width > 1, w.bounds.height > 1, w.bounds.contains(p) else { continue }
+            let systemOwned = AppToolkit.systemOwners.contains(w.owner)
+            let covers = coversDisplay(w.bounds, displays: displays)
+            if covers, systemOwned || (w.layer > 0 && w.pid != frontPid) {
+                if realControlUnderPoint() { return w }
+                continue
+            }
+            if covers, w.layer < 0 { continue }  // the desktop picture
+            return w
         }
         return nil
+    }
+
+    /// Hit-test roles at a point: the element and up to three parents. Empty without Accessibility access.
+    static func liveAXRoles(at p: CGPoint) -> [String] {
+        guard AXIsProcessTrusted() else { return [] }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit) == .success, let start = hit else { return [] }
+        var roles: [String] = []
+        var cur: AXUIElement? = start
+        for _ in 0..<4 {
+            guard let el = cur else { break }
+            if let r = AX.attr(el, kAXRoleAttribute) as? String { roles.append(r) }
+            cur = AX.attr(el, kAXParentAttribute).map { $0 as! AXUIElement }
+        }
+        return roles
+    }
+
+    /// Test hooks: replace the window list and the front app.
+    nonisolated(unsafe) static var listOverride: [WindowRecord]?
+    nonisolated(unsafe) static var frontPidOverride: pid_t?
+
+    static func window(at p: CGPoint) -> PointerTargetWindow? {
+        if let o = override { return o(p) }
+        let recs: [WindowRecord]
+        if let l = listOverride {
+            recs = l
+        } else {
+            guard let arr = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return nil }
+            recs = records(from: arr)
+        }
+        let front = frontPidOverride ?? AppResolver.frontmost()?.processIdentifier
+        guard let w = pick(at: p, in: recs, displays: Displays.bounds(), me: getpid(), frontPid: front, axRoles: { liveAXRoles(at: $0) }) else { return nil }
+        return PointerTargetWindow(pid: w.pid, windowNumber: w.number, layer: w.layer, owner: w.owner, toolkit: toolkit(pid: w.pid, owner: w.owner),
+                                   isFrontmostApp: front == w.pid, origin: w.bounds.origin)
     }
 
     static func toolkit(pid: pid_t, owner: String) -> AppToolkit {

@@ -4,8 +4,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-/// The canonical catalogue shipped with the repository, `spec/tools.json` (0.4.0: the 0.3.2
-/// tools, `android` added to the platforms of the ones the phone implements, four phone tools).
+/// The canonical catalogue shipped with the repository, `spec/tools.json` (0.6.0: the 0.3.2
+/// tools, `android` added to the platforms of the ones the phone implements, four phone tools,
+/// an optional `state_id` on the acting tools).
 const EMBEDDED_SPEC: &str = include_str!("../../../../spec/tools.json");
 
 /// Failure while loading a catalogue.
@@ -253,8 +254,8 @@ mod tests {
     #[test]
     fn embedded_spec_loads() {
         let c = ToolCatalog::embedded();
-        assert_eq!(c.tools().len(), 56);
-        assert_eq!(c.version, "0.4.0");
+        assert_eq!(c.tools().len(), 57);
+        assert_eq!(c.version, "0.6.0");
         assert!(
             c.get("ui_swipe").is_none(),
             "phone-only tools stay off a computer"
@@ -267,7 +268,7 @@ mod tests {
     #[test]
     fn the_full_catalogue_adds_the_phone_tools() {
         let c = ToolCatalog::embedded_android();
-        assert_eq!(c.version, "0.4.0");
+        assert_eq!(c.version, "0.6.0");
         let names: Vec<&str> = c
             .for_platform(Platform::Android)
             .map(|t| t.name.as_str())
@@ -286,10 +287,17 @@ mod tests {
         let old =
             ToolCatalog::from_json(include_str!("../../../../spec/versions/tools.0.3.2.json"))
                 .unwrap();
-        assert_eq!(old.tools().len(), ToolCatalog::embedded().tools().len());
+        // window_arrange (0.6.0) is the one tool added since
+        assert_eq!(old.tools().len() + 1, ToolCatalog::embedded().tools().len());
         for t in old.tools() {
             let d = c.get(&t.name).expect("0.3.2 tool kept");
-            assert_eq!(d.input_schema, t.input_schema, "{}", t.name);
+            // 0.5.0 adds only the optional state_id and continues
+            let mut schema = d.input_schema.clone();
+            if let Some(p) = schema.get_mut("properties").and_then(|p| p.as_object_mut()) {
+                p.remove("state_id");
+                p.remove("continues");
+            }
+            assert_eq!(schema, t.input_schema, "{}", t.name);
             assert_eq!(d.risk, t.risk, "{}", t.name);
         }
     }
@@ -381,6 +389,7 @@ mod tests {
             "menu_list",
             "menubar_click",
             "control_center",
+            "window_arrange",
         ];
         assert_eq!(
             c.for_platform(Platform::Windows).count(),

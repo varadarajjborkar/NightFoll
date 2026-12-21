@@ -75,6 +75,8 @@ pub(super) struct ChainState {
     pending: Mutex<Option<Pending>>,
     /// When the agent last ran a tool for a request.
     last_act: Mutex<Option<Instant>>,
+    /// The request in hand is a question about state: it may read the screen, never change it.
+    pub(super) question: std::sync::atomic::AtomicBool,
 }
 
 impl Agent {
@@ -96,6 +98,10 @@ impl Agent {
             .unwrap_or_else(|e| e.into_inner())
             .is_some_and(|t| t.elapsed() < Duration::from_secs(60));
         let g = gate::classify_in(&tr.text, None, self.cfg.chains.min_logprob, recent);
+        self.chains.question.store(
+            g.kind == gate::Kind::Question && gate::is_state_question(&tr.text),
+            std::sync::atomic::Ordering::SeqCst,
+        );
         if g.kind != gate::Kind::Remark {
             return false;
         }
@@ -103,6 +109,13 @@ impl Agent {
         rep.route = Route::Ignored;
         rep.message = "That sounded like a comment, not a request, so I did nothing.".into();
         true
+    }
+
+    /// Whether the request in hand is a state question (set by the gate, cleared by the next).
+    pub(super) fn is_question_only(&self) -> bool {
+        self.chains
+            .question
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Remember that this request ran tools (a short statement after it is a follow-up).

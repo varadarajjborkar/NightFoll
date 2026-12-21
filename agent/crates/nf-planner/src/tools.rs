@@ -43,6 +43,24 @@ impl std::fmt::Debug for ToolSet {
     }
 }
 
+/// Arguments only the agent sets (the observation a call is bound to, spec 0.5.0).
+const HARNESS_ARGS: [&str; 2] = ["state_id", "continues"];
+
+fn strip_harness_args(schema: &mut Value) {
+    if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        for k in HARNESS_ARGS {
+            props.remove(k);
+        }
+    }
+    if let Some(req) = schema.get_mut("required").and_then(Value::as_array_mut) {
+        req.retain(|r| !HARNESS_ARGS.iter().any(|k| r.as_str() == Some(k)));
+    }
+}
+
+/// Tools only the fast path calls: the planner is not shown them, so the prompt it was trained on stays byte-identical
+/// until a planner round is trained with them (`window_arrange`, spec 0.6.0).
+const FAST_PATH_ONLY_TOOLS: [&str; 1] = ["window_arrange"];
+
 fn is_ui_tool(name: &str) -> bool {
     name.starts_with("ui_") || name == "screen_capture"
 }
@@ -55,7 +73,12 @@ impl ToolSet {
         let mut validators = HashMap::new();
         let mut openai = Vec::new();
         for t in catalog.for_platform(opts.platform) {
-            if opts.exclude.contains(&t.name) {
+            // `state_id` and `continues` (spec 0.5.0) are the harness's argument: the planner neither sees nor sends
+            // it, so the prompt the planner was trained on stays byte-identical
+            let mut t = t.clone();
+            strip_harness_args(&mut t.input_schema);
+            let t = &t;
+            if opts.exclude.contains(&t.name) || FAST_PATH_ONLY_TOOLS.contains(&t.name.as_str()) {
                 continue;
             }
             if !opts.include_ui_tools && is_ui_tool(&t.name) {
@@ -90,6 +113,28 @@ impl ToolSet {
     /// order) so the serialised prefix is cacheable.
     pub fn openai_tools(&self) -> &[Value] {
         &self.openai
+    }
+
+    /// The definitions of the tools named in `only`, in that order (names not offered are
+    /// skipped). A stable order keeps the start of the prompt identical between requests, so the
+    /// model host can reuse its cache of it.
+    pub fn openai_subset(&self, only: &[String]) -> Vec<Value> {
+        let by_name: HashMap<&str, &Value> = self
+            .openai
+            .iter()
+            .filter_map(|t| Some((t.pointer("/function/name")?.as_str()?, t)))
+            .collect();
+        only.iter()
+            .filter_map(|n| by_name.get(n.as_str()).map(|t| (*t).clone()))
+            .collect()
+    }
+
+    /// Name and description of every offered tool, in spec order.
+    pub fn descriptions(&self) -> Vec<(&str, &str)> {
+        self.specs
+            .iter()
+            .map(|s| (s.name.as_str(), s.description.as_str()))
+            .collect()
     }
 
     /// Names of offered tools.
@@ -174,6 +219,29 @@ mod tests {
             &ToolSetOptions::for_platform(Platform::MacOs),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_planner_never_sees_the_state_id_argument() {
+        let s = set();
+        let click = s.spec("ui_click").unwrap();
+        assert!(click.input_schema["properties"].get("state_id").is_none());
+        let shown = s
+            .openai_tools()
+            .iter()
+            .map(|t| t.to_string())
+            .collect::<String>();
+        assert!(!shown.contains("state_id"));
+        // and a plan that sends one is rejected, as before 0.5.0
+        let bad =
+            nf_core_types::ToolCall::new("ui_click", json!({"x": 1, "y": 2, "state_id": "x"}));
+        assert!(s.validate(&bad).is_err());
+        // the prompt is the 0.4.0 one, byte for byte
+        let old =
+            ToolCatalog::from_json(include_str!("../../../../spec/versions/tools.0.4.0.json"))
+                .unwrap();
+        let before = ToolSet::new(&old, &ToolSetOptions::for_platform(Platform::MacOs)).unwrap();
+        assert_eq!(before.openai_tools(), s.openai_tools());
     }
 
     #[test]

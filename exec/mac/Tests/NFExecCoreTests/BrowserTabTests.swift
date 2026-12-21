@@ -16,6 +16,7 @@ final class FakeBrowser: TabDriver {
     var typed: [String] = []
     var focused = 0
     var searchPicks: String?
+    var closeButtons = false
 
     init(_ titles: [String], selected: Int = 1) { self.titles = titles; self.selected = selected }
 
@@ -54,6 +55,14 @@ final class FakeBrowser: TabDriver {
         return true
     }
 
+    func closeTab(_ index: Int) -> Bool {
+        guard closeButtons, index >= 1, index <= titles.count else { return false }
+        pressed.append("close button \(index)")
+        titles.remove(at: index - 1)
+        if selected > titles.count { selected = max(1, titles.count) }
+        return true
+    }
+
     func type(_ text: String) throws { typed.append(text); searchPicks = text }
     func openURL(_ url: URL) async throws { titles.append(url.host ?? "page"); selected = titles.count }
 }
@@ -61,6 +70,15 @@ final class FakeBrowser: TabDriver {
 final class BrowserTabTests: XCTestCase {
     func kb(_ f: FakeBrowser, _ family: BrowserFamily = .chromium) -> KeyboardTabs {
         KeyboardTabs(browser: Browser(name: "Comet", bundleID: "ai.perplexity.comet", family: family), driver: f, pause: { _ in })
+    }
+
+    func testClosingATabByTitleUsesItsOwnCloseButtonWithoutSelectingIt() async throws {
+        let f = FakeBrowser(["Inbox", "anthropics/rattle", "GitHub - Home"], selected: 2)
+        f.closeButtons = true
+        let out = try await kb(f).close(index: nil, match: "GitHub")
+        XCTAssertEqual(f.titles, ["Inbox", "anthropics/rattle"])
+        XCTAssertEqual(f.pressed, ["close button 3"])
+        XCTAssertTrue(out.summary.contains("GitHub"), out.summary)
     }
 
     // MARK: names

@@ -18,6 +18,12 @@ use std::sync::OnceLock;
 pub enum PhoneStep {
     /// Run this tool call.
     Call(ToolCall),
+    /// Tap the tab of the bottom navigation bar with this name, read from the accessibility tree,
+    /// and check it is selected ("open Shorts" is `app_open youtube`, then the Shorts tab).
+    Tab {
+        /// The label of the tab ("Shorts").
+        name: String,
+    },
     /// Like (or unlike) the Short, Reel or post in front.
     Like {
         /// `true` for "unlike".
@@ -90,6 +96,7 @@ struct Re {
     scroll: Regex,
     like: Regex,
     open: Regex,
+    open_tab: Regex,
     again_tail: Regex,
     repeat: Regex,
     opener: Regex,
@@ -145,7 +152,8 @@ fn re() -> &'static Re {
                 r"^(?:go to |show |play |go back to |swipe to |scroll to |move to |back to )?(?:the )?(?:previous|last|prior|earlier|one before) (short|reel|clip|post|video|one)$|^swipe (?:to the )?(?:previous|back)$|^(?:go back|back) (?:one|a) (short|reel|clip|post|video)$",
             ),
             swipe: c(r"^swipe (up|down|left|right)$"),
-            scroll: c(r"^scroll (up|down)(?: a bit| a little| some)?$"),
+            // a bare "scroll" is a scroll down (the demo of 2026-12-21 answered it with a question)
+            scroll: c(r"^scroll(?: (up|down))?(?: a bit| a little| some| more)?$"),
             like: c(
                 r"^(like|unlike|love|heart)(?: this| the| that| it| my)?(?: short| reel| video| post| photo| pic| picture| clip| one| it)*$|^(?:give|leave) (?:it|this|that) a like$|^(?:hit|tap|press|click|smash|push) (?:on )?(?:the )?like(?: button)?(?: on (?:this|the) (?:short|reel|video|post))?(?: again| once more)?$",
             ),
@@ -168,6 +176,9 @@ fn re() -> &'static Re {
             ),
             repeat: c(
                 r"^(?:(?:please|ok|okay|so|and) )*(?:do (?:it|that|this) )?(?:again|once more|one more(?: time)?|more|another one|same again|repeat(?: that| it| the last one)?|do it again|do that again)(?: please)?$",
+            ),
+            open_tab: c(
+                r"^(?:open|go to|switch to|launch|show|show me|take me to|bring up|get me to|go on to)(?: up)? (?:the )?(?:youtube |you tube |yt |instagram |insta )?(shorts?|reels?)(?: tab| section| feed| page)?(?: in (?:youtube|you tube|instagram)| on (?:youtube|you tube|instagram))?$",
             ),
             open: c(
                 r"^(open|launch|start|run|bring up|switch to|go to|fire up) (?:the )?([a-z0-9][a-z0-9 .+&#]{0,34}?)(?: app| application)?$",
@@ -530,12 +541,30 @@ impl PhoneRules {
         if let Some(hit) = self.counted(p) {
             return Some(hit);
         }
+        // "open Shorts": the YouTube app, then its Shorts tab (the alias table alone only opened
+        // the app, and said so)
+        if let Some(c) = re().open_tab.captures(p) {
+            let (app, tab) = if c[1].starts_with("reel") {
+                ("instagram", "Reels")
+            } else {
+                ("youtube", "Shorts")
+            };
+            return Some((
+                vec![
+                    call("app_open", json!({ "app": app })),
+                    PhoneStep::Tab { name: tab.into() },
+                ],
+                "phone.open_tab",
+            ));
+        }
         if let Some((s, r)) = self.clause_once(p, front) {
             return Some((vec![s], r));
         }
         // "scroll down again", "like it once more": the rule with the repeat word dropped (a
         // like checks its own state first, so a second one never taps twice)
         let base = re().again_tail.captures(p)?[1].trim().to_string();
+        // "scroll up for me again": the closer sits before the repeat word
+        let base = strip(&base);
         let (s, r) = self.clause_once(&base, front)?;
         Some((vec![s], r))
     }
@@ -584,6 +613,22 @@ impl PhoneRules {
         }
         let plain = strip(normalize(text).to_lowercase().trim().trim_end_matches('.'));
         re().repeat.is_match(&plain)
+    }
+
+    /// "scroll again", "scroll for me again", "swipe once more": a scroll or swipe with no
+    /// direction and a repeat word. The verb, so the agent can repeat the last move of that verb
+    /// (whichever way it went) instead of guessing a direction.
+    pub fn bare_verb_again(&self, text: &str) -> Option<&'static str> {
+        if !self.enabled {
+            return None;
+        }
+        let plain = strip(normalize(text).to_lowercase().trim().trim_end_matches('.'));
+        let base = strip(re().again_tail.captures(&plain)?[1].trim());
+        match base.as_str() {
+            "scroll" | "scroll a bit" | "scroll a little" | "scroll some" => Some("scroll"),
+            "swipe" => Some("swipe"),
+            _ => None,
+        }
     }
 
     fn clause_once(&self, p: &str, front: Option<&str>) -> Option<(PhoneStep, &'static str)> {
@@ -688,8 +733,14 @@ impl PhoneRules {
             ));
         }
         if let Some(c) = r.scroll.captures(p) {
-            let dy = if &c[1] == "down" { 800 } else { -800 };
-            return Some((call("ui_scroll", json!({ "dy": dy })), "phone.scroll"));
+            let up = c.get(1).is_some_and(|m| m.as_str() == "up");
+            let dy = if up { -800 } else { 800 };
+            let rule = if c.get(1).is_some() {
+                "phone.scroll"
+            } else {
+                "phone.scroll.default_down"
+            };
+            return Some((call("ui_scroll", json!({ "dy": dy })), rule));
         }
         if let Some(c) = r.like.captures(p) {
             let unlike = c.get(1).is_some_and(|m| m.as_str() == "unlike");
@@ -887,6 +938,7 @@ mod tests {
                 .map(|s| match s {
                     PhoneStep::Call(c) => c.name,
                     PhoneStep::Like { .. } => "like".into(),
+                    PhoneStep::Tab { .. } => "tab".into(),
                 })
                 .collect()
         };
@@ -1000,6 +1052,98 @@ mod tests {
     }
 
     #[test]
+    fn open_shorts_opens_youtube_and_then_taps_its_shorts_tab() {
+        for said in [
+            "open shorts",
+            "Could you please open Shorts?",
+            "go to shorts",
+            "open YouTube Shorts",
+            "okay uh show me the shorts tab",
+            "open shorts in youtube",
+        ] {
+            let st = steps(said, None);
+            assert_eq!(st.len(), 2, "{said}: {st:?}");
+            match &st[0] {
+                PhoneStep::Call(c) => {
+                    assert_eq!(
+                        (c.name.as_str(), c.arguments["app"].as_str()),
+                        ("app_open", Some("youtube")),
+                        "{said}"
+                    )
+                }
+                s => panic!("{s:?}"),
+            }
+            assert_eq!(
+                st[1],
+                PhoneStep::Tab {
+                    name: "Shorts".into()
+                },
+                "{said}"
+            );
+        }
+        let st = steps("open reels", None);
+        assert_eq!(
+            st[1],
+            PhoneStep::Tab {
+                name: "Reels".into()
+            }
+        );
+        // plain app opens are unchanged
+        assert_eq!(one("open youtube", None).0, "app_open");
+        assert_eq!(steps("open youtube", None).len(), 1);
+    }
+
+    #[test]
+    fn a_scroll_with_no_direction_scrolls_down_and_again_keeps_the_polite_words() {
+        // the demo of 2026-12-21: "Could you please scroll for me?" got a question back, and
+        // "...scroll up for me again" went to the grounder as a tap
+        for (said, dy) in [
+            ("Could you please scroll for me?", 800),
+            ("scroll", 800),
+            ("scroll a bit please", 800),
+            ("Could you please scroll for me again?", 800),
+            ("Please scroll up for me again.", -800),
+            ("scroll down for me again", 800),
+            ("okay uh scroll up for me once more", -800),
+        ] {
+            let (tool, args) = one(said, None);
+            assert_eq!(
+                (tool.as_str(), args["dy"].as_i64()),
+                ("ui_scroll", Some(dy)),
+                "{said}"
+            );
+        }
+        match rules().decide("could you please scroll for me", None) {
+            PhoneDecision::Match { rules, .. } => {
+                assert_eq!(rules, vec!["phone.scroll.default_down"])
+            }
+            d => panic!("{d:?}"),
+        }
+    }
+
+    #[test]
+    fn a_verb_with_no_direction_and_again_is_named_for_the_repeat() {
+        let r = rules();
+        for t in [
+            "scroll again",
+            "Could you please scroll for me again?",
+            "scroll once more",
+        ] {
+            assert_eq!(r.bare_verb_again(t), Some("scroll"), "{t}");
+        }
+        assert_eq!(r.bare_verb_again("swipe again"), Some("swipe"));
+        for t in [
+            "scroll up again",
+            "scroll",
+            "again",
+            "next short again",
+            "scroll down for me again",
+        ] {
+            assert_eq!(r.bare_verb_again(t), None, "{t}");
+        }
+    }
+
+    #[test]
     fn a_trailing_again_matches_the_rule_and_a_bare_again_is_a_repeat() {
         for (said, tool) in [
             ("scroll down again", "ui_scroll"),
@@ -1070,6 +1214,7 @@ mod tests {
             assert_eq!(s.len(), 1, "{said}: {s:?}");
             match &s[0] {
                 PhoneStep::Like { .. } => assert_eq!(tool, "like", "{said}"),
+                PhoneStep::Tab { .. } => panic!("{said}"),
                 PhoneStep::Call(c) => assert_eq!(c.name, tool, "{said}"),
             }
         }
@@ -1101,7 +1246,7 @@ mod tests {
             .iter()
             .map(|x| match x {
                 PhoneStep::Call(c) => c.arguments["dy"].as_i64().unwrap(),
-                PhoneStep::Like { .. } => 0,
+                PhoneStep::Like { .. } | PhoneStep::Tab { .. } => 0,
             })
             .collect();
         assert_eq!(dys, vec![800, 800, 800, -800, -800, -800, -800]);

@@ -402,6 +402,304 @@ pub(crate) fn polish(reply: &str, transcript: &str) -> String {
     }
 }
 
+/// What to do with a planner reply that has no calls.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// Show this text.
+    Say(String),
+    /// Say nothing: the speaker asked the agent nothing, or the answer rests on nothing seen.
+    Silent,
+}
+
+/// Words that open a question.
+const QUESTION_WORDS: &[&str] = &[
+    "what", "why", "how", "when", "where", "who", "which", "is", "are", "do", "does", "did",
+    "should", "has", "have", "was", "were", "am",
+];
+
+/// Words in front of a request that are not part of it.
+const LEAD: &[&str] = &[
+    "uh",
+    "um",
+    "uhh",
+    "umm",
+    "okay",
+    "ok",
+    "so",
+    "well",
+    "oh",
+    "yeah",
+    "and",
+    "but",
+    "hey",
+    "please",
+    "kindly",
+    "could",
+    "can",
+    "would",
+    "will",
+    "you",
+    "just",
+    "now",
+    "then",
+    "also",
+    "actually",
+    "anyways",
+    "anyway",
+    "alright",
+    "let's",
+    "lets",
+    "nightfoll",
+    "go",
+    "ahead",
+];
+
+/// Words a statement opens with: pronouns, determiners, conjunctions, reactions.
+const STATEMENT_OPENERS: &[&str] = &[
+    "i",
+    "i'm",
+    "i'll",
+    "i've",
+    "i'd",
+    "it",
+    "it's",
+    "that",
+    "that's",
+    "this",
+    "he",
+    "she",
+    "they",
+    "we",
+    "you're",
+    "there",
+    "there's",
+    "my",
+    "the",
+    "a",
+    "an",
+    "because",
+    "since",
+    "if",
+    "as",
+    "yes",
+    "no",
+    "right",
+    "oh",
+    "wow",
+    "nice",
+    "good",
+    "great",
+    "thanks",
+    "thank",
+    "sorry",
+    "maybe",
+    "anyone",
+    "everyone",
+    "someone",
+    "so",
+    "like",
+    "its",
+    "his",
+    "her",
+    "our",
+    "their",
+    "these",
+    "those",
+    "what's",
+    "who",
+    "not",
+    "never",
+    "always",
+    "sometimes",
+    "honestly",
+    "basically",
+];
+
+/// Whether a clause of the transcript opens with a verb that asks the agent to act, or says what
+/// the speaker wants done ("I wanted to open ...").
+fn clause_is_request(clause: &str) -> bool {
+    let w = words_of(clause);
+    let mut i = 0;
+    // "on my phone swipe it away": the device the request is for comes first.
+    if w.first().map(String::as_str) == Some("on")
+        && w.iter().take(4).any(|x| {
+            matches!(
+                x.as_str(),
+                "phone" | "mac" | "computer" | "laptop" | "device"
+            )
+        })
+    {
+        i = w
+            .iter()
+            .take(4)
+            .position(|x| {
+                matches!(
+                    x.as_str(),
+                    "phone" | "mac" | "computer" | "laptop" | "device"
+                )
+            })
+            .map_or(0, |p| p + 1);
+    }
+    while i < w.len() && LEAD.contains(&w[i].as_str()) && w[i] != "go" {
+        i += 1;
+    }
+    let Some(first) = w.get(i).map(String::as_str) else {
+        return false;
+    };
+    // "Like why would they?" is a filler and a question, "like it" is a request.
+    if first == "like" {
+        return !w.get(i + 1).is_some_and(|n| {
+            QUESTION_WORDS.contains(&n.as_str())
+                || matches!(
+                    n.as_str(),
+                    "i" | "we" | "they" | "he" | "she" | "you" | "there"
+                )
+        });
+    }
+    if QUESTION_WORDS.contains(&first) || first == "please" {
+        return false;
+    }
+    // A clause that opens like a statement (a pronoun, a determiner, a conjunction) asks for
+    // nothing; one that opens with anything else is a verb first: a command.
+    if !STATEMENT_OPENERS.contains(&first) {
+        return true;
+    }
+    // "I want to / I wanted to / I'd like to <verb>"
+    let rest: Vec<&str> = w[i..].iter().map(String::as_str).collect();
+    let desire = matches!(
+        rest.as_slice(),
+        ["i", "want" | "wanted" | "need" | "needed", "to", ..]
+            | ["i'd" | "i", "like" | "love" | "'d", "to", ..]
+            | ["i", "would", "like", "to", ..]
+    );
+    desire
+        && rest
+            .iter()
+            .skip(3)
+            .take(2)
+            .any(|x| COMMAND_WORDS.contains(x))
+}
+
+/// Whether the transcript asks the agent to do something.
+fn asks_for_action(transcript: &str) -> bool {
+    transcript
+        .split(['.', '?', '!', ',', ';'])
+        .any(clause_is_request)
+}
+
+/// Whether the transcript puts a question.
+fn puts_a_question(transcript: &str) -> bool {
+    transcript.split_inclusive(['.', '?', '!']).any(|s| {
+        s.trim_end().ends_with('?')
+            || words_of(s)
+                .iter()
+                .find(|x| !LEAD.contains(&x.as_str()))
+                .is_some_and(|f| QUESTION_WORDS.contains(&f.as_str()))
+    })
+}
+
+/// Whether every clause opens like a statement (a pronoun, a determiner, a conjunction), not
+/// like a command with a verb first.
+fn is_declarative(transcript: &str) -> bool {
+    transcript
+        .split(['.', '?', '!', ',', ';'])
+        .map(words_of)
+        .filter(|w| w.len() >= 2)
+        .all(|w| {
+            w.iter()
+                .find(|x| !matches!(x.as_str(), "uh" | "um" | "uhh" | "umm" | "and" | "but"))
+                .is_some_and(|f| STATEMENT_OPENERS.contains(&f.as_str()))
+        })
+}
+
+/// Words too common to show that a reply rests on what was seen.
+const PLAIN: &[&str] = &[
+    "that", "this", "with", "have", "will", "your", "there", "their", "they", "them", "then",
+    "than", "from", "into", "what", "which", "when", "while", "would", "could", "should", "about",
+    "just", "only", "also", "here", "been", "being", "does", "doing", "more", "most", "some",
+    "such", "very", "like", "make", "made", "much", "many", "over", "under", "using", "used",
+    "uses", "lets", "let's", "other", "every", "each", "itself", "basic", "part", "okay", "yeah",
+];
+
+fn content_words(text: &str) -> Vec<String> {
+    words_of(text)
+        .into_iter()
+        .filter(|w| w.chars().count() >= 4 && !PLAIN.contains(&w.as_str()))
+        .collect()
+}
+
+/// Whether a word of the evidence is the word or a form of it.
+fn seen_in(w: &str, ev: &[String]) -> bool {
+    ev.iter().any(|e| {
+        e == w || (w.len() >= 5 && e.len() >= 5 && (e.starts_with(w) || w.starts_with(e.as_str())))
+    })
+}
+
+/// Names and numbers in a reply: capitalised words that do not open a sentence, and digits.
+fn specifics(reply: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start = true;
+    for tok in reply.split_whitespace() {
+        let w: String = tok
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        let cap = tok
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .is_some_and(char::is_uppercase);
+        if !w.is_empty() && !start && (cap || w.chars().any(|c| c.is_ascii_digit())) {
+            out.push(w);
+        }
+        start = tok.ends_with(['.', '?', '!']);
+    }
+    out
+}
+
+/// Whether the reply rests on what was heard or seen. A name or number it states must be in the
+/// evidence; without one, most of its content words must be. A reply that says things the screen
+/// and the conversation do not contain is invented.
+fn grounded(reply: &str, evidence: &str) -> bool {
+    let ev = words_of(evidence);
+    let named = specifics(reply);
+    if !named.is_empty() {
+        return named.iter().all(|w| seen_in(w, &ev));
+    }
+    let cw = content_words(reply);
+    if cw.is_empty() {
+        return true;
+    }
+    let hit = cw.iter().filter(|w| seen_in(w, &ev)).count();
+    hit * 100 >= cw.len() * 60
+}
+
+/// Decide what to show for a reply that carries no calls. A reply answers a question put to the
+/// agent, from what is on the screen and what was said; an action request that could not be done
+/// gets the polished refusal; anything else (a remark, a comment, a rhetorical question) gets no
+/// reply, and nothing the screen and history do not support is ever stated.
+pub(crate) fn judge(reply: &str, transcript: &str, evidence: &str) -> Verdict {
+    let r = reply.trim();
+    if r.is_empty() || asks_for_action(transcript) {
+        return Verdict::Say(polish(reply, transcript));
+    }
+    // A clarifying question back to something that sounds like an unfinished command.
+    if !puts_a_question(transcript) {
+        return if r.ends_with('?') && !is_declarative(transcript) && !is_remark(transcript) {
+            Verdict::Say(polish(reply, transcript))
+        } else {
+            Verdict::Silent
+        };
+    }
+    // A question back ("Which window do you mean?") asserts nothing.
+    if r.ends_with('?') && !is_remark(transcript) && !is_declarative(transcript) {
+        return Verdict::Say(polish(reply, transcript));
+    }
+    if grounded(r, &format!("{transcript} {evidence}")) {
+        Verdict::Say(polish(reply, transcript))
+    } else {
+        Verdict::Silent
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,5 +839,64 @@ mod tests {
             polish("  ", "x"),
             "I did not catch that. What would you like me to do?"
         );
+    }
+
+    #[test]
+    fn only_questions_put_to_the_agent_get_a_grounded_answer() {
+        let ev = "frontmost: Comet. tabs: YouTube Music, Kaggle, Reddit. screen: Show more, Clear";
+        // remarks and statements: silence, whatever the model said
+        for (reply, said) in [
+            ("Enjoy your meal.", "I'm eating, I'm eating."),
+            ("Glad to hear it.", "Oh, it did. It did it did well."),
+            (
+                "Scrolling is a basic part of using a computer.",
+                "Because it can anyone can just scroll any how they want, right? Like why would they?",
+            ),
+        ] {
+            assert_eq!(judge(reply, said, ev), Verdict::Silent, "{said}");
+        }
+        // a question whose answer is not on the screen or in the history: silence, not a guess
+        assert_eq!(
+            judge(
+                "The tab is locked and can only be moved by the owner.",
+                "Is that it okay, why am I not able to move the tab?",
+                ev
+            ),
+            Verdict::Silent
+        );
+        // a question the screen answers: the answer
+        assert!(matches!(
+            judge(
+                "Kaggle and Reddit are open besides YouTube Music.",
+                "which tabs are open?",
+                ev
+            ),
+            Verdict::Say(_)
+        ));
+        // a question back, and a request that could not be done, are still said
+        assert!(matches!(
+            judge("Which tab do you mean?", "why is it slow?", ev),
+            Verdict::Say(_)
+        ));
+        assert!(matches!(
+            judge(
+                "I can't do that.",
+                "could you please close the tab named zed",
+                ev
+            ),
+            Verdict::Say(_)
+        ));
+    }
+
+    #[test]
+    fn a_request_hidden_in_a_ramble_is_still_a_request() {
+        assert!(asks_for_action(
+            "Context is also understanding right now. Uh like understandable. Uh could you please open uh Kaggle quick."
+        ));
+        assert!(asks_for_action("I wanted to open the settings"));
+        assert!(!asks_for_action("I'm eating, I'm eating."));
+        assert!(!asks_for_action("why am I not able to move the tab?"));
+        assert!(puts_a_question("why is it slow"));
+        assert!(!puts_a_question("it is slow."));
     }
 }

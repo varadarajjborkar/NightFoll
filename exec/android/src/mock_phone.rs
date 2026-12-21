@@ -52,6 +52,51 @@ pub struct PhoneState {
     pub real_youtube: bool,
     /// Tree reads still to be answered with the screen before the sheet slid in.
     pub sheet_delay_reads: u32,
+    /// A YouTube-like home with a bottom bar of tabs (see [`FakePhone::on_youtube_tabs`]).
+    pub tabs_screen: bool,
+    /// The selected tab of that bar (index into [`TAB_NAMES`]).
+    pub tab: usize,
+    /// Launching YouTube shows the tabs screen (see [`FakePhone::with_youtube_app`]).
+    pub tabs_on_launch: bool,
+}
+
+/// The bottom bar of the tabs screen, left to right.
+pub const TAB_NAMES: [&str; 5] = ["Home", "Shorts", "Create", "Subscriptions", "You"];
+
+/// Bounds of tab `i` of the bottom bar (1080 wide, five tabs).
+fn tab_box(i: usize) -> (i64, i64, i64, i64) {
+    let x = i as i64 * 216;
+    (x, 2138, x + 216, 2273)
+}
+
+/// A YouTube-like home: a Search button on top and the bottom bar with the selected tab marked.
+fn tabs_xml(selected: usize) -> String {
+    let mut kids = node(
+        "android.widget.ImageView",
+        "com.demo.reels:id/search",
+        "",
+        "Search",
+        "click",
+        (821, 77, 935, 190),
+        "",
+    );
+    for (i, name) in TAB_NAMES.iter().enumerate() {
+        let n = node(
+            "android.widget.Button",
+            "com.demo.reels:id/tab",
+            "",
+            name,
+            "click",
+            tab_box(i),
+            "",
+        );
+        kids.push_str(&if i == selected {
+            n.replacen("selected=\"false\"", "selected=\"true\"", 1)
+        } else {
+            n
+        });
+    }
+    hierarchy(&kids)
 }
 
 pub struct FakePhone {
@@ -59,6 +104,77 @@ pub struct FakePhone {
     log: Mutex<Vec<String>>,
     /// The focused window (`package/activity`) that `dumpsys window` reports.
     focus: Mutex<(String, String)>,
+    /// Screen on, and the lock screen showing (what the freshness probe reads).
+    screen: Mutex<(bool, bool)>,
+    /// Another app takes the front right after the next UI dump (a human, a notification or a
+    /// redirect changed the screen while the agent was thinking).
+    focus_after_dump: Mutex<Option<(String, String)>>,
+    /// Apps installed beyond the demo's own: package to launcher component, as `resolve-activity`
+    /// prints it (`pkg/.Cls` or `pkg/pkg.Cls`).
+    apps: Mutex<Vec<(String, String)>>,
+    /// Apps whose launch never brings them to the front (a crash, a blocked start).
+    stubborn: Mutex<Vec<String>>,
+    /// Focus reads that still show the old window after a launch (the app is slow to come up).
+    launch_delay: Mutex<u32>,
+    /// Apps whose `am start -n` always fails (the monkey fallback still works).
+    broken_am: Mutex<Vec<String>>,
+    pending_focus: Mutex<Option<(u32, String, String)>>,
+}
+
+/// Split a device shell command line into words the way `sh` does for what the executor sends:
+/// single quotes are literal, double quotes and bare words expand `$NAME` to nothing (the
+/// variable is unset), and a bare `2>&1` is a redirect, not a word. Returns the words and
+/// whether stderr is merged into the output.
+pub fn shell_words(cmd: &str) -> (Vec<String>, bool) {
+    let mut words: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut started = false;
+    let (mut single, mut double) = (false, false);
+    let mut merged = false;
+    let chars: Vec<char> = cmd.chars().collect();
+    let mut i = 0;
+    let flush = |cur: &mut String, started: &mut bool, words: &mut Vec<String>| {
+        if *started {
+            words.push(std::mem::take(cur));
+            *started = false;
+        }
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        if single {
+            if c == '\'' {
+                single = false;
+            } else {
+                cur.push(c);
+            }
+        } else if c == '\'' && !double {
+            single = true;
+            started = true;
+        } else if c == '"' {
+            double = !double;
+            started = true;
+        } else if c == '$' {
+            let mut j = i + 1;
+            while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '_') {
+                j += 1;
+            }
+            // an unset variable is the empty string
+            i = j;
+            continue;
+        } else if c.is_whitespace() && !double {
+            flush(&mut cur, &mut started, &mut words);
+        } else {
+            cur.push(c);
+            started = true;
+        }
+        i += 1;
+    }
+    flush(&mut cur, &mut started, &mut words);
+    if words.last().map(String::as_str) == Some("2>&1") {
+        words.pop();
+        merged = true;
+    }
+    (words, merged)
 }
 
 const LIKE_BOX: (i64, i64, i64, i64) = (920, 1180, 1040, 1300);
@@ -393,7 +509,139 @@ impl FakePhone {
                 "com.demo.reels".to_string(),
                 "com.demo.reels.MainActivity".to_string(),
             )),
+            screen: Mutex::new((true, false)),
+            focus_after_dump: Mutex::new(None),
+            apps: Mutex::new(Vec::new()),
+            stubborn: Mutex::new(Vec::new()),
+            launch_delay: Mutex::new(0),
+            broken_am: Mutex::new(Vec::new()),
+            pending_focus: Mutex::new(None),
         }
+    }
+
+    /// Install an app whose launcher component is `component` (as `resolve-activity` prints it).
+    pub fn with_app(self, package: &str, component: &str) -> Self {
+        self.apps
+            .lock()
+            .unwrap()
+            .push((package.to_string(), component.to_string()));
+        self
+    }
+
+    /// An installed app whose launch never reaches the front.
+    pub fn with_stubborn_app(self, package: &str) -> Self {
+        self.stubborn.lock().unwrap().push(package.to_string());
+        self
+    }
+
+    /// An installed app whose component start always fails, so only `monkey` can open it.
+    pub fn with_broken_am(self, package: &str, component: &str) -> Self {
+        self.broken_am.lock().unwrap().push(package.to_string());
+        self.with_app(package, component)
+    }
+
+    /// After a launch, the first `n` focus reads still show the old window.
+    pub fn with_launch_delay(self, n: u32) -> Self {
+        *self.launch_delay.lock().unwrap() = n;
+        self
+    }
+
+    fn package_list(&self) -> Vec<String> {
+        let mut v: Vec<String> = [
+            "com.demo.reels",
+            "com.android.chrome",
+            "com.android.settings",
+            "com.instagram.android",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        v.extend(self.apps.lock().unwrap().iter().map(|(p, _)| p.clone()));
+        v
+    }
+
+    /// The launcher component of an installed package.
+    fn launcher_of(&self, pkg: &str) -> Option<String> {
+        if let Some((_, c)) = self.apps.lock().unwrap().iter().find(|(p, _)| p == pkg) {
+            return Some(c.clone());
+        }
+        self.package_list()
+            .iter()
+            .any(|p| p == pkg)
+            .then(|| format!("{pkg}/.MainActivity"))
+    }
+
+    /// `pkg/.Cls` and `pkg/pkg.Cls` as (package, full class name).
+    fn split_component(c: &str) -> Option<(String, String)> {
+        let (pkg, cls) = c.split_once('/')?;
+        let cls = if cls.starts_with('.') {
+            format!("{pkg}{cls}")
+        } else {
+            cls.to_string()
+        };
+        Some((pkg.to_string(), cls))
+    }
+
+    /// A launch that works: the app owns the focused window after the configured delay.
+    fn launch(&self, pkg: &str, class: &str) {
+        if self.stubborn.lock().unwrap().iter().any(|p| p == pkg) {
+            return;
+        }
+        {
+            let mut st = self.state.lock().unwrap();
+            // a second launch brings the app back as it was
+            if st.tabs_on_launch && pkg == "com.google.android.youtube" && !st.tabs_screen {
+                st.tabs_screen = true;
+                st.tab = 0;
+            }
+        }
+        let delay = *self.launch_delay.lock().unwrap();
+        if delay == 0 {
+            *self.focus.lock().unwrap() = (pkg.to_string(), class.to_string());
+        } else {
+            *self.pending_focus.lock().unwrap() = Some((delay, pkg.to_string(), class.to_string()));
+        }
+    }
+
+    /// One focus read: a pending launch comes up after its delay.
+    fn read_focus(&self) -> (String, String) {
+        let mut p = self.pending_focus.lock().unwrap();
+        if let Some((n, pkg, cls)) = p.as_mut() {
+            if *n == 0 {
+                *self.focus.lock().unwrap() = (pkg.clone(), cls.clone());
+                *p = None;
+            } else {
+                *n -= 1;
+            }
+        }
+        self.focus.lock().unwrap().clone()
+    }
+
+    /// Turn the screen on or off and show or hide the lock screen.
+    pub fn set_screen(&self, on: bool, locked: bool) {
+        *self.screen.lock().unwrap() = (on, locked);
+    }
+
+    /// After the next UI dump is served, report this window as the focused one.
+    pub fn switch_focus_after_next_dump(&self, package: &str, activity: &str) {
+        *self.focus_after_dump.lock().unwrap() = Some((package.to_string(), activity.to_string()));
+    }
+
+    /// Change the focused window while the test runs (a human opened another app).
+    pub fn set_focus(&self, package: &str, activity: &str) {
+        *self.focus.lock().unwrap() = (package.to_string(), activity.to_string());
+    }
+
+    /// Input commands the phone has been given (taps, swipes, keys, text), for tests that must
+    /// prove nothing was sent.
+    pub fn input_commands(&self) -> Vec<String> {
+        self.log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.starts_with("input "))
+            .cloned()
+            .collect()
     }
 
     /// Report this package and activity as the focused window (to test what the agent does in a
@@ -421,6 +669,27 @@ impl FakePhone {
     pub fn playing_moving_short() -> Self {
         let p = Self::playing_short();
         p.state.lock().unwrap().moving_background = true;
+        p
+    }
+
+    /// YouTube is installed (its launcher component has a `$` in it, as on the real phone) and
+    /// opens on the tabs screen with Home selected.
+    pub fn with_youtube_app() -> Self {
+        let p = Self::new().with_app(
+            "com.google.android.youtube",
+            "com.google.android.youtube/.app.honeycomb.Shell$HomeActivity",
+        );
+        p.state.lock().unwrap().tabs_on_launch = true;
+        p
+    }
+
+    /// A YouTube home with five bottom tabs (Home selected). Tapping a tab selects it.
+    pub fn on_youtube_tabs() -> Self {
+        let p = Self::new().focused(
+            "com.google.android.youtube",
+            "com.google.android.youtube.app.honeycomb.Shell$HomeActivity",
+        );
+        p.state.lock().unwrap().tabs_screen = true;
         p
     }
 
@@ -473,6 +742,9 @@ impl FakePhone {
         if s.login_screen {
             return LOGIN.to_string();
         }
+        if s.tabs_screen {
+            return tabs_xml(s.tab);
+        }
         if s.chats_screen {
             return chats_xml(s.subscribed);
         }
@@ -521,28 +793,106 @@ Physical size: 1080x2400\nPhysical density: 420\n  SurfaceOrientation: 0\n    le
                 .to_string();
         }
         if command.starts_with("wm size") {
-            return "Physical size: 1080x2400\nPhysical density: 420\n  SurfaceOrientation: 0\n"
-                .to_string();
+            let mut out =
+                "Physical size: 1080x2400\nPhysical density: 420\n  SurfaceOrientation: 0\n"
+                    .to_string();
+            if command.contains("mWakefulness") {
+                // the freshness probe of a mutating call
+                let (on, locked) = *self.screen.lock().unwrap();
+                let (pkg, act) = self.focus.lock().unwrap().clone();
+                out.push_str(&format!(
+                    "  mWakefulness={}\n  mCurrentFocus=Window{{9a1 u0 {pkg}/{act}}}\n  mShowingLockscreen={locked}\n",
+                    if on { "Awake" } else { "Asleep" }
+                ));
+            }
+            return out;
         }
         if command.contains("uiautomator dump") {
-            return self.xml();
+            let xml = self.xml();
+            if let Some(f) = self.focus_after_dump.lock().unwrap().take() {
+                *self.focus.lock().unwrap() = f;
+            }
+            return xml;
         }
         if command.starts_with("dumpsys window | grep -m1 mCurrentFocus") {
-            let (pkg, act) = self.focus.lock().unwrap().clone();
+            let (pkg, act) = self.read_focus();
             return format!("  mCurrentFocus=Window{{9a1 u0 {pkg}/{act}}}\n    * Recent #0: I{{cmp={pkg}/{act}}}\n    * Recent #1: I{{cmp=com.android.chrome/.Main}}\n");
         }
         if command.starts_with("pm list packages -3") {
-            return "package:com.demo.reels\npackage:com.android.chrome\n".to_string();
+            let mut out = "package:com.demo.reels\npackage:com.android.chrome\n".to_string();
+            for (p, _) in self.apps.lock().unwrap().iter() {
+                out.push_str(&format!("package:{p}\n"));
+            }
+            return out;
         }
         if command.starts_with("pm list packages") {
-            return "package:com.demo.reels\npackage:com.android.chrome\npackage:com.android.settings\npackage:com.instagram.android\n".to_string();
+            return self
+                .package_list()
+                .iter()
+                .map(|p| format!("package:{p}\n"))
+                .collect();
         }
         if command.starts_with("cmd package resolve-activity") {
-            let pkg = command.split_whitespace().last().unwrap_or("");
-            return format!("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n{pkg}/.MainActivity\n");
+            let (w, _) = shell_words(command);
+            let pkg = w.last().cloned().unwrap_or_default();
+            return match self.launcher_of(&pkg) {
+                Some(c) => format!("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n{c}\n"),
+                None => "No activity found\n".to_string(),
+            };
         }
         if command.starts_with("am start") {
-            return "Starting: Intent { cmp=com.demo.reels/.MainActivity }\n".to_string();
+            // the shell expands `$Name` before `am` sees the component, and `am` reports a bad
+            // component on stderr only
+            let (w, merged) = shell_words(command);
+            let comp = w
+                .iter()
+                .position(|x| x == "-n")
+                .and_then(|i| w.get(i + 1))
+                .cloned()
+                .unwrap_or_default();
+            let mut out = format!("Starting: Intent {{ cmp={comp} }}\n");
+            let valid = Self::split_component(&comp).filter(|(pkg, cls)| {
+                self.launcher_of(pkg)
+                    .and_then(|l| Self::split_component(&l))
+                    .is_some_and(|(_, lc)| &lc == cls)
+            });
+            let broken = valid
+                .as_ref()
+                .is_some_and(|(pkg, _)| self.broken_am.lock().unwrap().iter().any(|p| p == pkg));
+            match valid.filter(|_| !broken) {
+                Some((pkg, cls)) => self.launch(&pkg, &cls),
+                None => {
+                    if merged {
+                        let (pkg, cls) = Self::split_component(&comp).unwrap_or_default();
+                        out.push_str(&format!(
+                            "Error type 3\nError: Activity class {{{pkg}/{cls}}} does not exist.\n"
+                        ));
+                    }
+                }
+            }
+            return out;
+        }
+        if command.starts_with("monkey") {
+            let (w, _) = shell_words(command);
+            let pkg = w
+                .iter()
+                .position(|x| x == "-p")
+                .and_then(|i| w.get(i + 1))
+                .cloned()
+                .unwrap_or_default();
+            return match self
+                .launcher_of(&pkg)
+                .and_then(|c| Self::split_component(&c))
+            {
+                Some((p, cls)) => {
+                    self.launch(&p, &cls);
+                    "Events injected: 1\n## Network stats: elapsed time=40ms\n".to_string()
+                }
+                None => "** No activities found to run, monkey aborted.\n".to_string(),
+            };
+        }
+        if command.starts_with("am force-stop") {
+            return String::new();
         }
         if command.starts_with("input tap") {
             let n = Self::numbers(command, "input tap");
@@ -554,6 +904,13 @@ Physical size: 1080x2400\nPhysical density: 420\n  SurfaceOrientation: 0\n    le
                         s.hit = Some("sheet".to_string());
                     } else if Self::inside(YT_COMMENT_BOX, n[0], n[1]) {
                         s.comments_open = true;
+                    }
+                } else if s.tabs_screen {
+                    if let Some(i) =
+                        (0..TAB_NAMES.len()).find(|i| Self::inside(tab_box(*i), n[0], n[1]))
+                    {
+                        s.tab = i;
+                        s.hit = Some(TAB_NAMES[i].to_string());
                     }
                 } else if s.chats_screen {
                     s.hit = CHAT_HITS

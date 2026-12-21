@@ -118,9 +118,10 @@ enum Mouse {
 
     /// Clicks at `p`. The route (accessibility, per-process or HID with restore) is chosen by `InputSystem`.
     @discardableResult
-    static func click(at p: CGPoint, button: String = "left", count: Int = 1, flags: CGEventFlags = [], holdMs: Int = 0) throws -> RouteReport {
+    static func click(at p: CGPoint, button: String = "left", count: Int = 1, flags: CGEventFlags = [], holdMs: Int = 0,
+                      forceRoute: InputRoute? = nil) throws -> RouteReport {
         try Keyboard.requirePostAccess()
-        return InputSystem.withPointerSession(firstPoint: p) { s in
+        return InputSystem.withPointerSession(firstPoint: p, forceRoute: forceRoute) { s in
             Gesture.click(s, at: p, button: MouseButton(name: button), count: count, flags: flags, holdMs: holdMs)
         }
     }
@@ -143,10 +144,10 @@ enum Mouse {
 
     /// Scroll in pixels: positive dy scrolls content up (wheel down), like a trackpad swipe.
     @discardableResult
-    static func scroll(dx: Int, dy: Int, at p: CGPoint?) throws -> RouteReport {
+    static func scroll(dx: Int, dy: Int, at p: CGPoint?, forceRoute: InputRoute? = nil) throws -> RouteReport {
         try Keyboard.requirePostAccess()
         // A per-process wheel event needs a position; with no target it goes where the cursor (or pointer) is.
         let q = p ?? (AgentCursor.shared.config.enabled ? AgentCursor.shared.startPoint() : nil)
-        return InputSystem.withPointerSession(firstPoint: q ?? location()) { s in Gesture.scroll(s, dx: dx, dy: dy, at: q) }
+        return InputSystem.withPointerSession(firstPoint: q ?? location(), forceRoute: forceRoute) { s in Gesture.scroll(s, dx: dx, dy: dy, at: q) }
     }
 }

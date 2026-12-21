@@ -748,6 +748,13 @@ pub struct PointerConfig {
     /// with `agree`, by split halves; see `docs/design/pointer-precision.md`. Recalibrate from
     /// the records when the served model changes.
     pub min_conf: f32,
+    /// A first pass at least this confident is clicked without the second pass (when no
+    /// accessibility element confirmed it already). On the 426 clean GUIrilla rows served by the
+    /// laptop host the second pass never vetoed a wrong point above 0.70 (190 rows, 3 wrong, 1
+    /// veto of a right point), so skipping it there keeps precision at 0.964 and the false-click
+    /// rate at 0.026 and takes the grounder calls per request from 1.73 to 1.28
+    /// (`docs/design/pointer-precision.md`, section 2c). 0 always runs the second pass.
+    pub skip_verify_conf: f32,
     /// Resolve a point that fails the checks above from what the machine holds (accessibility
     /// elements, on-screen text, the conversation, elimination, a vote of zoomed passes) before
     /// asking the user; the question that remains names the candidates. Off: ask at once.
@@ -777,6 +784,7 @@ impl Default for PointerConfig {
             verify: true,
             agree: 0.05,
             min_conf: 0.62,
+            skip_verify_conf: 0.70,
             cascade: true,
             vote: true,
             vote_scales: vec![0.5, 0.33, 0.22],

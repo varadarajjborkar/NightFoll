@@ -285,6 +285,7 @@ pub(crate) fn all_rules() -> Vec<Rule> {
     windows(&mut r);
     misc(&mut r);
     apps(&mut r);
+    crate::layout::layout(&mut r);
     crate::webrules::web(&mut r);
     crate::instant::instant(&mut r);
     crate::inputrules::input(&mut r);
@@ -1049,8 +1050,9 @@ fn windows(r: &mut Vec<Rule>) {
             _ => Built::Skip,
         },
     ));
-    // Move a window to one side of the screen with the system tiling keys (Fn+Ctrl+arrow on the
-    // Mac): "shift the terminal towards the right side" was a ui_move with shift held in demo v3.
+    // Put a window on one side of the screen: window_arrange moves it through Accessibility without
+    // bringing anything to the front ("shift the terminal towards the right side" was a ui_move with
+    // shift held in demo v3). Inside a split it also reorders the windows.
     r.push(rule(
         "window.tile",
         0,
@@ -1060,22 +1062,28 @@ fn windows(r: &mut Vec<Rule>) {
             if e.platform != Platform::MacOs {
                 return Built::Skip;
             }
-            let key = format!("ctrl+fn+{}", c["d"].to_lowercase());
-            let mut calls = Vec::new();
+            let side = c["d"].to_lowercase();
             let mut res = Vec::new();
+            let mut args = json!({"position": side});
+            if c.name("a").is_some_and(|m| {
+                let t = m.as_str().trim();
+                t.contains(" and ") || t.contains(" on the ")
+            }) {
+                // two windows named: window_arrange layouts own that (layout.sides)
+                return Built::Skip;
+            }
             if c.name("a").is_some_and(|m| {
                 !matches!(m.as_str().trim(), "" | "window" | "it" | "this" | "that" | "the window")
             }) {
                 match app_slot(c, e, Refs::FrontAndLast) {
                     Ok((name, r)) => {
-                        calls.push(call("app_focus", json!({"app": name})));
+                        args["windows"] = json!([{"app": name}]);
                         res = r;
                     }
                     Err(b) => return b,
                 }
             }
-            calls.push(call("ui_key", json!({"chord": key})));
-            Built::Rich(calls, res, None)
+            Built::Rich(vec![call("window_arrange", args)], res, None)
         },
     ));
     r.push(rule("window.move_named", 0, View::Numeric,
@@ -1201,10 +1209,29 @@ pub(crate) fn app_slot(
     env: &Env<'_>,
     refs: Refs,
 ) -> Result<(String, Vec<Resolution>), Built> {
-    let Some(m) = c.name("a") else {
+    app_slot_group(c, env, refs, "a")
+}
+
+/// Like [`app_slot`] for the capture group of another name (rules with two apps).
+pub(crate) fn app_slot_group(
+    c: &Captures<'_>,
+    env: &Env<'_>,
+    refs: Refs,
+    group: &str,
+) -> Result<(String, Vec<Resolution>), Built> {
+    let Some(m) = c.name(group) else {
         return Err(Built::Skip);
     };
-    let a = m.as_str().trim();
+    app_slot_text(m.as_str(), env, refs)
+}
+
+/// Resolve one spoken app phrase (see [`app_slot`]).
+pub(crate) fn app_slot_text(
+    spoken: &str,
+    env: &Env<'_>,
+    refs: Refs,
+) -> Result<(String, Vec<Resolution>), Built> {
+    let a = spoken.trim();
     if refs == Refs::FrontAndLast {
         if is_front_ref(a) {
             return match env.ctx.frontmost_app.as_deref() {

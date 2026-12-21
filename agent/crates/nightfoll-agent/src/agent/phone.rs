@@ -13,6 +13,7 @@
 
 mod comments;
 mod like;
+mod nav;
 mod tap;
 
 use super::*;
@@ -177,6 +178,13 @@ fn action_verb(text: &str) -> Option<String> {
     VERBS.contains(&word).then(|| word.to_string())
 }
 
+/// The last sentence of a long utterance, when it has at least two words.
+fn last_sentence(text: &str) -> Option<String> {
+    let t = text.trim().trim_end_matches(['.', '?', '!']);
+    let last = t.rsplit(['.', '?', '!']).next()?.trim();
+    (last.split_whitespace().count() >= 2).then(|| last.to_string())
+}
+
 fn is_short_video_app(front: Option<&str>) -> bool {
     front.is_some_and(|f| {
         let f = f.to_lowercase();
@@ -312,6 +320,36 @@ impl Agent {
         }
     }
 
+    /// Whether `text` is a bare "again" and the last request was a repeatable move that just ran.
+    pub(super) fn phone_repeat_pending(&self, text: &str) -> bool {
+        self.phone.rules.is_repeat(text)
+            && self
+                .phone
+                .last
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|(at, _)| at.elapsed() <= REPEAT_WINDOW)
+    }
+
+    /// Whether `tr` is a remark to ignore, silently: a long utterance (a story, a complaint about
+    /// the agent) that holds no request. Short utterances are never judged here, and a story that
+    /// ends in a plain request ("anyways, open shorts") is a request.
+    pub(super) fn phone_remark(&self, tr: &Transcript, rep: &mut RequestReport) -> bool {
+        if !self.cfg.chains.gate
+            || tr.text.split_whitespace().count() <= nf_chains::gate::LONG_UTTERANCE
+        {
+            return false;
+        }
+        let g = nf_chains::gate::classify(&tr.text);
+        if g.kind != nf_chains::gate::Kind::Remark {
+            return false;
+        }
+        rep.rules.push(format!("gate_remark:{}", g.why));
+        rep.route = Route::Ignored;
+        true
+    }
+
     /// The front app on the phone: the cache when it has one, else one `app_list_running`.
     async fn phone_front(&self, cancel: &CancelToken) -> Option<String> {
         match self.context_snapshot().frontmost_app {
@@ -341,6 +379,26 @@ impl Agent {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
+        // "scroll for me again" repeats the last scroll in whichever direction it went
+        let prev = match (self.phone.rules.bare_verb_again(&tr.text), prev) {
+            (Some(verb), Some((at, call)))
+                if at.elapsed() <= REPEAT_WINDOW
+                    && call.name
+                        == if verb == "scroll" {
+                            "ui_scroll"
+                        } else {
+                            "ui_swipe"
+                        } =>
+            {
+                rep.rules.push("phone.repeat".into());
+                rep.route = Route::Fast;
+                self.run_phone_steps(vec![PhoneStep::Call(call)], tr, trace, cancel, rep, started)
+                    .await;
+                self.keep_for_repeat(rep);
+                return;
+            }
+            (_, prev) => prev,
+        };
         if self.phone.rules.is_repeat(&tr.text) {
             match prev.filter(|(at, _)| at.elapsed() <= REPEAT_WINDOW) {
                 Some((_, call)) => {
@@ -397,6 +455,19 @@ impl Agent {
                 decision = d;
             }
         }
+        // A story that ends in a plain command ("... I guess. Anyways, open shorts."): the rules
+        // look at its last sentence.
+        if matches!(decision, PhoneDecision::Defer(_))
+            && tr.text.split_whitespace().count() > nf_chains::gate::LONG_UTTERANCE
+        {
+            if let Some(last) = last_sentence(&tr.text) {
+                let front = self.context_snapshot().frontmost_app;
+                let d = self.phone.rules.decide(&last, front.as_deref());
+                if matches!(d, PhoneDecision::Match { .. }) {
+                    decision = d;
+                }
+            }
+        }
         if let PhoneDecision::Match { steps, rules } = decision {
             rep.rules.extend(rules.iter().map(|r| r.to_string()));
             rep.route = Route::Fast;
@@ -412,6 +483,12 @@ impl Agent {
         // Comments of a Short, Reel or video, and a tap on something named on the screen.
         if let Some(action) = nf_screen::parse_comments(&tr.text) {
             self.phone_comments(action, trace, cancel, rep, started)
+                .await;
+            return;
+        }
+        // "the second option at the bottom": by place, from the tree, never a swipe
+        if let Some(item) = nf_screen::parse_bottom_item(&tr.text) {
+            self.phone_bottom_item(&item, tr, trace, cancel, rep, started)
                 .await;
             return;
         }
@@ -504,15 +581,7 @@ impl Agent {
                 if rep.route == Route::Reply && steps.is_empty() {
                     return;
                 }
-                let fixable = steps.iter().any(|s| {
-                    !s.outcome.ok
-                        && s.outcome.error.as_ref().is_some_and(|e| {
-                            matches!(
-                                e.code,
-                                ErrorCode::NotFound | ErrorCode::Ambiguous | ErrorCode::Failed
-                            )
-                        })
-                });
+                let fixable = steps.iter().any(Self::replan_fixable);
                 if fixable && !cancel.is_cancelled() {
                     rep.replanned = true;
                     match self.plan(tr, trace, cancel, rep, &steps, false).await {
@@ -535,6 +604,30 @@ impl Agent {
                 self.finish_message(rep);
             }
             Ok(None) => {
+                // "Scroll for me" with no direction is not a question: scroll down in the view
+                // that is in front (the user decided the phone does not ask). A swipe names what
+                // it moves ("swipe the notification away"), so it keeps its answer.
+                if rep.route == Route::Reply {
+                    let call = (action_verb(&tr.text).as_deref() == Some("scroll"))
+                        .then(|| ToolCall::new("ui_scroll", json!({ "dy": 800 })));
+                    if let Some(c) = call {
+                        rep.rules.push("phone.default_direction".into());
+                        rep.route = Route::Fast;
+                        rep.reply = None;
+                        rep.message.clear();
+                        self.run_phone_steps(
+                            vec![PhoneStep::Call(c)],
+                            tr,
+                            trace,
+                            cancel,
+                            rep,
+                            started,
+                        )
+                        .await;
+                        self.keep_for_repeat(rep);
+                        return;
+                    }
+                }
                 // A request that starts with an action word is never answered with chat: a small
                 // planner sometimes explains scrolling instead of scrolling. A question back
                 // ("which app?") is fine.
@@ -570,6 +663,27 @@ impl Agent {
         for step in steps {
             match step {
                 PhoneStep::Call(c) => pending.push(c),
+                PhoneStep::Tab { name } => {
+                    if !pending.is_empty() {
+                        let batch = std::mem::take(&mut pending);
+                        done.extend(
+                            self.run_calls_in_plans(batch, tr, trace, cancel, rep, started)
+                                .await,
+                        );
+                        self.phone.forget_tree();
+                        if matches!(rep.route, Route::Cancelled | Route::Refused) {
+                            return;
+                        }
+                    }
+                    // the app must be open: a failed app_open ends the request there
+                    if done.iter().any(|s| !s.outcome.ok) || cancel.is_cancelled() {
+                        break;
+                    }
+                    likes.push(
+                        self.phone_open_tab(&name, tr, trace, cancel, rep, started)
+                            .await,
+                    );
+                }
                 PhoneStep::Like { unlike } => {
                     if !pending.is_empty() {
                         let batch = std::mem::take(&mut pending);
@@ -773,9 +887,19 @@ impl Agent {
             .await;
         self.phone.forget_tree();
         if !steps.iter().all(|s| s.outcome.ok) {
-            return Some("I could not tap the like button.".into());
+            return Some(
+                Self::stale_note(&steps)
+                    .unwrap_or_else(|| "I could not tap the like button.".into()),
+            );
         }
         let after = self.phone_tree(trace, cancel).await.map(|e| find_like(&e));
+        let now_on = match &after {
+            Some(LikeState::On { .. }) => Some(true),
+            Some(LikeState::Off { .. }) => Some(false),
+            _ => None,
+        };
+        let facts = like::LikeFacts::from_tree(now_on, want_on);
+        tracing::info!(target: "nf_like", status = facts.status(), evidence = facts.evidence, "like by tree");
         Some(match after {
             Some(LikeState::On { .. }) if want_on => "Liked.".into(),
             Some(LikeState::Off { .. }) if !want_on => "Removed the like.".into(),
@@ -841,7 +965,8 @@ impl Agent {
             .authorize_and_run(vec![click], "like", false, trace, cancel, rep, started)
             .await;
         if !steps.iter().all(|s| s.outcome.ok) {
-            return "I could not tap the like button.".into();
+            return Self::stale_note(&steps)
+                .unwrap_or_else(|| "I could not tap the like button.".into());
         }
         // The animation takes a moment and the video keeps playing under it: look, and when the
         // icon has not settled yet look once more (never a second tap).
@@ -879,6 +1004,8 @@ impl Agent {
                 break;
             }
         }
+        let facts = like::LikeFacts::from_icon(verdict);
+        tracing::info!(target: "nf_like", status = facts.status(), evidence = facts.evidence, "like by icon");
         match verdict {
             After::Confirmed if want_on => "Liked.".into(),
             After::Confirmed => "Removed the like.".into(),

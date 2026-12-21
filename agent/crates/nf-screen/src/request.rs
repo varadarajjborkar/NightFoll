@@ -226,10 +226,79 @@ const FRAME_TAILS: &[(&[&str], &str)] = &[
     (&["in|into", "the|this", "chat|conversation|thread"], "box"),
     (&["in|into", "the", "search", "bar|box|field"], "search"),
     (&["in|into", "the", "message", "box"], "box"),
+    (
+        &[
+            "just",
+            "add|type|put|write",
+            "it|that|this",
+            "in|into",
+            "there|here",
+        ],
+        "box",
+    ),
+    (&["just", "a", "add", "in", "there|here"], "box"),
+    (&["just", "add", "in", "there|here"], "box"),
+    (
+        &[
+            "add|type|put|write",
+            "it|that|this",
+            "in|into",
+            "there|here",
+        ],
+        "box",
+    ),
+    (&["add|type|put", "in", "there|here"], "box"),
+    (&["in", "there|here"], "box"),
     (&["here"], "box"),
     (&["there"], "box"),
     (&["please"], "box"),
 ];
+
+/// "there what I'm saying like", "in there like": the words that point at the box and introduce
+/// the dictation; the text starts after them.
+const FRAME_HEADS: &[&[&str]] = &[
+    &[
+        "in|into",
+        "there|here",
+        "what",
+        "i'm|i",
+        "am|saying",
+        "saying",
+    ],
+    &["there|here", "what", "i'm|i", "am|saying", "saying"],
+    &["what", "i'm|i", "am|saying", "saying"],
+    &["in|into", "there|here"],
+    &["there|here"],
+];
+
+/// Skip the frame at the head of `lo..hi`, and a "like" that introduces the dictation after it.
+fn skip_frame_head(t: &[Tok], mut lo: usize, hi: usize) -> usize {
+    loop {
+        let w = words(&t[lo..hi]);
+        let Some(pat) = FRAME_HEADS
+            .iter()
+            .filter(|p| {
+                w.len() > p.len()
+                    && w[..p.len()]
+                        .iter()
+                        .zip(p.iter())
+                        .all(|(a, p)| p.split('|').any(|alt| alt == *a))
+            })
+            .max_by_key(|p| p.len())
+        else {
+            break;
+        };
+        lo += pat.len();
+        // "like" right after the frame introduces the text
+        if hi - lo > 1 && t[lo].w == "like" {
+            lo += 1;
+        }
+        while lo < hi && is_filler(&t[lo]) {
+            lo += 1;
+        }
+    }
+    lo
+}
 
 /// Strip frame words from the end of `lo..hi`. Returns the new `hi` and what was found.
 fn strip_frame_tail(t: &[Tok], lo: usize, mut hi: usize) -> (usize, Option<&'static str>) {
@@ -1051,6 +1120,7 @@ fn parse_compose(text: &str, t: &[Tok], v: usize, timing: Option<&[WordTime]>) -
     }
     let (h3, tail_kind) = strip_frame_tail(t, lo, hi);
     hi = h3;
+    lo = skip_frame_head(t, lo, hi);
     if lo >= hi {
         return None;
     }

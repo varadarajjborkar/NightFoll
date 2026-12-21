@@ -68,6 +68,19 @@ enum SkyLight {
               let s = dlsym(h, "SLEventPostToPid") else { return nil }
         return unsafeBitCast(s, to: PostToPid.self)
     }()
+
+    typealias SetWindowLocation = @convention(c) (CGEvent, Double, Double) -> Void
+    typealias SetIntField = @convention(c) (CGEvent, UInt32, Int64) -> Void
+
+    private static func symbol(_ name: String) -> UnsafeMutableRawPointer? {
+        _ = postToPid  // makes sure SkyLight is loaded
+        return dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)  // RTLD_DEFAULT
+    }
+
+    /// `CGEventSetWindowLocation`: stamps the point a real click carries in its target window's own
+    /// coordinates, so WindowServer's hit test finds a window that is not in front.
+    static let setWindowLocation: SetWindowLocation? = symbol("CGEventSetWindowLocation").map { unsafeBitCast($0, to: SetWindowLocation.self) }
+    static let setIntField: SetIntField? = symbol("SLEventSetIntegerValueField").map { unsafeBitCast($0, to: SetIntField.self) }
 }
 
 /// The user-is-moving-the-mouse check that guards the HID fallback.

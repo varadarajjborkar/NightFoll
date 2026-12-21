@@ -1,5 +1,5 @@
 {
-  "version": "0.4.0",
+  "version": "0.6.0",
   "error_codes": [
     "not_found",
     "ambiguous",
@@ -15,6 +15,19 @@
     "error": {
       "code": "one of error_codes",
       "message": "string"
+    },
+    "state_id": "optional string; on ui_tree and screen_capture results, the id of this observation",
+    "outcome": {
+      "status": "dispatched | refused | stale_state | failed | uncertain. stale_state: not run, the observation is out of date (see reason and observe_again). uncertain: input may have reached the device but the call did not finish cleanly",
+      "admitted": "boolean; the call passed validation and the freshness check",
+      "grounded": "boolean or null; the target (ref or point) resolved to a place on the screen; null when the action has no target",
+      "dispatched": "true, false or null (unknown: do not assume nothing happened)",
+      "verified": "false for every executor: dispatch and native acceptance are not application-level verification; the agent verifies from a fresh observation",
+      "state_id": "the observation the action was bound to, when one was given or implied",
+      "epoch_before": "integer; the executor's resource epoch when the call was admitted",
+      "epoch_after": "integer; the epoch after the call (it advances whenever input may have been dispatched, also when the call failed or timed out)",
+      "reason": "stale_state only: epoch | expired | unknown_state | app_changed | window_changed | geometry_changed | screen_off | keyguard | no_observation",
+      "observe_again": "stale_state only: true; take a new observation before any location-bound action"
     }
   },
   "conventions": {
@@ -40,7 +53,8 @@
       "touch": "A touch screen has no pointer: ui_click is a tap (button left, count up to 3, hold_ms is a long press), ui_move and modifiers are not supported and fail with unsupported, ui_drag is a finger drag (path waypoints are followed by an executor that can dispatch multi-point gestures; the ADB executor may reduce a path to its end points), ui_scroll dy above 0 moves the finger up (content scrolls down).",
       "keys": "ui_key chords on Android also accept navigation and media key names: back, home, recents, menu, enter, tab, escape, backspace, delete, space, up, down, left, right, pageup, pagedown, volume_up, volume_down, mute, play_pause, next, previous, search. The power key is refused (system_lock is the way to lock). cmd maps to Control, as on Windows.",
       "device": "device_info tells the agent which platform it is driving; the agent then selects the Android tool list and the Android block of the OS prompt."
-    }
+    },
+    "state_binding": "Actions are bound to the observation they were planned on (0.5.0). ui_tree and screen_capture results carry state_id. The executor keeps a resource epoch that advances whenever input may have been dispatched (also on a failed or uncertain call), so an observation made before an action is stale for every later one. ui_click, ui_move, ui_drag, ui_scroll, ui_swipe, ui_type and ui_key accept state_id; a call that targets a place (ref, x and y, from_ref, to_ref) with an observation that is stale is refused (ok false, error.code failed, outcome.status stale_state, outcome.observe_again true) and nothing is sent. Before it dispatches, the executor also takes a cheap freshness check that never re-reads the whole UI: the front app and window, the screen geometry, and whether the screen is on and unlocked (Android) or the front app pid and target window frame (macOS). A screen that is off or locked refuses every action that needs a screen, bound or not. Android refs die with the epoch (they are screen positions); macOS refs address live accessibility elements and are checked against the front app only. continues: true marks the next step of one gesture on one observation (the second click of a click-click move) and skips only the epoch check. Native acceptance is not application-level verification: outcome.verified is always false and the agent confirms the effect from a fresh observation."
   },
   "tools": [
     {
@@ -774,6 +788,113 @@
       }
     },
     {
+      "name": "window_arrange",
+      "description": "Arrange 1 to 4 windows on one display, with no window brought to the front, inside the visible area (no menu bar, no Dock). Layouts: columns (side by side), rows (stacked), grid (2 by 2), or one main window with the others stacked beside it (main_left, main_right, main_top, main_bottom). ratios sets the sizes; percent or adjust resizes one window of the last arrangement and the others fill the rest; position puts one window on one side. With no windows it re-arranges the last arrangement.",
+      "risk": "safe",
+      "platforms": [
+        "macos"
+      ],
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "windows": {
+            "type": "array",
+            "description": "the windows to arrange, in order: first is left (columns), top (rows, grid), or the main window (main_*); an omitted list means the last arrangement, or the front window with position, adjust or percent",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "properties": {
+                "app": {
+                  "type": "string",
+                  "description": "application name as the user said it; executor resolves aliases"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "app"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "columns",
+              "rows",
+              "grid",
+              "main_left",
+              "main_right",
+              "main_top",
+              "main_bottom"
+            ],
+            "default": "columns",
+            "description": "columns: side by side; rows: one above the other; grid: 2 by 2 in reading order (3 windows: two above, one across the bottom); main_left or main_right: the first window is the big one on that side and the others are stacked on the other side; main_top or main_bottom: the big one is across the top or bottom and the others sit side by side under or over it. With 2 windows the main layouts are columns or rows"
+          },
+          "ratios": {
+            "type": "array",
+            "description": "relative sizes (70 and 30, or 2 and 1; they need not add up to 100). columns and rows: one per window in order. grid and main_*: two values, the first column or main window against the other column or the stack. Default: equal for columns, rows and grid, 2 to 1 for main_*",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "position": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "top",
+              "bottom"
+            ],
+            "description": "put the one window given on this side: its half of the display, or the first (left, top) or last (right, bottom) place of the last arrangement"
+          },
+          "adjust": {
+            "type": "string",
+            "enum": [
+              "bigger",
+              "smaller"
+            ],
+            "description": "make one window of the last arrangement bigger or smaller by step percent of the display; the others scale to fill the rest"
+          },
+          "step": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "percent of the display an adjust moves"
+          },
+          "percent": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 100,
+            "description": "make one window of the last arrangement this percent of the display along the layout's main axis (width for columns); the others scale to fill the rest"
+          },
+          "which": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "top",
+              "bottom"
+            ],
+            "description": "with adjust or percent and no window named: the window of the last arrangement on this side (the left one)"
+          },
+          "display": {
+            "type": "string",
+            "description": "display index starting at 1, or next, previous, main; default the display of the first window"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "browser_tab_list",
       "description": "List tabs of the front browser window.",
       "risk": "safe",
@@ -1175,6 +1296,15 @@
             "minimum": 0,
             "maximum": 10000,
             "description": "press and hold this long, then release (long press); needs count 1; at most 10000"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
           }
         },
         "required": [],
@@ -1199,6 +1329,15 @@
           },
           "ref": {
             "type": "string"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
           }
         },
         "required": [
@@ -1228,6 +1367,15 @@
             "minimum": 0,
             "maximum": 10000,
             "description": "hold the chord down this long before releasing; at most 10000"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
           }
         },
         "required": [
@@ -1286,6 +1434,15 @@
           "y": {
             "type": "number",
             "description": "scroll at this screen y"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
           }
         },
         "required": [],
@@ -1337,6 +1494,15 @@
             },
             "maxItems": 4,
             "description": "keys held during the action, released after it; cmd is Command on macOS and Ctrl on Windows, alt and option are the same key, win and super are the Windows key (Command on macOS)"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
           }
         },
         "required": [],
@@ -1437,6 +1603,15 @@
             "minimum": 0,
             "maximum": 10000,
             "description": "hold the button this long at the start before moving (drag-and-hold UIs); at most 10000"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
           }
         },
         "required": [],
@@ -1666,6 +1841,15 @@
             "maximum": 10000,
             "default": 250,
             "description": "time the finger spends moving; a short swipe flings, a long one scrolls and stops"
+          },
+          "state_id": {
+            "type": "string",
+            "description": "id of the observation (the state_id of a ui_tree or screen_capture result) this action was planned on. The executor refuses the action with outcome.status stale_state when the screen may have changed since: another action ran, the observation expired, the front app or window changed, the screen turned off or locked. Observe again and re-plan. Optional: without it a ref is still checked against the ui_tree that produced it."
+          },
+          "continues": {
+            "type": "boolean",
+            "default": false,
+            "description": "this call continues the previous call's gesture on the same observation (the second click of a click-click move, the next step of one plan the planner made on one screen): the executor skips the check that an action ran since the observation, but still checks the front app, window, geometry, age and that the screen is on and unlocked. Set by the agent, never by the planner."
           }
         },
         "required": [

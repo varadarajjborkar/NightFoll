@@ -26,6 +26,8 @@ mod guidata;
 mod guirules;
 mod inputrules;
 mod instant;
+mod layout;
+mod macintent;
 mod norm;
 mod osrules;
 mod panes;
@@ -40,6 +42,11 @@ mod webrules;
 pub use apps::{scan_installed, AppHit, AppIndex, AppTier};
 pub use bookmarks::{parse_bookmarks, scan_bookmarks, Bookmarks};
 pub use engine::{Decision, DeferReason, FastContext, FastMatch, FastPath};
+pub use macintent::{
+    parse_close_target, parse_extent, parse_media_view, parse_open_site, parse_pane_scroll,
+    parse_tab_request, CloseTarget, Extent, MediaView, OpenSite, PaneRole, PaneScroll, TabRef,
+    TabRequest,
+};
 pub use norm::{normalize, numberize, split_compound};
 pub use phonerules::{split_device, PhoneDecision, PhoneRules, PhoneStep};
 pub use resolve::{Resolution, Resolver};

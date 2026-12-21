@@ -275,26 +275,27 @@ fn scroll_with_no_direction_is_one_page_down_and_next_item_is_one_step() {
 }
 
 #[test]
-fn a_window_goes_to_a_side_with_the_tiling_keys() {
+fn a_window_goes_to_a_side_without_the_front_or_the_keys() {
     // Demo v3: "shift the terminal towards the right side" was ui_move with shift held.
     let c = mac("shift the Safari towards the right side").unwrap();
-    assert_eq!(c[0].0, "app_focus");
-    assert_eq!(c[0].1, json!({"app": "Safari"}));
     assert_eq!(
-        c[1],
-        ("ui_key".to_string(), json!({"chord": "ctrl+fn+right"}))
+        c,
+        vec![(
+            "window_arrange".to_string(),
+            json!({"windows": [{"app": "Safari"}], "position": "right"})
+        )]
     );
     let c = mac("move this window to the left").unwrap();
     assert_eq!(
         c,
-        vec![("ui_key".to_string(), json!({"chord": "ctrl+fn+left"}))]
+        vec![("window_arrange".to_string(), json!({"position": "left"}))]
     );
     let c = mac("could you snap it to the right half of the screen").unwrap();
     assert_eq!(c.len(), 1);
-    assert_eq!(c[0].1, json!({"chord": "ctrl+fn+right"}));
+    assert_eq!(c[0].1, json!({"position": "right"}));
     assert!(run("move this window to the left", Platform::Windows).is_none());
     assert!(
         mac("move the mouse to the right").is_none()
-            || mac("move the mouse to the right").unwrap()[0].0 != "ui_key"
+            || mac("move the mouse to the right").unwrap()[0].0 != "window_arrange"
     );
 }

@@ -308,6 +308,10 @@ const DESIRE: &[&[&str]] = &[
     &["i", "asked", "you", "to"],
     &["i", "told", "you", "to"],
     &["i", "wanna"],
+    &["i", "wanted", "to"],
+    &["i", "wanted", "you", "to"],
+    &["i'd", "love", "to"],
+    &["i", "would", "love", "to"],
     &["i", "need", "to"],
     &["i", "need", "you", "to"],
     &["i", "want", "you", "to"],
@@ -360,7 +364,7 @@ const ACK: &[&str] = &[
     "interesting",
 ];
 
-fn tokens(text: &str) -> Vec<String> {
+pub(crate) fn tokens(text: &str) -> Vec<String> {
     text.replace(['\u{2019}', '\u{2018}'], "'")
         .split_whitespace()
         .map(|w| {
@@ -371,8 +375,62 @@ fn tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn is_verb(w: &str) -> bool {
+pub(crate) fn is_verb(w: &str) -> bool {
     VERBS.contains(&w)
+}
+
+/// Whether the words of one clause ask for something to be done (an imperative, a polite request
+/// or a stated intent), and the verb it turns on.
+pub fn action_verb(ws: &[String]) -> Option<String> {
+    if clause(ws) == Strength::None {
+        return None;
+    }
+    let ws = skip_lead(ws);
+    ws.iter().find(|w| is_verb(w)).cloned()
+}
+
+/// A yes/no question about the state of things ("is this command center?", "has it understood?",
+/// "does that work?", "what is this?"): it asks to know, never to change anything.
+pub fn is_state_question(text: &str) -> bool {
+    let t = text.trim();
+    let ws = tokens(t);
+    let ws = skip_lead(&ws);
+    let Some(first) = ws.first().map(String::as_str) else {
+        return false;
+    };
+    let aux = matches!(
+        first,
+        "is" | "are"
+            | "was"
+            | "were"
+            | "does"
+            | "did"
+            | "has"
+            | "have"
+            | "am"
+            | "isn't"
+            | "aren't"
+            | "what's"
+            | "whats"
+    ) || (first == "what" && matches!(ws.get(1).map(String::as_str), Some("is" | "are")))
+        || (first == "how"
+            && matches!(ws.get(1).map(String::as_str), Some("do" | "does"))
+            && matches!(ws.get(2).map(String::as_str), Some("i" | "we")));
+    // A later clause that is a plain command ("is it open, close it") is a request.
+    aux && !clauses(t)
+        .iter()
+        .skip(1)
+        .any(|c| clause(c) == Strength::Strong)
+}
+
+/// Whether any word of `text` is a verb the gate knows ("send", "close", "open").
+pub fn has_verb(text: &str) -> bool {
+    tokens(text).iter().any(|w| is_verb(w))
+}
+
+/// Leading words that may come before a verb ("please", "uh", "first").
+pub(crate) fn skip_leading(ws: &[String]) -> &[String] {
+    skip_lead(ws)
 }
 
 fn skip_lead(ws: &[String]) -> &[String] {
@@ -405,6 +463,21 @@ fn clause(ws: &[String]) -> Strength {
 /// an unknown verb; the offset scan allows only the polite and wished forms.
 fn head(ws: &[String], bare: bool) -> Strength {
     let ws = skip_lead(ws);
+    // "I really wanted to open it": an adverb after the subject does not change the wish.
+    let plain: Vec<String>;
+    let ws = if ws.len() > 2
+        && matches!(ws[0].as_str(), "i" | "we")
+        && matches!(
+            ws[1].as_str(),
+            "really" | "just" | "also" | "definitely" | "still" | "actually" | "only" | "now"
+        ) {
+        plain = std::iter::once(ws[0].clone())
+            .chain(ws[2..].iter().cloned())
+            .collect();
+        &plain[..]
+    } else {
+        ws
+    };
     let Some(first) = ws.first().map(String::as_str) else {
         return Strength::None;
     };
@@ -427,6 +500,18 @@ fn head(ws: &[String], bare: bool) -> Strength {
                 .eq(d.iter().copied())
         {
             let rest = skip_lead(&ws[d.len()..]);
+            // "let's see what happens" wonders; it asks for nothing.
+            if matches!(d[0], "let's" | "lets" | "let")
+                && rest.first().map(String::as_str) == Some("see")
+                && rest.get(1).is_some_and(|w| {
+                    matches!(
+                        w.as_str(),
+                        "what" | "how" | "if" | "whether" | "where" | "who" | "when" | "why" | "it"
+                    )
+                })
+            {
+                return Strength::None;
+            }
             if rest.first().is_some_and(|v| is_verb(v)) {
                 // "i'll close it" is narration as often as a request.
                 let weak = d
@@ -443,7 +528,9 @@ fn head(ws: &[String], bare: bool) -> Strength {
             }
             // "i want you to camera on": a wish for something, though no known verb follows.
             // Only a wish of the speaker's own counts; "we should talk about it" does not.
-            let wish = bare && !matches!(d[0], "you" | "we" | "we'll");
+            // A past wish with no action verb ("I wanted to be a pilot") is a story.
+            let wish =
+                bare && !matches!(d[0], "you" | "we" | "we'll") && d.get(1) != Some(&"wanted");
             return if wish && !rest.is_empty() {
                 Strength::Weak
             } else {
@@ -455,6 +542,16 @@ fn head(ws: &[String], bare: bool) -> Strength {
         return Strength::None;
     }
     if is_verb(first) {
+        return Strength::Strong;
+    }
+    // "do a new tab", "do that again": the plain verb "do" with an object.
+    if first == "do"
+        && ws.len() >= 3
+        && matches!(
+            ws[1].as_str(),
+            "a" | "an" | "the" | "that" | "this" | "it" | "another" | "one" | "my"
+        )
+    {
         return Strength::Strong;
     }
     // A verb the list does not know ("highlight the first paragraph"): an opening word that is
@@ -511,6 +608,72 @@ fn clauses(text: &str) -> Vec<Vec<String>> {
     out
 }
 
+/// Phrases of a speaker who tells a story or comments on the agent instead of asking for
+/// something: hedges, first-person past tense, and the agent talked about in the third person.
+const NARRATIVE: &[&str] = &[
+    "i guess",
+    "i don't know",
+    "i dont know",
+    "anyways",
+    "anyway",
+    "i think",
+    "i mean",
+    "obviously",
+    "for some reason",
+    "i have no issues",
+    "i am expecting",
+    "i'm expecting",
+    "feels like",
+    "it doesn't",
+    "it didn't",
+    "it can't",
+    "it isn't",
+    "it's not",
+    "it is not",
+    "he's",
+    "i was",
+    "i asked",
+    "i ask",
+    "i tried",
+    "i said",
+    "i wanted",
+    "i'm trying",
+    "trying to",
+    "this is just",
+    "feedback",
+    "sort of",
+    "kind of",
+    "or something",
+    "i'm quite",
+    "we need",
+    "it has to",
+    "it needs",
+    "it should",
+    "it has gotten",
+    "it got",
+    "which is wrong",
+    "told above",
+    "let's see",
+    "lets see",
+    "we'll see",
+    "i hope",
+    "i wonder",
+    "i doubt",
+    "no issues",
+    "by the way",
+];
+
+/// How many different narrative phrases the text holds ("I guess", "I don't know", "anyways",
+/// "it doesn't even understand", "I asked it to"). A story has several; a command has none.
+pub fn narrative_markers(text: &str) -> usize {
+    let t = tokens(text);
+    let padded = format!(" {} ", t.join(" "));
+    NARRATIVE
+        .iter()
+        .filter(|m| padded.contains(&format!(" {m} ")))
+        .count()
+}
+
 /// Classify with the rules only.
 pub fn classify(text: &str) -> Gated {
     classify_with(text, None, f32::NEG_INFINITY)
@@ -526,21 +689,454 @@ pub fn classify_with(text: &str, logprob: Option<f32>, min_logprob: f32) -> Gate
 /// Words of a short follow-up that is still read as a request when an action just ran.
 pub const FOLLOW_UP_WORDS: usize = 6;
 
+/// Words that may open a sentence without being part of what it says ("okay", "so", "anyways").
+const DISCOURSE: &[&str] = &[
+    "uh",
+    "um",
+    "umm",
+    "uhh",
+    "erm",
+    "hmm",
+    "mm",
+    "mm-hmm",
+    "okay",
+    "ok",
+    "so",
+    "well",
+    "but",
+    "and",
+    "yeah",
+    "yep",
+    "yes",
+    "no",
+    "nope",
+    "oh",
+    "ooh",
+    "ah",
+    "anyways",
+    "anyway",
+    "basically",
+    "actually",
+    "now",
+    "then",
+    "wait",
+    "sup",
+    "bro",
+    "dude",
+    "man",
+    "hi",
+    "hello",
+    "hey",
+    "yo",
+    "lol",
+    "haha",
+    "alright",
+    "thanks",
+    "thank",
+    "sorry",
+    "cool",
+    "nice",
+    "great",
+    "ha",
+];
+
+/// Words that end a sentence nobody finished ("could you please uh", "she's", "if").
+const DANGLING: &[&str] = &[
+    "a", "an", "the", "to", "of", "for", "and", "or", "but", "if", "which", "you", "i", "could",
+    "can", "would", "will", "uh", "um", "so", "because", "with", "in", "at", "is", "are", "was",
+    "what", "when", "where", "how", "who", "we", "they",
+];
+
+/// Openers of a speaker who wonders, hopes or doubts instead of asking.
+const WONDER: &[&[&str]] = &[
+    &["let's", "see"],
+    &["lets", "see"],
+    &["let", "us", "see"],
+    &["let", "me", "see"],
+    &["we'll", "see"],
+    &["we", "will", "see"],
+    &["we", "shall", "see"],
+    &["we'll", "find", "out"],
+    &["let's", "find", "out"],
+    &["i", "wonder"],
+    &["i", "doubt"],
+    &["i", "hope"],
+    &["i", "wish"],
+    &["i", "guess"],
+    &["i", "suppose"],
+    &["i", "think"],
+    &["i", "feel"],
+    &["i", "believe"],
+    &["i", "know"],
+    &["i", "knew"],
+    &["i", "noticed"],
+    &["i", "saw"],
+    &["i", "expected"],
+    &["i", "expect"],
+    &["i", "don't"],
+    &["i", "dont"],
+    &["i", "do", "not"],
+    &["i", "didn't"],
+    &["i", "can't"],
+    &["i", "won't"],
+    &["i'm", "not", "sure"],
+    &["i'm", "curious"],
+    &["i'm", "waiting"],
+    &["i'm", "just"],
+    &["not", "sure"],
+    &["who", "knows"],
+    &["maybe"],
+    &["probably"],
+    &["hopefully"],
+    &["perhaps"],
+    &["moving", "on"],
+];
+
+/// Subjects that point at the agent or the situation, not at the user ("it", "this").
+const ABOUT_IT: &[&str] = &[
+    "it",
+    "it's",
+    "its",
+    "that",
+    "that's",
+    "this",
+    "they",
+    "they're",
+    "he",
+    "he's",
+    "she",
+    "she's",
+    "there",
+    "there's",
+    "which",
+    "everything",
+    "nothing",
+    "something",
+    "all",
+];
+
+/// Past or perfect tense of what the agent did: "it pressed", "it got", "it did", "it has".
+const DID: &[&str] = &[
+    "pressed",
+    "did",
+    "didn't",
+    "went",
+    "got",
+    "gotten",
+    "opened",
+    "clicked",
+    "typed",
+    "scrolled",
+    "closed",
+    "understood",
+    "said",
+    "took",
+    "tried",
+    "failed",
+    "worked",
+    "moved",
+    "sent",
+    "searched",
+    "turned",
+    "selected",
+    "read",
+    "heard",
+    "saw",
+    "has",
+    "had",
+    "have",
+    "been",
+    "keeps",
+    "kept",
+    "was",
+    "were",
+    "needs",
+    "need",
+    "should",
+    "must",
+    "doesn't",
+    "don't",
+    "isn't",
+    "wasn't",
+    "can't",
+    "won't",
+    "seems",
+    "looks",
+    "takes",
+    "taking",
+];
+
+/// Words that name what a follow-up should have been ("the other one", "a different tab").
+const FOLLOW_CONTENT: &[&str] = &[
+    "other",
+    "another",
+    "different",
+    "instead",
+    "wrong",
+    "again",
+    "same",
+    "next",
+    "previous",
+    "double",
+    "single",
+    "right",
+    "left",
+    "top",
+    "bottom",
+    "first",
+    "second",
+    "third",
+    "last",
+];
+
+/// Whether `ws` ends with a word nobody finishes a sentence on.
+fn dangling_end(ws: &[String]) -> bool {
+    ws.last()
+        .is_some_and(|w| DANGLING.contains(&w.as_str()) || w.ends_with("'s") || w.ends_with("'m"))
+}
+
+/// Why one sentence is talk and not a request, or `None` when it may be a request. Features,
+/// not phrases to match: nothing here knows an app or a site, and a real imperative never
+/// trips one (a sentence whose core reading is a plain command stays a command).
+fn remark_feature(sentence: &str) -> Option<&'static str> {
+    let all = tokens(sentence);
+    let mut i = 0;
+    while i < all.len()
+        && (DISCOURSE.contains(&all[i].as_str())
+            || (all[i] == "you" && i > 0 && matches!(all[i - 1].as_str(), "thank" | "thanks")))
+    {
+        i += 1;
+    }
+    let ws = &all[i.min(all.len())..];
+    let lead_only = i == all.len();
+    if all.is_empty() || lead_only {
+        return Some("discourse only");
+    }
+    // "could you please uh", "she's", "if": a sentence that stops before it says anything.
+    let has_verb = ws.iter().any(|w| is_verb(w));
+    if ws.len() <= 4 && !ws.iter().skip(2).any(|w| is_verb(w)) {
+        let polite_only = ws
+            .iter()
+            .all(|w| DANGLING.contains(&w.as_str()) || w == "please" || w.ends_with("'s"));
+        let ends_please = ws.last().is_some_and(|w| w == "please");
+        if (dangling_end(ws) && (polite_only || !has_verb)) || (polite_only && ends_please) {
+            return Some("unfinished sentence");
+        }
+    }
+    let ws_s: Vec<&str> = ws.iter().map(String::as_str).collect();
+    // "lot of it", "a bit of both": a quantity phrase that answers nothing asked.
+    let ws_q: &[&str] = if ws_s.first() == Some(&"a") {
+        &ws_s[1..]
+    } else {
+        &ws_s
+    };
+    if !has_verb
+        && ws_q.len() <= 4
+        && ws_q.first().is_some_and(|w| {
+            matches!(
+                *w,
+                "lot" | "lots" | "bit" | "bunch" | "couple" | "few" | "ton" | "little"
+            )
+        })
+        && ws_q.get(1) == Some(&"of")
+    {
+        return Some("a quantity phrase");
+    }
+    // "has it understood?", "is it working?": a question about the agent itself is not a request.
+    if is_state_question(sentence)
+        && matches!(
+            ws_s.get(1),
+            Some(&("it" | "you" | "that" | "this" | "nightfoll"))
+        )
+        && ws_s.iter().skip(2).any(|w| {
+            matches!(
+                *w,
+                "understood"
+                    | "understand"
+                    | "finish"
+                    | "work"
+                    | "worked"
+                    | "working"
+                    | "works"
+                    | "listening"
+                    | "hearing"
+                    | "heard"
+                    | "done"
+                    | "finished"
+                    | "stuck"
+                    | "frozen"
+                    | "thinking"
+                    | "processing"
+                    | "right"
+                    | "correct"
+                    | "wrong"
+                    | "slow"
+                    | "ready"
+                    | "recording"
+            )
+        })
+    {
+        return Some("a question about the agent");
+    }
+    // "sup man", "hey there": a greeting and a name for the listener.
+    if ws.len() <= 2
+        && !has_verb
+        && all[..i]
+            .iter()
+            .any(|w| matches!(w.as_str(), "sup" | "hi" | "hello" | "hey" | "yo"))
+    {
+        return Some("greeting");
+    }
+    for w in WONDER {
+        if ws_s.len() >= w.len() && ws_s[..w.len()] == **w {
+            // "let's see the downloads" asks to see something; "let's see what happens" does not.
+            if matches!(w[0], "let's" | "lets" | "let")
+                && ws_s.len() > w.len()
+                && !matches!(
+                    ws_s[w.len()],
+                    "what" | "how" | "if" | "whether" | "where" | "who" | "when" | "why" | "it"
+                )
+            {
+                break;
+            }
+            // "I think so, close it" keeps its request: a later clause that is a plain imperative.
+            let rest_cmd = clauses(sentence)
+                .iter()
+                .skip(1)
+                .any(|c| clause(c) == Strength::Strong);
+            return if rest_cmd {
+                None
+            } else {
+                Some("wondering or stating a view")
+            };
+        }
+    }
+    // "it's too loud, turn it down": a later clause that is a plain imperative is the request.
+    if clauses(sentence)
+        .iter()
+        .skip(1)
+        .any(|c| clause(c) == Strength::Strong)
+    {
+        return None;
+    }
+    let core = classify_core(&ws.join(" "), None, f32::NEG_INFINITY);
+    let soft = core.kind == Kind::Remark
+        || matches!(
+            core.why,
+            "short phrase" | "stated intent" | "request after a statement"
+        );
+    if !soft || correction(ws).is_some() {
+        return None;
+    }
+    let first = ws_s[0];
+    let did = ws_s.iter().skip(1).take(3).any(|w| DID.contains(w));
+    // "that one", "this tab": a pointing phrase that names something, not a statement about it.
+    let deictic_ref = ws_s.len() < 3
+        || matches!(
+            ws_s.get(1),
+            Some(&("one" | "ones" | "tab" | "window" | "app" | "page" | "chat" | "video"))
+        );
+    if ABOUT_IT.contains(&first) && !deictic_ref {
+        let names_content = ws_s.iter().any(|w| FOLLOW_CONTENT.contains(w));
+        if did && !names_content {
+            return Some("statement about what it did or should do");
+        }
+        if !names_content
+            || ws_s
+                .iter()
+                .skip(1)
+                .take(3)
+                .any(|w| *w == "pressed" || *w == "did")
+        {
+            if !names_content {
+                return Some("statement about it");
+            }
+            if did {
+                return Some("statement about what it did");
+            }
+        }
+    }
+    if matches!(first, "we" | "we're" | "you're")
+        && ws_s.get(1).is_some_and(|w| {
+            matches!(
+                *w,
+                "need" | "have" | "needed" | "are" | "were" | "should" | "must"
+            )
+        })
+        && !correction(ws).is_some()
+        && ws.len() > 3
+        && !ws_s
+            .iter()
+            .skip(2)
+            .take(2)
+            .any(|w| is_verb(w) && *w != "need")
+    {
+        return Some("statement about what we need");
+    }
+    if narrative_markers(sentence) >= 1
+        && matches!(core.why, "short phrase" | "statement without a request")
+    {
+        return Some("narrative marker");
+    }
+    None
+}
+
+/// Split into sentences for [`remark_feature`].
+fn sentences(text: &str) -> Vec<&str> {
+    text.split(['.', '?', '!', ';', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 /// Like [`classify_with`], with the context: `recent_action` is true when the agent acted a
-/// moment ago. A short statement right after an action is probably a correction or a follow-up
-/// ("it requires a double click", "that's the wrong one"), so it is not dropped as a remark.
+/// moment ago. A short statement right after an action may be a correction or a follow-up ("it
+/// requires a double click", "that's the wrong one"), but only one that names what it wants:
+/// talk about the agent, wondering, doubts and unfinished sentences are never one, so "let's see
+/// what happens" or "it pressed the wrong key" do not repeat the last action.
 pub fn classify_in(
     text: &str,
     logprob: Option<f32>,
     min_logprob: f32,
     recent_action: bool,
 ) -> Gated {
-    let g = classify_core(text, logprob, min_logprob);
+    let sents = sentences(text);
+    let talk: Vec<Option<&'static str>> = sents.iter().map(|s| remark_feature(s)).collect();
+    if !sents.is_empty() && talk.iter().all(Option::is_some) {
+        return Gated {
+            kind: Kind::Remark,
+            why: talk[0].unwrap_or("remark"),
+        };
+    }
+    // A ramble is read by its tail in the core; only a short utterance is cut sentence by sentence.
+    let dropped = talk.iter().any(Option::is_some) && tokens(text).len() <= LONG_UTTERANCE;
+    let kept_text;
+    let scoped = if dropped {
+        kept_text = sents
+            .iter()
+            .zip(&talk)
+            .filter(|(_, t)| t.is_none())
+            .map(|(s, _)| *s)
+            .collect::<Vec<_>>()
+            .join(". ");
+        kept_text.as_str()
+    } else {
+        text
+    };
+    let g = classify_core(scoped, logprob, min_logprob);
+    // A weak intent among remarks ("I'll close what's there. Anyways, we need more") is one too.
+    if dropped && g.kind == Kind::Command && g.why == "stated intent" {
+        return Gated {
+            kind: Kind::Remark,
+            why: "stated intent among remarks",
+        };
+    }
     if recent_action
         && g.kind == Kind::Remark
         && tokens(text).len() <= FOLLOW_UP_WORDS
         && !matches!(g.why, "acknowledgement" | "empty")
         && !is_aside(&tokens(text))
+        && !dropped
     {
         return Gated {
             kind: Kind::Command,
@@ -608,6 +1204,15 @@ fn classify_core(text: &str, logprob: Option<f32>, min_logprob: f32) -> Gated {
             }
         }
         Strength::Weak => {
+            // A long story that only hints at a request at its end ("it should just select it,
+            // I think") is a story: when in doubt, do nothing.
+            let markers = narrative_markers(text);
+            if (rambling && markers >= 3) || markers >= 2 {
+                return Gated {
+                    kind: Kind::Remark,
+                    why: "narrative ramble",
+                };
+            }
             if logprob.is_some_and(|lp| lp < min_logprob) {
                 Gated {
                     kind: Kind::Remark,
@@ -851,6 +1456,25 @@ mod tests {
 
     fn kind(t: &str) -> Kind {
         classify(t).kind
+    }
+
+    #[test]
+    fn the_demo_remark_about_the_agent_is_a_remark_and_a_tail_command_still_runs() {
+        // 2026-12-21 phone demo: a 90-word complaint was turned into a tap
+        let story = "But and once again it it doesn't even understand that for some reason. I don't know. At one point I I ask it to open um YouTube it does. But when it when I ask it to click on the sec uh I mean while opening the screen obviously it s sorts of feels like he's reading it, but whereas here if I'm click trying to click it, uh I mean asking it to click it on the screen for shots, it's not. I don't know what's the issue, whether it's reading the screen or not or what I I I don't know. But yeah, anyways.";
+        assert!(
+            narrative_markers(story) >= 6,
+            "{}",
+            narrative_markers(story)
+        );
+        assert_eq!(kind(story), Kind::Remark);
+        // a story that ends in a plain request is still a request
+        let with_request = "Well, it can see. I guess there is a screen recording sort of going on. I guess I don't know. Uh, anyways, uh open shorts.";
+        assert_eq!(kind(with_request), Kind::Command);
+        // a hint of a request at the end of a story is not enough
+        let weak = "I think so most of the time which is being taken is from transferring the data. I don't know if the Wi Fi is being the issue or what, and obviously it feels like it is not the model. Anyways I want to open shorts maybe";
+        assert_eq!(kind(weak), Kind::Remark);
+        assert_eq!(narrative_markers("open youtube"), 0);
     }
 
     #[test]

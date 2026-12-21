@@ -59,11 +59,11 @@ final class SpecTests: XCTestCase {
 
     func testSpecVersionAndNewContract() throws {
         let repo = try TestEnv.specJSON()
-        XCTAssertEqual(repo["version"]?.stringValue, "0.4.0")
-        XCTAssertEqual(Spec.version, "0.4.0")
-        // the file lists the four phone-only tools too; the Mac keeps the 56 it implements
-        XCTAssertEqual(repo["tools"]?.arrayValue?.count, 60)
-        XCTAssertEqual(Spec.tools.count, 56)
+        XCTAssertEqual(repo["version"]?.stringValue, "0.6.0")
+        XCTAssertEqual(Spec.version, "0.6.0")
+        // the file lists the four phone-only tools too; the Mac keeps the 57 it implements
+        XCTAssertEqual(repo["tools"]?.arrayValue?.count, 61)
+        XCTAssertEqual(Spec.tools.count, 57)
         XCTAssertFalse(Spec.tools.contains { $0.name == "ui_swipe" })
         XCTAssertNotNil(repo["result_shape"]?.objectValue?["dry_run"])
     }

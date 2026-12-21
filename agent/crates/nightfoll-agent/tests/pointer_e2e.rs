@@ -590,9 +590,10 @@ async fn two_passes_that_disagree_ask_instead_of_clicking() {
     assert_eq!(r.route, Route::Reply, "{}", r.render());
     assert!(r.message.contains("Docs link"), "{}", r.message);
     assert!(clicks(&m).is_empty());
-    // two passes, then the vote: three crops around the first point (the second pass is the
-    // half-size one) and three around the second, none of which agree on a majority
-    assert_eq!(g.requests().len(), 2 + 2 + 3);
+    // two passes, then the vote: crops around the first point (the second pass is the half-size
+    // one) and around the second, none of which agree; it stops once a majority is out of reach
+    let n = g.requests().len();
+    assert!((2 + 3..2 + 2 + 3).contains(&n), "asked {n} times");
 }
 
 #[tokio::test]
@@ -696,22 +697,53 @@ async fn a_point_the_grounder_was_unsure_of_is_a_question_before_the_second_pass
     assert!(r.message.contains("Docs link"), "{}", r.message);
     assert!(clicks(&m).is_empty());
     // The second pass is not spent on a point that is already refused; the cascade re-grounds
-    // on three crops instead, and a grounder with no answer on them is no vote.
-    assert_eq!(g.requests().len(), 1 + 3);
+    // on crops instead, and a grounder with no answer on them is no vote: it stops after two,
+    // since three of four can no longer agree.
+    assert_eq!(g.requests().len(), 1 + 2);
     assert_eq!(g.requests()[0]["logprobs"], true);
 }
 
 #[tokio::test]
 async fn a_confident_point_goes_on_to_the_second_pass_and_clicks() {
     let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
-    g.push(sure_of_digits(500, 250, 0.8));
-    g.push(sure_of_digits(500, 500, 0.8));
+    g.push(sure_of_digits(500, 250, 0.65));
+    g.push(sure_of_digits(500, 500, 0.65));
     plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
     let m = mock(true, PLAIN_TREE);
     let a = agent_cfg(m.clone(), &p, &g, |_| {}).await;
     let r = say(&a, "click the Docs link").await;
     assert!(r.succeeded(), "{}", r.render());
     assert_eq!(clicks(&m), ["click 350,150 mods= hold=0"]);
+    assert_eq!(g.requests().len(), 2);
+    assert_eq!(r.pointer[0].check.as_deref(), Some("zoom"));
+}
+
+#[tokio::test]
+async fn a_very_confident_point_is_clicked_without_the_second_pass() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(sure_of_digits(500, 250, 0.8));
+    plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |_| {}).await;
+    let r = say(&a, "click the Docs link").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert_eq!(clicks(&m), ["click 350,150 mods= hold=0"]);
+    assert_eq!(g.requests().len(), 1, "one grounder call, not two");
+    assert_eq!(r.pointer[0].check.as_deref(), Some("conf"));
+}
+
+#[tokio::test]
+async fn the_second_pass_skip_can_be_turned_off() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(sure_of_digits(500, 250, 0.8));
+    g.push(sure_of_digits(500, 500, 0.8));
+    plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
+    let m = mock(true, PLAIN_TREE);
+    let a = agent_cfg(m.clone(), &p, &g, |c| c.pointer.skip_verify_conf = 0.0).await;
+    let r = say(&a, "click the Docs link").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert_eq!(g.requests().len(), 2);
+    assert_eq!(r.pointer[0].check.as_deref(), Some("zoom"));
 }
 
 #[tokio::test]

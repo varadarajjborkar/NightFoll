@@ -106,7 +106,8 @@ enum WebAccess {
 
 /// The executor extra `attention_read`: the frontmost app, the windows on screen front to back
 /// with their visible share, and the accessibility elements of the top windows (also the ones
-/// behind the front one). Read-only; refs of an earlier ui_tree expire.
+/// behind the front one). Read-only; its refs replace those of an earlier ui_tree and are bound
+/// to a fresh observation, so a click on them is checked against this read, not an older tree.
 public enum AttentionTools {
     public static let names: Set<String> = ["attention_read"]
 
@@ -153,7 +154,10 @@ public enum AttentionTools {
         }
         var trees: [Value] = []
         var urls: [Int: String] = [:]
+        var stateID: String?
         if wanted > 0, AXIsProcessTrusted() {
+            // the probe comes first, as in ui_tree: a screen that changes during the walk is caught at action time
+            let probe = StateBook.shared.probe()
             ElementStore.shared.reset()
             // The front app's window first, then the others in stack order.
             readable.sort { l, r in
@@ -184,6 +188,7 @@ public enum AttentionTools {
                     "nodes": .int(built.count), "truncated": .bool(built.truncated), "tree": .string(built.text),
                 ]))
             }
+            stateID = bindRefs(probe: probe)
         }
         if !urls.isEmpty {
             windows = windows.map { w in
@@ -193,10 +198,21 @@ public enum AttentionTools {
             }
         }
         let frontName = front?.localizedName ?? ""
-        return ToolOutput("\(windows.count) windows, \(trees.count) read.", [
+        var fields: [String: Value] = [
             "front": .object(["app": .string(frontName), "pid": .int(Int(front?.processIdentifier ?? 0))]),
             "windows": .array(windows), "trees": .array(trees),
             "read_ms": .int(Int(Date().timeIntervalSince(started) * 1000)),
-        ])
+        ]
+        if let id = stateID { fields["state_id"] = .string(id) }
+        return ToolOutput("\(windows.count) windows, \(trees.count) read.", fields)
+    }
+
+    /// The element store was reset and refilled by this read: record the observation and bind
+    /// the refs to it. Without this a ref from attention_read was checked against the last
+    /// ui_tree, which could be minutes old, and every click on it was refused as expired.
+    static func bindRefs(probe: MacProbe) -> String {
+        let id = StateBook.shared.observe(kind: "attention", probe: probe)
+        StateBook.shared.bindRefs(id)
+        return id
     }
 }

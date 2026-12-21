@@ -268,6 +268,16 @@ pub fn parse_component(text: &str) -> Option<String> {
         .map(String::from)
 }
 
+/// True when the output of `am start` or `monkey` (stdout and stderr together) says the launch
+/// did not happen: `Error type 3`, `does not exist`, an exception, `monkey aborted`.
+pub fn launch_failed(out: &str) -> bool {
+    out.contains("Error")
+        || out.contains("Exception")
+        || out.contains("does not exist")
+        || out.contains("aborted")
+        || out.contains("not found")
+}
+
 /// Package names (`cmp=pkg/Activity`) from `dumpsys activity recents`, newest first, deduplicated.
 pub fn parse_recent_packages(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();

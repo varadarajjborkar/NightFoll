@@ -1,0 +1,21 @@
+[package]
+name = "nf-digest"
+description = "Compact screen digest for the planner prompt, stable element ids and per-request tool retrieval"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nf-screen.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+nf-core-types.workspace = true
+nf-planner.workspace = true
+nf-config.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

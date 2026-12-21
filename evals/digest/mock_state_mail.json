@@ -1,0 +1,26 @@
+{
+ "running": [
+  "Mail",
+  "Finder",
+  "Safari"
+ ],
+ "windows": [
+  {
+   "app": "Mail",
+   "title": "Inbox",
+   "focused": true
+  }
+ ],
+ "installed": [
+  "Mail",
+  "Finder",
+  "Safari",
+  "Slack",
+  "Notes",
+  "Chrome",
+  "Spotify",
+  "App Store",
+  "Calculator"
+ ],
+ "ui_tree": "e1 Window \"Inbox\" @100,40,1280,800\n e2 Button \"Archive\" @200,52,70,28\n e3 SearchField \"Search\" @900,52,200,28\n e4 Row \"Inbox\" @110,120,220,32 [selected]\n e5 Row \"Sent\" @110,156,220,32\n e6 Row \"Drafts\" @110,192,220,32\n e7 Row \"Anita Desai | Quarterly report | 10:30 AM\" @360,130,900,52 [selected]\n e8 Row \"Rahul Verma | Lunch on Friday? | 9:12 AM\" @360,186,900,52\n e9 Row \"Acme Billing | Your invoice is ready | Yesterday\" @360,242,900,52\n e10 Row \"Priya Sharma | Re: design review | Mon\" @360,298,900,52\n e11 Button \"Reply\" @1180,80,60,28"
+}

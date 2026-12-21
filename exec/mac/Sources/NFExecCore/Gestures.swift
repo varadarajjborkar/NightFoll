@@ -97,6 +97,15 @@ final class SystemSink: EventSink {
         if plan?.route == .pid, let w = plan?.windowNumber, e != nil, event.isMouse {
             e?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w))
             e?.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w))
+            // Chromium route only: the fields a real click carries (target pid, window id, click group) and the
+            // window-local point, which is what lets a window that is not in front be hit-tested.
+            if plan?.skylight == true, let e, let pid = plan?.pid {
+                SkyLight.setIntField?(e, 40, Int64(pid))
+                for f: UInt32 in [51, 91, 92] { SkyLight.setIntField?(e, f, Int64(w)) }
+                if let o = plan?.windowOrigin {
+                    SkyLight.setWindowLocation?(e, Double(e.location.x - o.x), Double(e.location.y - o.y))
+                }
+            }
         }
         return e
     }
@@ -188,13 +197,15 @@ public enum InputSystem {
     /// Runs a pointer gesture the way the route plan says and returns what happened. The agent cursor glides
     /// to `firstPoint` before the first event and mirrors the gesture. With a test sink installed the events
     /// go to it unchanged (the plan is only reported).
-    static func withPointerSession(firstPoint: CGPoint, long: Bool = false, _ body: (InputSession) -> Void) -> RouteReport {
+    static func withPointerSession(firstPoint: CGPoint, long: Bool = false, forceRoute: InputRoute? = nil, _ body: (InputSession) -> Void) -> RouteReport {
         let cursor = AgentCursor.shared
         let cfg = cursor.config
         let testDouble = !(sink is SystemSink)
         // A test sink never looks at the real window list unless the test installs a probe.
         let probe: PointerTargetWindow? = (testDouble && WindowProbe.override == nil) ? nil : WindowProbe.window(at: firstPoint)
-        let plan = cfg.effectiveRoute == .legacy ? PointerPlan.legacy : RoutePolicy.decide(config: cfg, target: probe)
+        var plan = cfg.effectiveRoute == .legacy ? PointerPlan.legacy : RoutePolicy.decide(config: cfg, target: probe)
+        // A retry after an action that changed nothing: the real pointer, saved and put back.
+        if forceRoute == .hid, plan.route == .pid { plan = .hid("retry_after_no_effect", app: plan.app) }
         cursor.approach(firstPoint)
         let base: EventSink = testDouble ? sink : SystemSink(backend: backend, plan: plan)
         let wrapped: EventSink = cfg.enabled ? CursorSink(base: base, renderer: cursor.renderer, idleMs: cfg.idleFadeMs) : base

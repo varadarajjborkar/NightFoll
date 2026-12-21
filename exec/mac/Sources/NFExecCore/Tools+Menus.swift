@@ -6,7 +6,10 @@ import MCP
 /// Opening and closing Control Center through its menu bar item, bounded and testable.
 enum ControlCenterPanel {
     /// Window of the ControlCenter process that holds the tiles, if open.
+    nonisolated(unsafe) static var panelRootsOverride: (() -> [MenuNode])?
+
     static func panelRoots() -> [MenuNode] {
+        if let o = panelRootsOverride { return o() }
         var roots: [MenuNode] = []
         for run in AppResolver.fresh(bundleID: MenuBars.controlCenterBundle) {
             roots += AX.windows(of: run.processIdentifier).map { AXMenuNode($0) }
@@ -22,11 +25,12 @@ enum ControlCenterPanel {
     static func open() async throws -> [MenuNode] {
         let existing = tiles(from: panelRoots())
         if !existing.isEmpty { return panelRoots() }
-        let extras = try MenuBars.extras()
-        guard case .one(let k) = ExtrasCatalog.pick("control_center", from: extras) else {
-            throw ToolFailure(.notFound, "the Control Center icon was not found in the menu bar")
+        let scan = try MenuBars.scan(until: { ExtrasCatalog.controlCenterItem(in: [$0]) != nil })
+        guard let k = ExtrasCatalog.controlCenterItem(in: scan.items) else {
+            throw ToolFailure(.notFound, "the Control Center icon was not found in the menu bar (\(scan.summary))",
+                              extra: ["extras_seen": .strings(scan.items.map { MenuBars.describe($0) }), "sources": .strings(scan.lines)])
         }
-        guard extras[k].press() else { throw ToolFailure(.failed, "could not press the Control Center icon") }
+        guard MenuBars.pressStatusItem(scan.items[k]) else { throw ToolFailure(.failed, "could not press the Control Center icon (\(MenuBars.describe(scan.items[k])))") }
         for _ in 0..<20 {
             try? await Task.sleep(nanoseconds: 100_000_000)
             let roots = panelRoots()
@@ -41,8 +45,9 @@ enum ControlCenterPanel {
         try? Keyboard.press(chord: "escape")
         try? await Task.sleep(nanoseconds: 250_000_000)
         guard !tiles(from: panelRoots()).isEmpty else { return }
-        if let extras = try? MenuBars.extras(), case .one(let k) = ExtrasCatalog.pick("control_center", from: extras) {
-            _ = extras[k].press()
+        if let scan = try? MenuBars.scan(until: { ExtrasCatalog.controlCenterItem(in: [$0]) != nil }),
+           let k = ExtrasCatalog.controlCenterItem(in: scan.items) {
+            _ = MenuBars.pressStatusItem(scan.items[k])
         }
     }
 }
@@ -93,17 +98,19 @@ extension ToolRegistry {
 
         register("menubar_click") { args in
             let item = try args.requireString("item")
-            let extras = try MenuBars.extras()
+            let scan = try MenuBars.scan(until: { ExtrasCatalog.pick(item, from: [$0]) != .none })
+            let extras = scan.items
             switch ExtrasCatalog.pick(item, from: extras) {
             case .none:
-                throw ToolFailure(.notFound, "no menu bar status item matches '\(item)'", extra: ["available": .strings(extras.map { MenuBars.describe($0) })])
+                throw ToolFailure(.notFound, "no menu bar status item matches '\(item)' (\(scan.summary))",
+                                  extra: ["available": .strings(extras.map { MenuBars.describe($0) }), "sources": .strings(scan.lines)])
             case .ambiguous(let ks):
                 throw ToolFailure(.ambiguous, "'\(item)' matches more than one status item", extra: ["candidates": .strings(ks.map { MenuBars.describe(extras[$0]) })])
             case .one(let k):
                 let node = extras[k]
                 let name = MenuBars.describe(node)
                 if args.dry { return args.wouldDo("click the \(name) item in the menu bar", ["item": .string(name), "identifier": .string(node.identifier)]) }
-                guard node.press() else { throw ToolFailure(.failed, "could not press the \(name) item") }
+                guard MenuBars.pressStatusItem(node) else { throw ToolFailure(.failed, "could not press the \(name) item") }
                 return ToolOutput("Clicked \(name) in the menu bar.", ["item": .string(name), "identifier": .string(node.identifier)])
             }
         }

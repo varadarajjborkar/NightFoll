@@ -17,6 +17,12 @@ protocol MenuNode: AnyObject {
     /// Items of the submenu, or the direct children for a container.
     func items() -> [MenuNode]
     func press() -> Bool
+    /// Middle of the node on screen, for a click when AXPress does nothing. nil when unknown.
+    var center: CGPoint? { get }
+}
+
+extension MenuNode {
+    var center: CGPoint? { nil }
 }
 
 /// Text rules shared by every lookup in this file.
@@ -159,6 +165,19 @@ enum ExtrasCatalog {
         return best?.0
     }
 
+    /// True when the words mean the Control Center panel (never an app, and never Mission Control).
+    static func isControlCenterName(_ spoken: String) -> Bool {
+        let q = MenuText.key(spoken.replacingOccurrences(of: "_", with: " "))
+        return ["controlcenter", "controlcentre", "commandcenter", "commandcentre", "quicksettings"].contains(q)
+    }
+
+    /// The Control Center icon among status items: by its identifier, then by its text. Nil when none looks like it.
+    static func controlCenterItem(in items: [MenuNode]) -> Int? {
+        if let i = items.firstIndex(where: { $0.identifier.lowercased() == "com.apple.menuextra.controlcenter" }) { return i }
+        let names: Set<String> = ["controlcenter", "controlcentre"]
+        return items.firstIndex { n in [n.title, n.detail].map(MenuText.key).contains { names.contains($0) } }
+    }
+
     /// The status item for a spoken name: by identifier of the known entry first, then by the
     /// text on the item.
     static func pick(_ spoken: String, from items: [MenuNode]) -> MenuMatch {
@@ -297,6 +316,11 @@ final class AXMenuNode: MenuNode {
     }
 
     func press() -> Bool { AXUIElementPerformAction(el, kAXPressAction as CFString) == .success }
+
+    var center: CGPoint? {
+        guard let p = AX.point(el, kAXPositionAttribute), let sz = AX.size(el, kAXSizeAttribute), sz.width > 0, sz.height > 0 else { return nil }
+        return CGPoint(x: p.x + sz.width / 2, y: p.y + sz.height / 2)
+    }
 }
 
 enum MenuBars {
@@ -324,25 +348,232 @@ enum MenuBars {
         return AX.children(bar as! AXUIElement).map { AXMenuNode($0) }
     }
 
-    /// Status items at the right of the menu bar: Control Center, Wi-Fi, Battery, Clock and the
-    /// SystemUIServer extras, plus third-party items of their own apps are not included.
-    static func extras() throws -> [MenuNode] {
-        try AX.requireTrusted("reading the menu bar status items")
-        var out: [MenuNode] = []
-        for id in [controlCenterBundle, systemUIServerBundle] {
-            for run in AppResolver.fresh(bundleID: id) {
-                let app = AXUIElementCreateApplication(run.processIdentifier)
-                AXUIElementSetMessagingTimeout(app, 2)
-                if let bar = AX.attr(app, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() {
-                    out += AX.children(bar as! AXUIElement).map { AXMenuNode($0) }
+    /// One place status items can be read from, and what it found.
+    struct ExtrasSource {
+        var label: String
+        var read: () -> [MenuNode]
+    }
+
+    /// Roles the menu bar nests status items in. The scan looks inside them (never inside an item, whose
+    /// only child is its menu and reading it opens the menu).
+    static let groupingRoles: Set<String> = ["AXGroup", "AXGenericElement", "AXSplitGroup"]
+    static let maxGroupDepth = 8
+    static let maxScanNodes = 256
+
+    /// The status items under the children of a bar, looking through grouping wrappers. `incomplete` is true
+    /// when the depth or node limit stopped the walk, so the caller can say "not fully scanned" and not "not found".
+    static func flattenBar(_ top: [MenuNode]) -> (items: [MenuNode], incomplete: Bool) {
+        var items: [MenuNode] = []
+        var incomplete = false
+        var visited = 0
+        func walk(_ nodes: [MenuNode], _ depth: Int) {
+            for n in nodes {
+                visited += 1
+                if visited > maxScanNodes { incomplete = true; return }
+                if groupingRoles.contains(n.role) {
+                    if depth >= maxGroupDepth { incomplete = true; continue }
+                    walk(n.items(), depth + 1)
+                } else {
+                    items.append(n)
                 }
             }
         }
+        walk(top, 0)
+        return (items, incomplete)
+    }
+
+    /// What a scan of the status items saw: the items and one line per source for the error message and the
+    /// diagnostic command (so a demo log says where the Control Center icon was looked for).
+    struct ExtrasScan {
+        var items: [MenuNode] = []
+        var lines: [String] = []
+
+        var summary: String {
+            let ids = items.map { $0.identifier.isEmpty ? describe($0) : $0.identifier }
+            let partial = MenuBars.incompleteBars.isEmpty ? "" : "; NOT FULLY SCANNED (limit reached): \(MenuBars.incompleteBars.sorted().joined(separator: ", "))"
+            return "found \(items.count) status item(s) [\(ids.prefix(24).joined(separator: ", "))]; looked at: \(lines.joined(separator: "; "))\(partial)"
+        }
+    }
+
+    /// Reads the sources in order, dropping repeats, and stops early once `until` accepts an item (the
+    /// expensive hit-test sweep only runs when the cheap reads found nothing).
+    static func gather(_ sources: [ExtrasSource], until: (MenuNode) -> Bool = { _ in false }) -> ExtrasScan {
+        var scan = ExtrasScan()
+        var seen = Set<String>()
+        for src in sources {
+            let nodes = src.read()
+            for n in nodes {
+                let key = [n.identifier, n.title, n.detail].joined(separator: "|")
+                if key != "||", !seen.insert(key).inserted { continue }
+                scan.items.append(n)
+            }
+            scan.lines.append("\(src.label) \(nodes.count)")
+            if scan.items.contains(where: until) { break }
+        }
+        return scan
+    }
+
+    /// Test hook: replaces the real sources.
+    nonisolated(unsafe) static var sourcesOverride: [ExtrasSource]?
+    /// Bars the last read stopped inside (depth or node limit); named in the not-found message.
+    nonisolated(unsafe) static var incompleteBars = Set<String>()
+
+    /// The places a status item can live. macOS has moved them between releases: SystemUIServer keeps its
+    /// items in AXExtrasMenuBar; the ControlCenter process has been seen with them in AXExtrasMenuBar and in
+    /// its AXMenuBar (System Events scripts say `menu bar 1` of process "ControlCenter"); both are read, then
+    /// the menu bar strip is hit-tested point by point, which needs no knowledge of the tree shape.
+    static func extrasSources() -> [ExtrasSource] {
+        if let o = sourcesOverride { return o }
+        var out: [ExtrasSource] = []
+        incompleteBars = []
+        for id in [controlCenterBundle, systemUIServerBundle] {
+            let short = id.replacingOccurrences(of: "com.apple.", with: "")
+            let runs = AppResolver.fresh(bundleID: id)
+            if runs.isEmpty { out.append(ExtrasSource(label: "\(short) not running", read: { [] })) }
+            for run in runs {
+                for attr in ["AXExtrasMenuBar", kAXMenuBarAttribute as String] {
+                    out.append(ExtrasSource(label: "\(short) pid \(run.processIdentifier) \(attr)") {
+                        let app = AXUIElementCreateApplication(run.processIdentifier)
+                        AXUIElementSetMessagingTimeout(app, 2)
+                        guard let bar = AX.attr(app, attr), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return [] }
+                        let flat = flattenBar(AX.children(bar as! AXUIElement).map { AXMenuNode($0) })
+                        if flat.incomplete { incompleteBars.insert("\(short) \(attr)") }
+                        return flat.items
+                    })
+                }
+                out.append(ExtrasSource(label: "\(short) pid \(run.processIdentifier) AXChildren") {
+                    let app = AXUIElementCreateApplication(run.processIdentifier)
+                    AXUIElementSetMessagingTimeout(app, 2)
+                    return AX.children(app).flatMap { c -> [AXUIElement] in
+                        let r = AX.string(c, kAXRoleAttribute) ?? ""
+                        return r == "AXMenuBar" ? AX.children(c) : (r == "AXMenuBarItem" || r == "AXMenuExtra" ? [c] : [])
+                    }.map { AXMenuNode($0) }
+                })
+            }
+        }
+        // Menu bar apps (accessory apps) present their own AXExtrasMenuBar on their application element.
+        out.append(ExtrasSource(label: "accessory apps' AXExtrasMenuBar") {
+            let system: Set<String> = [controlCenterBundle, systemUIServerBundle]
+            var nodes: [MenuNode] = []
+            for run in AppResolver.freshRunning().filter({ $0.activationPolicy == .accessory && !system.contains($0.bundleIdentifier ?? "") }).prefix(24) {
+                let app = AXUIElementCreateApplication(run.processIdentifier)
+                AXUIElementSetMessagingTimeout(app, 0.5)
+                guard let bar = AX.attr(app, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() else { continue }
+                nodes += flattenBar(AX.children(bar as! AXUIElement).map { AXMenuNode($0) }).items
+            }
+            return nodes
+        })
+        let pids = Set((AppResolver.fresh(bundleID: controlCenterBundle) + AppResolver.fresh(bundleID: systemUIServerBundle)).map(\.processIdentifier))
+        out.append(ExtrasSource(label: "menu bar hit-test sweep") { sweepMenuBar(owners: pids) })
         return out
+    }
+
+    /// Walks the right part of the menu bar with accessibility hit-tests and returns the status items that
+    /// belong to the system processes in `owners`. Read only.
+    static func sweepMenuBar(owners: Set<pid_t>) -> [MenuNode] {
+        guard AXIsProcessTrusted(), let screen = Displays.bounds().first else { return [] }
+        let sys = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sys, 1)
+        var found: [MenuNode] = []
+        var seen = Set<String>()
+        var x = screen.maxX - 6
+        let y = screen.minY + 10
+        while x > screen.maxX - 700 {
+            var hit: AXUIElement?
+            if AXUIElementCopyElementAtPosition(sys, Float(x), Float(y), &hit) == .success, var el = hit {
+                for _ in 0..<3 {
+                    var pid: pid_t = 0
+                    AXUIElementGetPid(el, &pid)
+                    let role = AX.string(el, kAXRoleAttribute) ?? ""
+                    if owners.contains(pid), role == "AXMenuBarItem" || role == "AXMenuExtra" || role == "AXMenuBarExtra" || role == "AXStatusItem" {
+                        let n = AXMenuNode(el)
+                        let key = n.identifier + "|" + n.title + "|" + n.detail
+                        if seen.insert(key).inserted { found.append(n) }
+                        break
+                    }
+                    guard let parent = AX.attr(el, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+                    el = parent as! AXUIElement
+                }
+            }
+            x -= 10
+        }
+        return found
+    }
+
+    /// Status items at the right of the menu bar: Control Center, Wi-Fi, Battery, Clock and the
+    /// SystemUIServer extras, plus third-party items of their own apps are not included.
+    static func scan(until: (MenuNode) -> Bool = { _ in false }) throws -> ExtrasScan {
+        if sourcesOverride == nil { try AX.requireTrusted("reading the menu bar status items") }
+        return gather(extrasSources(), until: until)
+    }
+
+    static func extras() throws -> [MenuNode] { try scan().items }
+
+    /// Presses a status item: AXPress first, then a click at its middle when the press is refused.
+    static func pressStatusItem(_ n: MenuNode) -> Bool {
+        if n.press() { return true }
+        guard let c = n.center else { return false }
+        return (try? Mouse.click(at: c)) != nil
     }
 
     static func describe(_ n: MenuNode) -> String {
         let t = n.title.isEmpty ? n.detail : n.title
         return t.isEmpty ? n.identifier : t
+    }
+}
+
+/// `nf-exec-mac --diagnose-menubar`: prints what the menu bar status item lookup sees, with no click and no
+/// focus change. Run it from a Terminal that has Accessibility permission; the output says which reads find
+/// the Control Center icon on this macOS, which is what the next demo log needs when it cannot be opened.
+public enum MenuBarDiagnostic {
+    public static func report(trusted: Bool = AXIsProcessTrusted()) -> String {
+        var out: [String] = []
+        out.append("nf-exec-mac menu bar diagnostic")
+        out.append("macOS \(ProcessInfo.processInfo.operatingSystemVersionString), Accessibility trusted: \(trusted)")
+        if !trusted && MenuBars.sourcesOverride == nil {
+            out.append("Accessibility is not granted to this process (or to the Terminal that started it), so no status item can be read.")
+            return out.joined(separator: "\n") + "\n"
+        }
+        for id in [MenuBars.controlCenterBundle, MenuBars.systemUIServerBundle] {
+            let runs = MenuBars.sourcesOverride == nil ? AppResolver.fresh(bundleID: id) : []
+            out.append("process \(id): " + (runs.isEmpty ? "not found" : runs.map { "pid \($0.processIdentifier)" }.joined(separator: ", ")))
+        }
+        let scan = MenuBars.gather(MenuBars.extrasSources())
+        out.append("sources: " + scan.lines.joined(separator: "; "))
+        out.append("status items: \(scan.items.count)")
+        for (i, n) in scan.items.enumerated() {
+            let c = n.center.map { "(\(Int($0.x)),\(Int($0.y)))" } ?? "-"
+            out.append("  \(i + 1). role=\(n.role) id=\(n.identifier.isEmpty ? "-" : n.identifier) title=\(n.title.isEmpty ? "-" : n.title) description=\(n.detail.isEmpty ? "-" : n.detail) at \(c)")
+        }
+        if let k = ExtrasCatalog.controlCenterItem(in: scan.items) {
+            out.append("control_center: item \(k + 1) would be pressed (\(MenuBars.describe(scan.items[k])))")
+        } else {
+            out.append("control_center: NOT FOUND among the items above")
+        }
+        for spoken in ["wifi", "battery", "clock"] {
+            switch ExtrasCatalog.pick(spoken, from: scan.items) {
+            case .one(let k): out.append("\(spoken): item \(k + 1)")
+            case .ambiguous(let ks): out.append("\(spoken): ambiguous \(ks.map { $0 + 1 })")
+            case .none: out.append("\(spoken): not found")
+            }
+        }
+        if MenuBars.sourcesOverride == nil, let screen = Displays.bounds().first {
+            out.append("hit-test along the menu bar (x: role, owner pid, identifier):")
+            let sys = AXUIElementCreateSystemWide()
+            AXUIElementSetMessagingTimeout(sys, 1)
+            var x = screen.maxX - 8
+            while x > screen.maxX - 640 {
+                var hit: AXUIElement?
+                if AXUIElementCopyElementAtPosition(sys, Float(x), Float(screen.minY + 10), &hit) == .success, let el = hit {
+                    var pid: pid_t = 0
+                    AXUIElementGetPid(el, &pid)
+                    out.append("  \(Int(x)): \(AX.string(el, kAXRoleAttribute) ?? "-"), pid \(pid), \(AX.string(el, "AXIdentifier") ?? "-"), \(AX.string(el, kAXDescriptionAttribute) ?? AX.string(el, kAXTitleAttribute) ?? "-")")
+                } else {
+                    out.append("  \(Int(x)): nothing")
+                }
+                x -= 40
+            }
+        }
+        return out.joined(separator: "\n") + "\n"
     }
 }

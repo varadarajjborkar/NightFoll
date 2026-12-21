@@ -127,9 +127,9 @@ pub(crate) fn is_time(seg: &str) -> bool {
         return true;
     }
     // "5m", "2h", "3d"
-    if l.len() >= 2 && l.len() <= 4 {
-        let (d, u) = l.split_at(l.len() - 1);
-        if matches!(u, "m" | "h" | "d" | "w") && d.chars().all(|c| c.is_ascii_digit()) {
+    // Split by characters, not bytes: icon fonts put multi-byte glyphs in labels.
+    if let Some(d) = l.strip_suffix(['m', 'h', 'd', 'w']) {
+        if (1..=3).contains(&d.len()) && d.chars().all(|c| c.is_ascii_digit()) {
             return true;
         }
     }
@@ -357,6 +357,27 @@ pub(crate) fn emoji_search_word(key: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icon_font_glyphs_never_panic_and_are_not_times() {
+        // VS Code codicons and SF Symbols are private-use characters of 3 or 4 bytes; the demo
+        // of 2026-12-21 crashed on the label "\u{ec6c}" (byte split inside the glyph).
+        for l in [
+            "\u{ec6c}",
+            "\u{ec6c}m",
+            "5\u{ec6c}",
+            "\u{f8ff}",
+            "\u{100000}",
+            "\u{e9}m",
+            "\u{1f600}",
+        ] {
+            assert!(!is_time(l), "{l:?}");
+            let _ = is_status(l);
+            let _ = is_separator(l);
+            let _ = is_emoji_label(l);
+        }
+        assert!(is_time("5m") && is_time("12h") && is_time("365d") && !is_time("1234m"));
+    }
 
     #[test]
     fn times_and_days() {

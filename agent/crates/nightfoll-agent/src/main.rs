@@ -821,6 +821,7 @@ mod voice {
             refresh
         });
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut seq = 0u64;
         loop {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => break,
@@ -839,8 +840,23 @@ mod voice {
                     // loop keeps listening while a request waits; anything else said then is
                     // handled right after.
                     let confirm = nightfoll_agent::VoiceConfirmer::global();
-                    let mut queue = std::collections::VecDeque::from([request(&t)]);
-                    while let Some(req) = queue.pop_front() {
+                    // Each utterance has a number; the log says which one a result belongs to.
+                    seq += 1;
+                    let mut queue =
+                        std::collections::VecDeque::from([(seq, request(&t))]);
+                    // What ran or runs in this turn, for "already satisfied" checks.
+                    let mut done: Vec<String> = Vec::new();
+                    while let Some((n, req)) = queue.pop_front() {
+                        if let Some(why) = nightfoll_agent::drop_reason(
+                            &req.text,
+                            agent.has_standing_offer(),
+                            &done,
+                        ) {
+                            eprintln!("skipped queued utterance #{n} \"{}\": {why}", req.text);
+                            continue;
+                        }
+                        done.push(req.text.clone());
+                        let said = req.text.clone();
                         {
                             let fut = agent.handle(req);
                             tokio::pin!(fut);
@@ -860,11 +876,13 @@ mod voice {
                                         }
                                         eprintln!("{}", heard_line(&t.raw_text, said, final_ms(&t)));
                                         if !confirm.hear(said) {
-                                            queue.push_back(request(&t));
+                                            seq += 1;
+                                            queue.push_back((seq, request(&t)));
                                         }
                                     }
                                 }
                             };
+                            eprintln!("result for utterance #{n} \"{said}\":");
                             print_report(&rep, json);
                         }
                         // What the request did (a new window, another app) changes the next one.

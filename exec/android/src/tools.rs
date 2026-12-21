@@ -1,6 +1,6 @@
 //! The executor: one method per spec tool, all device access through the `Adb` trait.
 
-use crate::adb::Adb;
+use crate::adb::{sh_quote, Adb};
 use crate::apps::{self, Resolved};
 use crate::device::{self, Display};
 use crate::image;
@@ -8,6 +8,7 @@ use crate::input;
 use crate::keys;
 use crate::result::{Out, ToolError, ToolResult};
 use crate::secure;
+use crate::state::{self, Book, Outcome, Probe, Stale};
 use crate::uitree::{self, RefEntry, RenderOpts};
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
@@ -66,6 +67,10 @@ struct State {
     packages: Option<(std::time::Instant, Vec<String>)>,
     /// Last point of a path drag in flight; a timeout cancels the touch there.
     touch_at: Option<(i64, i64)>,
+    /// Epoch and observations of the state-bound actions (spec 0.5.0).
+    book: Book,
+    /// How long `app_open` waits for the launched app to own the focused window.
+    verify_budget: Duration,
 }
 
 pub struct Executor {
@@ -75,9 +80,18 @@ pub struct Executor {
 
 impl Executor {
     pub fn new(adb: Arc<dyn Adb>) -> Self {
+        let st = State {
+            verify_budget: Duration::from_millis(
+                std::env::var("NF_OPEN_VERIFY_MS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(1500),
+            ),
+            ..State::default()
+        };
         Executor {
             adb,
-            state: Mutex::new(State::default()),
+            state: Mutex::new(st),
         }
     }
 
@@ -96,19 +110,20 @@ impl Executor {
     pub fn dispatch(&self, name: &str, a: &Args) -> ToolResult {
         match name {
             "ui_tree" => self.ui_tree(a),
-            "ui_click" => self.ui_click(a),
-            "ui_type" => self.ui_type(a),
-            "ui_key" => self.ui_key(a),
-            "ui_scroll" => self.ui_scroll(a),
-            "ui_drag" => self.ui_drag(a),
-            "ui_swipe" => self.ui_swipe(a),
+            "ui_click" => self.guarded(name, a, |s| s.ui_click(a)),
+            "ui_type" => self.guarded(name, a, |s| s.ui_type(a)),
+            "ui_key" => self.guarded(name, a, |s| s.ui_key(a)),
+            "ui_scroll" => self.guarded(name, a, |s| s.ui_scroll(a)),
+            "ui_drag" => self.guarded(name, a, |s| s.ui_drag(a)),
+            "ui_swipe" => self.guarded(name, a, |s| s.ui_swipe(a)),
             "screen_capture" => self.screen_capture(a),
-            "device_nav" => self.device_nav(a),
+            "device_nav" => self.guarded(name, a, |s| s.device_nav(a)),
             "device_info" => self.device_info(),
-            "app_open" | "app_focus" => self.app_open(a, name),
-            "app_quit" => self.app_quit(a),
+            "app_open" | "app_focus" => self.guarded(name, a, |s| s.app_open(a, name)),
+            "app_quit" => self.guarded(name, a, |s| s.app_quit(a)),
             "app_list_running" => self.app_list_running(),
             "app_list_installed" => self.app_list_installed(a),
+            // volume and media keys land on no screen: no freshness check, no epoch change
             "audio_change_volume" => self.audio_change_volume(a),
             "media_play_pause" => {
                 self.key_press(keys::KEYCODE_MEDIA_PLAY_PAUSE, "Toggled play and pause.")
@@ -239,6 +254,9 @@ impl Executor {
     fn ui_tree(&self, a: &Args) -> ToolResult {
         let max_depth = arg_i64(a, "max_depth").unwrap_or(12).clamp(1, 40) as usize;
         let max_nodes = arg_i64(a, "max_nodes").unwrap_or(400).clamp(1, 3000) as usize;
+        // The probe comes first: if the screen changes while the slow dump runs, the action-time
+        // probe differs from this fingerprint and the call is refused, never the other way round.
+        let probe = self.probe()?;
         let h = self.dump()?;
         // The dump carries its own rotation, so a display read up to a minute old is enough
         // for the size: no second round trip after the 3 s dump.
@@ -285,12 +303,19 @@ impl Executor {
 .with("ids", Value::Object(ids))
         .with("full", Value::Object(full))
         .with("screen", json!({"width": screen.0, "height": screen.1, "rotation": d.map(|d| d.rotation).unwrap_or(0)}));
-        self.st().refs = r.refs;
-        Ok(out)
+        let state_id = {
+            let mut st = self.st();
+            st.refs = r.refs;
+            let id = st.book.observe("tree", &probe, None);
+            st.book.bind_refs(&id);
+            id
+        };
+        Ok(out.with("state_id", state_id))
     }
 
     fn screen_capture(&self, a: &Args) -> ToolResult {
         let max_side = arg_i64(a, "max_side").unwrap_or(1280).clamp(64, 4096) as u32;
+        let probe = self.probe()?;
         let raw = self
             .adb
             .exec_out("screencap")
@@ -331,12 +356,162 @@ impl Executor {
                 "the frame is all black: the app marks its screen secure (FLAG_SECURE) or the screen is off",
             );
         }
-        Ok(out.image(png))
+        let state_id = self.st().book.observe("screen", &probe, None);
+        Ok(out.with("state_id", state_id).image(png))
+    }
+
+    // ---- state-bound actions (spec 0.5.0) ---------------------------------------------------
+
+    /// One cheap shell round trip: screen on, keyguard, front window, geometry. Also refreshes
+    /// the display cache, so a swipe or a tap by point right after needs no second read.
+    fn probe(&self) -> Result<Probe, ToolError> {
+        let text = self.adb.shell(state::PROBE_SCRIPT)?;
+        let p = state::parse_probe(&text);
+        if let Some(d) = p.display {
+            self.st().display = Some((std::time::Instant::now(), d));
+        }
+        Ok(p)
+    }
+
+    pub fn set_require_state(&self, on: bool) {
+        self.st().book.require_state = on;
+    }
+
+    pub fn set_state_ttl(&self, ttl: Duration) {
+        self.st().book.set_ttl(ttl);
+    }
+
+    fn stale(&self, why: Stale) -> ToolError {
+        let e = self.st().book.epoch();
+        // a screen that is off or locked is not fixed by looking again: say only what to do
+        let hint = if matches!(why.reason, "screen_off" | "keyguard") {
+            String::new()
+        } else {
+            " The action was refused because the screen is not the one it was planned on; observe again.".to_string()
+        };
+        ToolError::failed(format!(
+            "Not run: {}. (stale_state: {}){hint}",
+            why.message, why.reason
+        ))
+        .with(
+            "outcome",
+            Outcome {
+                status: "stale_state",
+                admitted: false,
+                grounded: None,
+                dispatched: Some(false),
+                state_id: None,
+                epoch_before: e,
+                epoch_after: e,
+                reason: Some(why.reason),
+            }
+            .to_value(),
+        )
+    }
+
+    /// A call that may have started when the executor gave up on it: input may have reached the
+    /// phone, so the epoch advances and the result says `uncertain`.
+    pub fn timeout_outcome(&self, name: &str) -> Option<Value> {
+        let exempt = is_read_only(name)
+            || matches!(
+                name,
+                "audio_change_volume" | "media_play_pause" | "media_next" | "media_previous"
+            );
+        if exempt {
+            return None;
+        }
+        let (before, after) = self.st().book.advance();
+        Some(
+            Outcome {
+                status: "uncertain",
+                admitted: true,
+                grounded: None,
+                dispatched: None,
+                state_id: None,
+                epoch_before: before,
+                epoch_after: after,
+                reason: None,
+            }
+            .to_value(),
+        )
+    }
+
+    /// Run a mutating tool behind the freshness check and report the separate facts of the
+    /// outcome: admitted, grounded, dispatched (never verified: the agent looks again).
+    fn guarded(&self, name: &str, a: &Args, f: impl FnOnce(&Self) -> ToolResult) -> ToolResult {
+        let has = |k: &str| a.contains_key(k);
+        let (place, uses_ref) = match name {
+            "ui_click" => (true, has("ref")),
+            "ui_drag" => (true, has("from_ref") || has("to_ref")),
+            "ui_scroll" | "ui_swipe" => (has("ref") || has("x") || has("y"), has("ref")),
+            "ui_type" => (has("ref"), has("ref")),
+            _ => (false, false),
+        };
+        let probe = self.probe()?;
+        state::screen_ready(&probe).map_err(|w| self.stale(w))?;
+        let (bound, before) = {
+            let st = self.st();
+            let r = st.book.check(
+                arg_str(a, "state_id"),
+                uses_ref,
+                place,
+                a.get("continues")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                &probe,
+            );
+            (r, st.book.epoch())
+        };
+        let bound = bound.map_err(|w| self.stale(w))?;
+        let res = f(self);
+        let after = self.st().book.epoch();
+        let dispatched = after > before;
+        let outcome = |status, grounded, dispatched| {
+            Outcome {
+                status,
+                admitted: true,
+                grounded,
+                dispatched,
+                state_id: bound.clone(),
+                epoch_before: before,
+                epoch_after: after,
+                reason: None,
+            }
+            .to_value()
+        };
+        match res {
+            Ok(out) => {
+                let status = if dispatched {
+                    "dispatched"
+                } else {
+                    "not_dispatched"
+                };
+                let g = place.then_some(true);
+                Ok(out.with("outcome", outcome(status, g, Some(dispatched))))
+            }
+            Err(e) if dispatched => {
+                // input was sent (or may have been) and the call did not end cleanly
+                let g = place.then_some(true);
+                Err(e.with("outcome", outcome("uncertain", g, None)))
+            }
+            Err(e) => {
+                let g = place.then_some(false);
+                Err(e.with("outcome", outcome("refused", g, Some(false))))
+            }
+        }
     }
 
     // ---- touching ------------------------------------------------------------------------
 
+    /// Send input to the phone. The epoch advances first: from here on input may have been
+    /// dispatched, so no earlier observation can be reused, whatever the shell answers.
     fn run(&self, script: &str) -> Result<(), ToolError> {
+        self.st().book.advance();
+        self.adb.shell(script).map(|_| ())
+    }
+
+    /// A key that lands on no screen (volume, media): the epoch stays.
+    fn run_quiet(&self, script: &str) -> Result<(), ToolError> {
         self.adb.shell(script).map(|_| ())
     }
 
@@ -527,7 +702,7 @@ impl Executor {
     }
 
     fn key_press(&self, code: u32, summary: &str) -> ToolResult {
-        self.run(&format!("input keyevent {code}"))?;
+        self.run_quiet(&format!("input keyevent {code}"))?;
         Ok(Out::new(summary))
     }
 
@@ -574,7 +749,7 @@ impl Executor {
             keys::KEYCODE_VOLUME_DOWN
         };
         let codes = vec![code.to_string(); steps.min(20)].join(" ");
-        self.run(&format!("input keyevent {codes}"))?;
+        self.run_quiet(&format!("input keyevent {codes}"))?;
         Ok(Out::new(format!(
             "Pressed volume {} {} times.",
             if delta > 0 { "up" } else { "down" },
@@ -612,27 +787,47 @@ impl Executor {
     fn app_open(&self, a: &Args, tool: &str) -> ToolResult {
         let spoken = arg_str(a, "app").ok_or_else(|| ToolError::failed("app must not be empty"))?;
         let pkg = self.resolve_app(spoken)?;
+        self.st().book.advance();
         let resolved = self.adb.shell(&format!(
-            "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {pkg}"
+            "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {}",
+            sh_quote(&pkg)
         ))?;
-        let started = match apps::parse_component(&resolved) {
-            Some(comp) => {
-                let out = self.adb.shell(&format!("am start -n {comp}"))?;
-                !(out.contains("Error") || out.contains("Exception"))
+        // The component goes through the device shell: `Shell$HomeActivity` must reach `am` with
+        // its dollar sign, and `am` writes its errors on stderr (`2>&1` brings them here).
+        let mut via = None;
+        if let Some(comp) = apps::parse_component(&resolved) {
+            let out = self
+                .adb
+                .shell(&format!("am start -n {} 2>&1", sh_quote(&comp)))?;
+            if !apps::launch_failed(&out) && self.wait_front(&pkg) {
+                via = Some("component");
             }
-            None => false,
-        };
-        if !started {
+        }
+        if via.is_none() {
             let out = self.adb.shell(&format!(
-                "monkey -p {pkg} -c android.intent.category.LAUNCHER 1"
+                "monkey -p {} -c android.intent.category.LAUNCHER 1 2>&1",
+                sh_quote(&pkg)
             ))?;
-            if out.contains("No activities found") || out.contains("Error") {
+            if out.contains("No activities found") || apps::launch_failed(&out) {
                 return Err(ToolError::failed(format!(
                     "{pkg} has no launchable activity"
                 )));
             }
+            if self.wait_front(&pkg) {
+                via = Some("monkey");
+            }
         }
         let name = apps::display_name(&pkg);
+        let Some(via) = via else {
+            let now = self
+                .front_package()
+                .map(|p| format!(" {} is in front.", apps::display_name(&p)))
+                .unwrap_or_default();
+            return Err(ToolError::failed(format!(
+                "I tried to open {name} but it did not come to the front.{now}"
+            ))
+            .with("package", pkg));
+        };
         let verb = if tool == "app_focus" {
             "Brought"
         } else {
@@ -644,13 +839,43 @@ impl Executor {
             format!("{verb} {name}.")
         })
         .with("app", name)
-        .with("package", pkg))
+        .with("package", pkg)
+        .with("launched_via", via))
+    }
+
+    /// The package that owns the focused window, from one cheap `dumpsys` read.
+    fn front_package(&self) -> Option<String> {
+        let text = self
+            .adb
+            .shell("dumpsys window | grep -m1 mCurrentFocus")
+            .ok()?;
+        device::parse_focus(&text).map(|(p, _)| p)
+    }
+
+    /// Poll until `pkg` owns the focused window, for at most the verify budget.
+    fn wait_front(&self, pkg: &str) -> bool {
+        let budget = self.st().verify_budget;
+        let start = std::time::Instant::now();
+        loop {
+            if self.front_package().as_deref() == Some(pkg) {
+                return true;
+            }
+            if start.elapsed() >= budget {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(120).min(budget));
+        }
+    }
+
+    /// How long `app_open` waits for the app to be in front after a launch (default 1.5 s).
+    pub fn set_verify_budget(&self, d: Duration) {
+        self.st().verify_budget = d;
     }
 
     fn app_quit(&self, a: &Args) -> ToolResult {
         let spoken = arg_str(a, "app").ok_or_else(|| ToolError::failed("app must not be empty"))?;
         let pkg = self.resolve_app(spoken)?;
-        self.run(&format!("am force-stop {pkg}"))?;
+        self.run(&format!("am force-stop {}", sh_quote(&pkg)))?;
         let name = apps::display_name(&pkg);
         // Android has no polite quit: the process is stopped
         Ok(Out::new(format!("Stopped {name}."))

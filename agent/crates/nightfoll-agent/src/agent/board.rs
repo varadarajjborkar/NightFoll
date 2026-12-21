@@ -459,9 +459,12 @@ impl Agent {
             // a game that ignores drags may take click, click; two rounds because a half-made
             // drag can leave the piece selected, and the first click would then deselect it
             for _ in 0..2 {
-                for p in [from, to] {
-                    let click =
-                        ToolCall::new("ui_click", json!({"x": p.0.round(), "y": p.1.round()}));
+                for (i, p) in [from, to].into_iter().enumerate() {
+                    // the second click of the pair continues the first on the same look
+                    let click = ToolCall::new(
+                        "ui_click",
+                        json!({"x": p.0.round(), "y": p.1.round(), "continues": i == 1}),
+                    );
                     if !matches!(
                         self.skill_call(click, tr, trace, cancel, rep, started).await,
                         Moved::Result(r) if r.ok
@@ -538,7 +541,10 @@ impl Agent {
             return None;
         }
         if m.promo.is_some() {
-            let click = ToolCall::new("ui_click", json!({"x": to.0.round(), "y": to.1.round()}));
+            let click = ToolCall::new(
+                "ui_click",
+                json!({"x": to.0.round(), "y": to.1.round(), "continues": true}),
+            );
             self.skill_call(click, tr, trace, cancel, rep, started)
                 .await;
         }

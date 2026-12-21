@@ -1,5 +1,4 @@
 use crate::tree::Element;
-use nf_fuzzy::{similarity, skeleton, sound_key};
 
 /// Which of several matching things the user meant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +105,21 @@ fn tokens(request: &str) -> Vec<String> {
 /// Parse the thing a request points at. With `allow_verbless` a short reply
 /// such as "the first one" or "Varad" counts (used while a chooser is up).
 pub fn parse_target(request: &str, allow_verbless: bool) -> Option<Target> {
+    // A multi-clause sentence is read by the clause that holds the pointing verb, hedges and
+    // place words removed; a negated one names nothing.
+    let scoped;
+    let request = match crate::scope::scope(request) {
+        crate::scope::Scope::Clause(s) => {
+            scoped = s.text;
+            scoped.as_str()
+        }
+        crate::scope::Scope::Negated => return None,
+        crate::scope::Scope::Whole => {
+            // "the row at the top": the place is not part of the name.
+            scoped = crate::scope::strip_place(&crate::scope::lead_request(request)).0;
+            scoped.as_str()
+        }
+    };
     let toks = tokens(request);
     let verb_at = toks
         .iter()
@@ -277,36 +291,6 @@ fn role_pool(noun: Option<&str>) -> &'static [&'static str] {
     }
 }
 
-/// Score a sound-alike name, or `None`. Guards against picking the wrong person: the
-/// spoken name is at least 6 letters, the first sounds agree, and both the folded spelling
-/// and the consonant skeleton are close. Only the row's leading words are compared, as many
-/// as were spoken, so a long preview line does not dilute or inflate the match.
-fn sound_alike(name: &[String], lead: &[String]) -> Option<u32> {
-    let spoken = sound_key(&name.concat());
-    if spoken.chars().count() < 6 || lead.is_empty() {
-        return None;
-    }
-    let take = name.len().max(1).min(lead.len());
-    let mut best: Option<u32> = None;
-    for k in [take, (take + 1).min(lead.len())] {
-        let row = sound_key(&lead[..k].concat());
-        if row.chars().next() != spoken.chars().next() {
-            continue;
-        }
-        let full = similarity(&spoken, &row);
-        let skel = similarity(&skeleton(&spoken), &skeleton(&row));
-        let score = if full >= 0.8 && skel >= 0.8 {
-            75
-        } else if full >= 0.7 && skel >= 0.75 {
-            70
-        } else {
-            continue;
-        };
-        best = best.max(Some(score));
-    }
-    best
-}
-
 fn name_score(name: &[String], e: &Element) -> u32 {
     let lead = words(e.lead());
     let all = words(&e.label);
@@ -330,8 +314,11 @@ fn name_score(name: &[String], e: &Element) -> u32 {
     // A name the speech recogniser spelled its own way ("Vaibhav Nadial" for the row
     // "Vaibhav Naudiyal"). Scored just at the pick bar, so any exact or prefix match wins
     // and two sound-alike rows are a question, not a guess.
-    if let Some(s) = sound_alike(name, &lead) {
-        return s;
+    // The shared matcher scores sound, spacing, initials and counters; only the row's leading
+    // line is compared, so a long preview does not dilute or inflate the match.
+    let s = crate::namematch::score(&name.join(" "), e.lead());
+    if s >= crate::namematch::CLOSE {
+        return s.min(75);
     }
     let part = name.iter().filter(|n| hit(&lead, n)).count();
     if part * 2 >= name.len() {
@@ -417,6 +404,48 @@ pub fn match_target(t: &Target, elements: &[Element]) -> Pick {
         .collect();
     sort_reading(&mut list);
     pick_quant(q, &list)
+}
+
+/// Whether the window is a list of people or conversations you can search: several rows or list
+/// items and a search field, found by role and structure, not by app name (WhatsApp, Messages,
+/// Slack, Mail and Contacts all look like this).
+pub fn looks_like_list(elements: &[Element]) -> bool {
+    let rows = elements
+        .iter()
+        .filter(|e| {
+            matches!(e.role.as_str(), "Row" | "ListItem" | "Cell") && !e.label.trim().is_empty()
+        })
+        .count();
+    let search = elements.iter().any(|e| {
+        e.is_text_input() && (e.role == "SearchField" || e.label.to_lowercase().contains("search"))
+    });
+    rows >= 3 && search
+}
+
+/// "The chat at the top": a kind of thing and a place, no name. The element of that kind
+/// furthest toward the place, when it is clearly the furthest.
+pub fn match_placed(t: &Target, elements: &[Element], place: crate::scope::Place) -> Pick {
+    let pool = role_pool(t.noun.as_deref());
+    if pool.is_empty() || !t.name.is_empty() {
+        return Pick::None;
+    }
+    let cands: Vec<&Element> = elements
+        .iter()
+        .filter(|e| e.is_actionable() && pool.contains(&e.role.as_str()))
+        .filter(|e| !CHROME.contains(&e.lead().to_lowercase().as_str()))
+        .collect();
+    let refs: Vec<String> = cands.iter().map(|e| e.r#ref.clone()).collect();
+    match crate::scope::by_place_among(&cands, place) {
+        Some(r) if refs.contains(&r) => {
+            let label = cands
+                .iter()
+                .find(|e| e.r#ref == r)
+                .map(|e| e.label.clone())
+                .unwrap_or_default();
+            Pick::Ref { r#ref: r, label }
+        }
+        _ => Pick::None,
+    }
 }
 
 fn sort_reading(list: &mut Vec<&Element>) {
@@ -534,6 +563,26 @@ mod tests {
         assert_eq!(match_target(&t, &els), Pick::None);
         // Short names stay exact: "Rahil" is not "Rahul".
         let t = parse_target("open the chat named rahil", false).unwrap();
+        assert_eq!(match_target(&t, &els), Pick::None);
+    }
+
+    #[test]
+    fn rows_and_buttons_match_by_sound_and_initials_for_names_no_test_lists() {
+        let els = parse_tree(
+            "e1 Row \"Sridhar Venkataraman | call me | 10:02\" @0,0,10,10\n\
+             e2 Row \"(3) Design Review Team | agenda | 9:40\" @0,20,10,10\n\
+             e3 Button \"Quarterly Planning\" @0,40,10,10\n\
+             e4 Row \"Mum | hi | 9:00\" @0,60,10,10",
+        );
+        for (said, want) in [
+            ("open the chat named Shridhar Venkataraman", "e1"),
+            ("open the chat named design review team", "e2"),
+            ("open the chat named drt", "e2"),
+        ] {
+            let t = parse_target(said, false).unwrap();
+            assert_eq!(pick_ref(match_target(&t, &els)), want, "{said}");
+        }
+        let t = parse_target("open the chat named qxz", false).unwrap();
         assert_eq!(match_target(&t, &els), Pick::None);
     }
 

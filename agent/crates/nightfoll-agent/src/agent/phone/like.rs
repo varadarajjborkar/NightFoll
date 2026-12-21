@@ -130,6 +130,62 @@ pub(crate) enum After {
     Unreadable,
 }
 
+/// A like reported as separate facts, as the executor reports an action (spec 0.5.0): the tap
+/// was grounded and dispatched, and it counts as verified only with evidence from a second look.
+/// "Native acceptance is not application-level verification": a tap that the phone accepted but
+/// the screen does not show is `uncertain`, never `verified`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LikeFacts {
+    /// A button was found (tree element or an icon the grounder pointed at) and checked.
+    pub grounded: bool,
+    /// The tap was sent.
+    pub dispatched: bool,
+    /// `Some(true)`: the second look shows the change; `Some(false)`: it shows the opposite;
+    /// `None`: no evidence either way.
+    pub verified: Option<bool>,
+    /// Where the evidence came from: `tree`, `icon` or `none`.
+    pub evidence: &'static str,
+}
+
+impl LikeFacts {
+    /// The facts after a tap that read the page again: `now_on` is the like state the tree shows
+    /// (`None`: the page could not be read or has no like button).
+    pub(crate) fn from_tree(now_on: Option<bool>, want_on: bool) -> Self {
+        LikeFacts {
+            grounded: true,
+            dispatched: true,
+            verified: now_on.map(|on| on == want_on),
+            evidence: if now_on.is_some() { "tree" } else { "none" },
+        }
+    }
+
+    /// The facts after a tap that compared two screenshots of the icon.
+    pub(crate) fn from_icon(after: After) -> Self {
+        let (verified, evidence) = match after {
+            After::Confirmed => (Some(true), "icon"),
+            After::Opposite => (Some(false), "icon"),
+            // the icon did not change, or the picture changed too much to tell: no evidence
+            After::Unchanged | After::Unreadable => (None, "none"),
+        };
+        LikeFacts {
+            grounded: true,
+            dispatched: true,
+            verified,
+            evidence,
+        }
+    }
+
+    /// One word: `verified`, `contradicted`, `uncertain` or `not_dispatched`.
+    pub(crate) fn status(&self) -> &'static str {
+        match (self.dispatched, self.verified) {
+            (false, _) => "not_dispatched",
+            (true, Some(true)) => "verified",
+            (true, Some(false)) => "contradicted",
+            (true, None) => "uncertain",
+        }
+    }
+}
+
 /// A red heart needs at least this share of the square to count as filled after a like. The
 /// same bar as [`before`] uses for "already liked", so one number defines "red".
 const FILLED_RED: f64 = 0.10;
@@ -191,6 +247,46 @@ pub(crate) fn after(
 
 #[cfg(test)]
 mod tests {
+    use super::LikeFacts;
+
+    #[test]
+    fn a_like_is_verified_only_with_evidence_from_a_second_look() {
+        // the tree shows the wanted state: verified, with the tree as the evidence
+        let f = LikeFacts::from_tree(Some(true), true);
+        assert_eq!((f.status(), f.evidence), ("verified", "tree"));
+        // the tree shows the opposite: contradicted, never "verified"
+        assert_eq!(
+            LikeFacts::from_tree(Some(false), true).status(),
+            "contradicted"
+        );
+        assert_eq!(
+            LikeFacts::from_tree(Some(true), false).status(),
+            "contradicted"
+        );
+        // the page could not be read: the tap was sent and nothing proves it
+        let f = LikeFacts::from_tree(None, true);
+        assert_eq!((f.status(), f.evidence), ("uncertain", "none"));
+        assert!(f.dispatched && f.grounded);
+        // the icon: only a clear change counts
+        assert_eq!(LikeFacts::from_icon(After::Confirmed).status(), "verified");
+        assert_eq!(
+            LikeFacts::from_icon(After::Opposite).status(),
+            "contradicted"
+        );
+        assert_eq!(LikeFacts::from_icon(After::Unchanged).status(), "uncertain");
+        assert_eq!(
+            LikeFacts::from_icon(After::Unreadable).status(),
+            "uncertain"
+        );
+        let none = LikeFacts {
+            grounded: true,
+            dispatched: false,
+            verified: None,
+            evidence: "none",
+        };
+        assert_eq!(none.status(), "not_dispatched");
+    }
+
     use super::*;
 
     /// A 400x800 dark frame with a `side` square of `colour` at (cx, cy).

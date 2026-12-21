@@ -161,6 +161,36 @@ Cost: steps 1 to 4 are pure and take microseconds. The vote costs `len(vote_scal
 same around the second point: 3 extra calls (about 6 s on the laptop host) after a low-confidence point, 5 after disagreeing passes. It runs only after steps 1 to 4 fell through, and
 only for a point that lies inside the capture. Set `vote = false` to drop it.
 
+### 2c. Time of the second pass and the vote (2026-12-21)
+
+The 2026-12-21 15:01 demo showed a first pass of 4.3 to 4.6 s and a "second" grounder stage of 12 s twice. Where the time goes, measured against the served host with `evals/pointing/live_calibrate.py`'s
+request: a grounder call costs about 3.7 to 4.4 s when the image is new and 1.4 to 1.5 s when the identical image and prompt repeat (the server reuses its prompt cache), and it does not depend on the pixel
+count (0.25 MP, 0.4 MP, native 0.3 MP and 1 MP all within 3.6 to 4.5 s). So smaller crops buy nothing; the only lever is the number of calls. The host is `-np 1`: requests run one at a time, so asking
+the passes in parallel buys nothing either. The 12 s stage is the cascade vote: three crops, one after the other, about 4 s each.
+
+Two cuts, both decision-preserving on the calibration data:
+
+1. `[pointer] skip_verify_conf` (default 0.70, 0 turns it off): a first pass at least that confident, with no accessibility element confirming it, is clicked without the second pass. On the 426 clean
+   rows (`live_test_clean.jsonl`; the same rows and caveat as 2a: the threshold was not chosen on a held-out set, but the second pass has nothing to veto there): 190 rows have confidence 0.70 or more, 3 of
+   them are wrong, and the second pass vetoed one point, a right one. Check `check="conf"` in the report.
+
+   | skip the second pass at confidence | clicks | precision | false-click | ask | grounder calls per request |
+   |---|---|---|---|---|---|
+   | never (before) | 303 | 0.964 | 0.026 | 0.289 | 1.73 |
+   | 0.75 | 303 | 0.964 | 0.026 | 0.289 | 1.51 |
+   | 0.70 (chosen) | 304 | 0.964 | 0.026 | 0.286 | 1.28 |
+   | 0.66 | 308 | 0.964 | 0.026 | 0.277 | 1.13 |
+   | 0.62 (no second pass at all) | 310 | 0.965 | 0.026 | 0.272 | 1.00 |
+
+   The last row says the second pass adds nothing over the confidence floor on this host and data; 0.70 is the cautious setting (a held-out recheck, or the demo records, should decide whether to go to
+   0.62). Calls per request count a point under `min_conf` as one call (it is refused before the second pass).
+2. The vote stops asking once its outcome is fixed (`vote_decided` in `agent/pointer.rs`, `Grounder::vote_encoded_until`): when the best group of agreeing points cannot reach `vote_min` and a majority
+   even if every pass left joined it, or already holds both. After a low-confidence first pass the vote has the first point and three crops, three of four must agree: two crops that agree with the first
+   fix it, two that both disagree make it impossible, so the third crop (4 s) is not asked in either case. The decision is identical to asking all passes (unit test over every agree/disagree pattern),
+   so accuracy cannot change; the stage goes from about 12 s to about 8 s, and after disagreeing passes (up to five crops) it asks fewer in the same way.
+
+Not done: a smaller pixel budget for crops (no gain, see above); a time cap on the vote (it would change decisions); running the grounder on the Mac (not in scope).
+
 ### Prompt
 
 The system prompt line "take an element ref from ui_tree when there is one, else screen coordinates" invites guesses. It is left unchanged by default because the planner was

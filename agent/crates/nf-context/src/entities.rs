@@ -98,6 +98,8 @@ const THINGS: &[&str] = &[
     "thread",
     "page",
 ];
+/// Longest utterance (in words) the reference words are resolved in.
+const MAX_REFERENCE_WORDS: usize = 16;
 const CLICK_VERBS: &[&str] = &["click", "press", "tap", "hit", "select", "choose", "pick"];
 /// Words after which a reference means "the thing to carry out" and must not be rewritten from
 /// the screen (sends and deletes go through the draft and the safety floor).
@@ -205,8 +207,41 @@ impl Store {
         if w.is_empty() || w.iter().any(|x| GUARDED.contains(&x.as_str())) {
             return Resolved::None;
         }
+        // A long utterance is a ramble: rewriting it to one short click would drop what else it
+        // said. A scroll or a swipe is never a click on a remembered element ("scroll for me
+        // again" is not "click Shorts again").
+        if w.len() > MAX_REFERENCE_WORDS
+            || w.iter().any(|x| {
+                matches!(
+                    x.as_str(),
+                    "scroll" | "scrolling" | "swipe" | "swiping" | "scrolls" | "swipes"
+                )
+            })
+        {
+            return Resolved::None;
+        }
+        // "the second option at the bottom" names a place on the screen, not an item of a list
+        // that was asked about before (the bottom bar is the phone agent's own lookup).
+        let placed = w.iter().any(|x| {
+            matches!(
+                x.as_str(),
+                "bottom"
+                    | "tab"
+                    | "tabs"
+                    | "icon"
+                    | "icons"
+                    | "navigation"
+                    | "under"
+                    | "below"
+                    | "underneath"
+            )
+        });
         // "the second one", "the last one", "second result": an item of the list in view.
-        if let Some(at) = w.iter().position(|x| ordinal(x).is_some()) {
+        if let Some(at) = w
+            .iter()
+            .position(|x| ordinal(x).is_some())
+            .filter(|_| !placed)
+        {
             let n = ordinal(&w[at]).unwrap_or(0);
             let tail = &w[at + 1..];
             let refers = tail
@@ -245,8 +280,35 @@ impl Store {
         let again = w
             .iter()
             .any(|x| x == "again" || x == "re-click" || x == "reclick");
-        let has_click = w.iter().any(|x| CLICK_VERBS.contains(&x.as_str())) || again;
-        if again && has_click {
+        let has_click = w
+            .iter()
+            .any(|x| CLICK_VERBS.contains(&x.as_str()) || x == "re-click" || x == "reclick");
+        // a bare "again" / "one more time" repeats the last click, when nothing else is said
+        let bare_again = again
+            && w.iter().all(|x| {
+                matches!(
+                    x.as_str(),
+                    "again"
+                        | "please"
+                        | "ok"
+                        | "okay"
+                        | "uh"
+                        | "um"
+                        | "so"
+                        | "and"
+                        | "do"
+                        | "it"
+                        | "that"
+                        | "this"
+                        | "once"
+                        | "more"
+                        | "one"
+                        | "time"
+                        | "re-click"
+                        | "reclick"
+                )
+            });
+        if again && (has_click || bare_again) {
             if let Some(e) = self.element(now) {
                 return Resolved::Rewrite {
                     text: format!("click {e}"),
@@ -414,6 +476,40 @@ mod tests {
                 "{t}"
             );
         }
+    }
+
+    #[test]
+    fn a_scroll_or_a_long_ramble_is_never_turned_into_a_click() {
+        let mut s = Store::default();
+        s.note_click(0, "YouTube");
+        for t in [
+            "Could you please scroll for me again?",
+            "Please scroll up for me again.",
+            "swipe down once more",
+            // the 2026-12-21 demo: a 90-word complaint became "click YouTube"
+            "But and once again it it doesn't even understand that for some reason. I don't know. At one point I I ask it to open um YouTube it does. But when I'm trying to click it, uh I mean asking it to click it on the screen for shorts, it's not. I don't know what's the issue.",
+        ] {
+            assert_eq!(s.resolve(t, 5, 0), Resolved::None, "{t}");
+        }
+        // a bare "again" still repeats the last click
+        assert!(matches!(s.resolve("again", 5, 0), Resolved::Rewrite { .. }));
+        assert!(matches!(
+            s.resolve("okay do it again please", 5, 0),
+            Resolved::Rewrite { .. }
+        ));
+    }
+
+    #[test]
+    fn an_ordinal_with_a_place_is_not_an_item_of_the_list_in_view() {
+        let mut s = Store::default();
+        s.set_list(0, 0, items(&["Rahul Sharma", "Rahul Verma"]));
+        for t in ["click the second option at the bottom", "tap the first tab"] {
+            assert_eq!(s.resolve(t, 5, 0), Resolved::None, "{t}");
+        }
+        assert!(matches!(
+            s.resolve("the second one", 5, 0),
+            Resolved::Click { .. }
+        ));
     }
 
     #[test]

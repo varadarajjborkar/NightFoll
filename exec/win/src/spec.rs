@@ -69,7 +69,7 @@ mod tests {
     #[test]
     fn spec_has_52_tools_for_windows() {
         assert_eq!(tool_defs().len(), 52);
-        assert_eq!(spec()["version"], "0.4.0");
+        assert_eq!(spec()["version"], "0.5.0");
     }
 
     #[test]

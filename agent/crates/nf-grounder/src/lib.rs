@@ -357,18 +357,36 @@ impl Grounder {
         instruction: &str,
         crops: &[(Point, f32)],
     ) -> Result<Vec<Point>, GrounderError> {
+        self.vote_encoded_until(bytes, instruction, crops, |_, _| false)
+            .await
+    }
+
+    /// [`Grounder::vote_encoded`] that stops asking once `done(points so far, passes asked)` says the
+    /// remaining passes cannot change the outcome. Each pass is a model call of seconds, so this is
+    /// where a vote saves wall time.
+    pub async fn vote_encoded_until(
+        &self,
+        bytes: &[u8],
+        instruction: &str,
+        crops: &[(Point, f32)],
+        done: impl Fn(&[Point], usize) -> bool,
+    ) -> Result<Vec<Point>, GrounderError> {
         let img =
             image::load_from_memory(bytes).map_err(|e| GrounderError::Image(e.to_string()))?;
         if img.dimensions().0 == 0 || img.dimensions().1 == 0 {
             return Err(GrounderError::EmptyImage);
         }
         let mut out = Vec::new();
-        for (c, f) in crops {
+        for (asked, (c, f)) in crops.iter().enumerate() {
             match self.crop_pass(&img, instruction, *c, *f).await {
                 // an answer outside the crop it was shown is not a point on that crop
                 Ok((p, win)) if inside_window(p, win) => out.push(p),
                 Ok(_) => tracing::debug!("vote pass answered outside its crop"),
                 Err(e) => tracing::debug!(error = %e, "vote pass failed"),
+            }
+            if done(&out, asked + 1) {
+                tracing::debug!(asked = asked + 1, of = crops.len(), "vote decided early");
+                break;
             }
         }
         Ok(out)

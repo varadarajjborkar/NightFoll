@@ -3,17 +3,24 @@ mod attention;
 mod board;
 mod chain;
 mod chains;
+mod dictation;
+mod digest;
 mod guard;
 mod history;
+mod license;
+mod macintents;
 mod perception;
 mod phone;
 mod pointer;
 mod pointrec;
 mod repair;
 mod skills;
+mod stale;
+mod tabfix;
 mod tone;
 mod vocab;
 use attention::{AttState, AttnOpen};
+use digest::DigestState;
 use history::HistoryState;
 use perception::{Px, ScreenRoute};
 use phone::{PhoneHub, Routed};
@@ -245,6 +252,7 @@ pub struct Agent {
     hub: CancelHub,
     context: Mutex<PlanContext>,
     ctx_cache: ContextCache,
+    digest: DigestState,
     installed: Vec<String>,
     running_sig: Mutex<Vec<String>>,
     conformance: String,
@@ -411,6 +419,7 @@ impl Agent {
             decided: Mutex::new(Decided::default()),
             context: Mutex::new(PlanContext::new(opts.platform)),
             ctx_cache: ContextCache::default(),
+            digest: DigestState::default(),
             installed,
             running_sig: Mutex::new(Vec::new()),
             mstate: Mutex::new(mstate),
@@ -638,12 +647,16 @@ impl Agent {
             Vec::new()
         };
         let shot = self.shot_for_window(shot, &els, trace, cancel).await;
+        // "chat at the top": the place goes to the grounder, not into the label.
+        let placed = nf_screen::place_of(instruction)
+            .map(|p| format!("{desc} {}", p.phrase()))
+            .unwrap_or_else(|| desc.clone());
         let q = pointer::Query {
             request: instruction,
             tool: "ui_click",
             role: pointer::Role::Click,
             desc: &desc,
-            instruction: &desc,
+            instruction: &placed,
         };
         let t = Instant::now();
         let located = match self.locate(&shot, trace, &q, &els).await {
@@ -901,6 +914,12 @@ impl Agent {
         let opts = RenderOpts {
             budget_chars: self.cfg.context.budget_chars,
             hide_apps,
+            // The screen digest lists the tabs (with the names the request mentions marked).
+            tabs_max: if self.digest.in_prompt(self.platform) {
+                0
+            } else {
+                RenderOpts::default().tabs_max
+            },
             ..RenderOpts::default()
         };
         let g = self.mlock();
@@ -926,6 +945,12 @@ impl Agent {
             hints,
             info,
         }
+    }
+
+    /// Turn the screen digest and tool retrieval on for this agent (`digest`, `retrieval`, `both`;
+    /// anything else turns them off). The same switch as `NIGHTFOLL_DIGEST`, for tests and evals.
+    pub fn set_digest_mode(&mut self, mode: &str) {
+        self.digest = DigestState::new(digest::DigestMode::parse(mode));
     }
 
     /// Build the block for `request` from a fresh read (the cache is cleared
@@ -995,6 +1020,11 @@ impl Agent {
         )]))
     }
 
+    /// Whether an offer ("say yes to open the site") waits for an answer.
+    pub fn has_standing_offer(&self) -> bool {
+        self.cfg.context.machine && self.mlock().memory.offer(unix_now()).is_some()
+    }
+
     /// The app that a failed `app_open` or `app_focus` could not find.
     fn missing_app(steps: &[PriorStep]) -> Option<String> {
         steps.iter().find_map(|s| {
@@ -1012,6 +1042,13 @@ impl Agent {
 
     /// Say the app is not there and offer the website or the download.
     fn recover_missing(&self, app: &str, rep: &mut RequestReport) {
+        // A name asked while a list of people is in front is a person, not an app to download.
+        if nf_screen::looks_like_list(&self.px.last_elements()) {
+            rep.route = Route::Reply;
+            rep.message = format!("I could not find {} in the list on the screen.", app.trim());
+            rep.reply = Some(rep.message.clone());
+            return;
+        }
         let now = unix_now();
         let spoken = app;
         let app = &title_case(app);
@@ -1027,7 +1064,7 @@ impl Agent {
 
     /// Keep a request that ended in a text reply.
     fn record_reply(&self, tr: &Transcript, rep: &RequestReport) {
-        if !self.cfg.context.machine {
+        if !self.cfg.context.machine || rep.route == Route::Ignored {
             return;
         }
         let mut g = self.mlock();
@@ -1044,6 +1081,11 @@ impl Agent {
             return None;
         }
         use nf_context::entities::Resolved;
+        // On the phone a bare "again" right after a scroll, a swipe or a volume step repeats that
+        // move, not the last click.
+        if self.platform == Platform::Android && self.phone_repeat_pending(&tr.text) {
+            return None;
+        }
         let r = self.ents.lock().unwrap_or_else(|e| e.into_inner()).resolve(
             &tr.text,
             unix_now(),
@@ -1209,6 +1251,9 @@ impl Agent {
 
     /// Run one request (one step of a chain) end to end.
     async fn handle_one(&self, tr: Transcript) -> RequestReport {
+        self.chains
+            .question
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         // "On my phone, ...", `--target phone`: the phone's own agent serves the request.
         let tr = match self.phone_route(tr).await {
             Routed::Host(tr) => tr,
@@ -1219,10 +1264,17 @@ impl Agent {
         let cancel = self.hub.arm();
         let mut rep = RequestReport::new(trace.id().to_string(), tr.text.clone());
         let mut tr = tr;
-        let click = self.resolve_entities(&mut tr, &mut rep);
         if let Some(ms) = tr.stt_latency_ms {
             trace.record("stt", Duration::from_millis(ms));
         }
+        // A long story or a complaint about the agent is not a request, and no reference word in
+        // it may be turned into a tap ("once again it doesn't understand ... click it" was).
+        if self.platform == Platform::Android && self.phone_remark(&tr, &mut rep) {
+            rep.stages = trace.stages();
+            rep.total_ms = started.elapsed().as_secs_f64() * 1000.0;
+            return rep;
+        }
+        let click = self.resolve_entities(&mut tr, &mut rep);
         if self.platform == Platform::Android {
             self.phone_pipeline(&tr, &trace, &cancel, &mut rep, started)
                 .await;
@@ -1291,6 +1343,11 @@ impl Agent {
         // 0b. Filler only ("uh", "okay", "you know"): the turn detector closed on a hesitation.
         if pre.is_none() && is_filler(&tr.text) {
             rep.route = Route::Ignored;
+            return;
+        }
+        // 0b2. Requests that sit inside long sentences or need the screen: scroll to the end, a tab by
+        // name, "open X" with an X tab open, a row of a list, "close Wi-Fi" in System Settings.
+        if pre.is_none() && self.mac_intents(tr, trace, cancel, rep, started).await {
             return;
         }
         // 0c. Swipes and social actions on the video or post in view, before the fast path takes
@@ -1525,16 +1582,9 @@ impl Agent {
             self.remember(&tr.text, &steps);
             return;
         }
-        // 2. One bounded replan after a failure the planner could fix.
-        let fixable = steps.iter().any(|s| {
-            !s.outcome.ok
-                && s.outcome.error.as_ref().is_some_and(|e| {
-                    matches!(
-                        e.code,
-                        ErrorCode::NotFound | ErrorCode::Ambiguous | ErrorCode::Failed
-                    )
-                })
-        });
+        // 2. One bounded replan after a failure the planner could fix. A close, quit or hide that
+        // named its target and failed is never retried at another target (see `plan`).
+        let fixable = steps.iter().any(Self::replan_fixable);
         if fixable && !cancel.is_cancelled() {
             tracing::info!("a call failed, asking the planner for one retry");
             rep.replanned = true;
@@ -1542,6 +1592,8 @@ impl Agent {
             // screen again first, so the new plan names refs that exist.
             let mut seen = steps.clone();
             if seen.iter().any(Self::stale_ref) && !cancel.is_cancelled() {
+                // What the dead refs stood for, before the tree is read again.
+                let old = self.seen_refs(&steps);
                 let tree = self
                     .authorize_and_run(
                         vec![ToolCall::new("ui_tree", json!({}))],
@@ -1554,6 +1606,21 @@ impl Agent {
                     )
                     .await;
                 seen.extend(tree);
+                // The same thing in the new tree, by label and role: no planner round, and
+                // never the old ref again.
+                let fresh = self
+                    .px_elements(cancel, rep, Some(Duration::from_secs(5)))
+                    .await
+                    .unwrap_or_default();
+                if let Some(calls) = Self::calls_for_fresh_tree(&old, &fresh) {
+                    rep.rules.push("stale_reresolved".into());
+                    let retry = self
+                        .authorize_and_run(calls, &tr.text, false, trace, cancel, rep, started)
+                        .await;
+                    self.remember(&tr.text, &retry);
+                    self.finish_message(rep);
+                    return;
+                }
             }
             match self.plan(tr, trace, cancel, rep, &seen, false).await {
                 Ok(Some(calls)) => {
@@ -1618,9 +1685,41 @@ impl Agent {
     /// A step that failed because its element ref is gone.
     fn stale_ref(s: &PriorStep) -> bool {
         !s.outcome.ok
-            && s.outcome.error.as_ref().is_some_and(|e| {
+            && (s.outcome.error.as_ref().is_some_and(|e| {
                 e.code == ErrorCode::NotFound && e.message.contains("unknown element ref")
+            }) || Self::refused_as_stale(s))
+    }
+
+    /// The executor refused the call because the screen is not the one it was planned on
+    /// (spec 0.5.0): nothing was sent. Observing again can fix it, unless the screen is off or
+    /// locked, which only the user can fix.
+    fn refused_as_stale(s: &PriorStep) -> bool {
+        !s.outcome.ok && s.outcome.stale_reason().is_some() && !s.outcome.needs_the_user()
+    }
+
+    /// A failure one replan can fix. A call that may have reached the device (`uncertain`) is
+    /// never run again blind, and a screen that is off or locked needs the user.
+    fn replan_fixable(s: &PriorStep) -> bool {
+        !s.outcome.ok
+            && !s.outcome.is_uncertain()
+            && !s.outcome.needs_the_user()
+            && s.outcome.error.as_ref().is_some_and(|e| {
+                matches!(
+                    e.code,
+                    ErrorCode::NotFound | ErrorCode::Ambiguous | ErrorCode::Failed
+                )
             })
+    }
+
+    /// What to tell the user when a tap was refused as stale: nothing was tapped.
+    pub(crate) fn stale_note(steps: &[PriorStep]) -> Option<String> {
+        let s = steps.iter().find(|s| s.outcome.stale_reason().is_some())?;
+        Some(if s.outcome.needs_the_user() {
+            "The phone's screen is off or locked, so I did nothing. Unlock it and ask again."
+                .to_string()
+        } else {
+            "The screen changed before I could tap, so I did not tap. Please ask again.".to_string()
+        })
     }
 
     /// Ask the planner. `Ok(None)` means the report is already complete (text
@@ -1684,6 +1783,14 @@ impl Agent {
             (a, b) => a.or(b),
         };
         let screen = self.px_block(&tr.text, cancel, rep, force_screen).await;
+        // The digest replaces the `[screen]` block (same header, same elements, its own ids): with
+        // both, the planner would read the screen twice. The read above still feeds the pointer
+        // guard.
+        let screen = if self.digest.in_prompt(self.platform) {
+            None
+        } else {
+            screen
+        };
         let block = match (block, screen) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
@@ -1705,6 +1812,12 @@ impl Agent {
         } else {
             block
         };
+        // Screen digest and tool retrieval (off unless NIGHTFOLL_DIGEST says otherwise).
+        let dg = self.digest_plan(tr, cancel, rep, prior, &snap).await;
+        let block = match (block, dg.as_ref().and_then(|d| d.text.clone())) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        };
         self.set_decided(&snap);
         let ctx = {
             let mut c = self.context.lock().unwrap_or_else(|e| e.into_inner());
@@ -1716,11 +1829,14 @@ impl Agent {
         let g = trace.stage("planner");
         let res = self
             .planner
-            .plan(PlanRequest {
-                transcript: &tr.text,
-                context: &ctx,
-                prior,
-            })
+            .plan_with_tools(
+                PlanRequest {
+                    transcript: &tr.text,
+                    context: &ctx,
+                    prior,
+                },
+                dg.as_ref().and_then(|d| d.tools.as_deref()),
+            )
             .await;
         g.finish();
         match res {
@@ -1736,7 +1852,22 @@ impl Agent {
                 info.completion_tokens += out.usage.completion_tokens;
                 if out.calls.is_empty() {
                     let raw = out.reply.unwrap_or_default();
-                    let text = tone::polish(&raw, &tr.text);
+                    let evidence = format!(
+                        "{} {}",
+                        ctx.snapshot_line.as_deref().unwrap_or(""),
+                        ctx.context_block.as_deref().unwrap_or("")
+                    );
+                    let text = match tone::judge(&raw, &tr.text, &evidence) {
+                        tone::Verdict::Say(t) => t,
+                        tone::Verdict::Silent => {
+                            tracing::info!(
+                                "planner reply dropped: no question put, or not grounded"
+                            );
+                            rep.rules.push("reply_silent".into());
+                            rep.route = Route::Ignored;
+                            return Ok(None);
+                        }
+                    };
                     if text != raw.trim() {
                         tracing::info!("reply replaced: refusal or denial of a capability");
                     }
@@ -1746,6 +1877,28 @@ impl Agent {
                     return Ok(None);
                 }
                 let mut calls = out.calls;
+                if let Some(d) = &dg {
+                    for c in calls.iter_mut() {
+                        d.digest.rewrite_ref(&mut c.arguments);
+                    }
+                }
+                // A retry never closes in place of a named target that failed.
+                if guard::drop_retargeted(prior, &mut calls) > 0 {
+                    rep.rules.push("no_fallback_target".into());
+                    if calls.is_empty() {
+                        let q = prior
+                            .iter()
+                            .find_map(|s| {
+                                guard::failed_named_destructive(std::slice::from_ref(s))
+                                    .map(guard::no_fallback_message)
+                            })
+                            .unwrap_or_else(|| "Which one do you mean?".into());
+                        rep.route = Route::Reply;
+                        rep.message = q.clone();
+                        rep.reply = Some(q);
+                        return Ok(None);
+                    }
+                }
                 let filled = repair::fill_browser(&tr.text, &mut calls);
                 if filled > 0 {
                     tracing::info!(filled, "browser named in the request filled into the plan");
@@ -1802,6 +1955,58 @@ impl Agent {
             rep.reply = Some(q);
             return Vec::new();
         }
+        // "Is this command center?" asks; it never opens Control Center. A state question may read
+        // the screen and the machine, not change them.
+        if self.is_question_only() {
+            let before = calls.len();
+            calls.retain(|c| perception::is_read_tool(&c.name));
+            if calls.is_empty() && before > 0 {
+                rep.rules.push("question_not_acted".into());
+                let q = "That was a question, so I changed nothing.".to_string();
+                rep.route = Route::Reply;
+                rep.message = q.clone();
+                rep.reply = Some(q);
+                return Vec::new();
+            }
+        }
+        // A send, a submit or an enter nobody asked for in this utterance is not run, whatever
+        // draft the context holds ("Anyways." after a cancelled message pressed enter).
+        let before = calls.len();
+        let last = self.context_snapshot().last_call;
+        calls.retain(|c| {
+            !guard::is_unasked_submit(request, c)
+                && !guard::is_unasked_repeat(request, c, last.as_ref())
+                && !self.is_unasked_send_click(request, c)
+        });
+        if calls.is_empty() && before > 0 {
+            rep.rules.push("unasked_submit_or_repeat".into());
+            rep.route = Route::Ignored;
+            return Vec::new();
+        }
+        // A planner call that changes system state or sends a key or a scroll runs only when the
+        // utterance asks for that kind of effect (a remark about audio does not mute).
+        if rep.route == Route::Planner {
+            let before = calls.len();
+            calls.retain(|c| match license::unlicensed(request, c) {
+                Some(why) => {
+                    rep.refusals.push(format!(
+                        "{}: {why} (license.unlicensed)",
+                        nf_safety::describe_call(c)
+                    ));
+                    false
+                }
+                None => true,
+            });
+            if calls.is_empty() && before > 0 {
+                rep.rules.push("unlicensed_action".into());
+                rep.route = Route::Ignored;
+                return Vec::new();
+            }
+        }
+        // Dictated text keeps all its words, not the first sentence the planner typed.
+        if dictation::fix_calls(request, &mut calls) > 0 {
+            rep.rules.push("dictation_kept".into());
+        }
         self.fill_click_target(&mut calls);
         let notes = match self
             .resolve_screen_refs(&mut calls, request, trace, cancel, rep)
@@ -1831,8 +2036,26 @@ impl Agent {
         };
         repair::clean_tab_match(&mut calls);
         repair::fill_browser(request, &mut calls);
+        if appfix::fix_schemes(&mut calls) > 0 {
+            rep.rules.push("scheme_fixed".into());
+        }
+        if self.platform != Platform::Android
+            && appfix::opens_unknown(&calls, &self.fast.resolver().apps().clone())
+        {
+            self.open_unknown_as_sites(&mut calls, cancel, rep).await;
+        }
         if appfix::needs(&calls) {
             if let Some(q) = self.fix_app_names(&mut calls, cancel, rep).await {
+                rep.route = Route::Reply;
+                rep.message = q.clone();
+                rep.reply = Some(q);
+                return Vec::new();
+            }
+        }
+        // A tab named by the user is matched to the open tabs first: one clear match runs on its
+        // index, anything else is a question. A name that matched nothing never closes another tab.
+        if tabfix::needs(&calls) {
+            if let Some(q) = self.fix_tab_targets(&mut calls, cancel, rep).await {
                 rep.route = Route::Reply;
                 rep.message = q.clone();
                 rep.reply = Some(q);
@@ -1997,11 +2220,7 @@ impl Agent {
                         tool: call.name.clone(),
                         args: logged.clone(),
                         ok: Some(outcome.ok),
-                        summary: perception::logged_summary(
-                            &call.name,
-                            &outcome.summary,
-                            outcome.ok,
-                        ),
+                        summary: Self::typed_summary(&call, &outcome),
                         error_code: outcome.error.as_ref().map(|e| format!("{:?}", e.code)),
                         dry_run: outcome.dry_run(),
                         ms,
@@ -2059,6 +2278,39 @@ impl Agent {
         steps
     }
 
+    /// A name that no app answers to, with a browser running, opens as a site in this one step.
+    /// A list of people in front means the name is a person, so it stays an app call.
+    async fn open_unknown_as_sites(
+        &self,
+        calls: &mut [ToolCall],
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) {
+        if nf_screen::looks_like_list(&self.px.last_elements()) {
+            return;
+        }
+        let Some(o) = self
+            .mcp
+            .call_tool("app_list_running", json!({}), Self::call_opts(cancel, 1500))
+            .await
+            .ok()
+            .filter(|o| o.ok)
+        else {
+            return;
+        };
+        let running = context::running_names(&o);
+        let apps = self.fast.resolver().apps().clone();
+        if appfix::fix_open_names(calls, &running, &apps) > 0 {
+            rep.rules.push("app_name_matched".into());
+        }
+        if !running.iter().any(|r| nf_core_types::is_browser(r)) {
+            return;
+        }
+        if appfix::open_as_sites(calls, &running, &apps) > 0 {
+            rep.rules.push("open_as_site".into());
+        }
+    }
+
     /// Match the app names of app and window calls to the apps that run ("VS Xcode" is "Code").
     /// `Some` is the question to ask when two apps fit.
     async fn fix_app_names(
@@ -2075,7 +2327,9 @@ impl Agent {
             .filter(|o| o.ok)?;
         let running = context::running_names(&o);
         let apps = self.fast.resolver().apps().clone();
-        match appfix::fix_calls(calls, &running, &apps) {
+        let front = self.context_snapshot().frontmost_app;
+        let browser = running.iter().any(|r| nf_core_types::is_browser(r));
+        match appfix::fix_calls(calls, &running, &apps, browser, front.as_deref()) {
             Ok(n) => {
                 if n > 0 {
                     rep.rules.push("app_name_fixed".into());
@@ -2084,6 +2338,44 @@ impl Agent {
             }
             Err(q) => Some(q),
         }
+    }
+
+    /// Resolve the tab names of `calls` against the tabs of their browser. `Some`: the question
+    /// to ask instead (two tabs fit, or none does).
+    async fn fix_tab_targets(
+        &self,
+        calls: &mut [ToolCall],
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<String> {
+        let front = self.context_snapshot().frontmost_app;
+        for call in calls.iter_mut() {
+            if !tabfix::names_a_tab(call) {
+                continue;
+            }
+            let Some(browser) = tabfix::browser_of(call)
+                .map(str::to_string)
+                .or_else(|| front.clone().filter(|f| context::browser(f)))
+            else {
+                continue;
+            };
+            let Some(tabs) = self.tabs_of(&browser, cancel).await else {
+                continue;
+            };
+            match tabfix::resolve_call(call, &tabs) {
+                Ok(true) => rep.rules.push("tab_name_resolved".into()),
+                Ok(false) => {}
+                Err(q) => {
+                    rep.refusals.push(format!(
+                        "{}: no tab fits the name (tab.no_fallback)",
+                        nf_safety::describe_call(call)
+                    ));
+                    return Some(q);
+                }
+            }
+        }
+        tabfix::order_closes(calls);
+        None
     }
 
     /// The destructive-action guard: quit, hide and close calls run only when the request says
@@ -2394,6 +2686,20 @@ impl Agent {
         }
     }
 
+    /// The summary of a call for the report. A `ui_type` the executor says changed nothing is
+    /// reported as that: "Typed 16 characters" while the box stayed empty was the 13:32 demo.
+    fn typed_summary(call: &ToolCall, outcome: &nf_core_types::ToolOutcome) -> String {
+        let base = perception::logged_summary(&call.name, &outcome.summary, outcome.ok);
+        let unchanged = outcome.ok
+            && call.name == "ui_type"
+            && outcome.data.get("value_changed").and_then(Value::as_bool) == Some(false);
+        if unchanged {
+            format!("{base} The text box did not change, so the text may not have gone in.")
+        } else {
+            base
+        }
+    }
+
     fn finish_message(&self, rep: &mut RequestReport) {
         if rep.route == Route::Cancelled || rep.route == Route::Error && !rep.message.is_empty() {
             return;
@@ -2487,6 +2793,26 @@ mod tests {
         let s = shot((0.0, 0.0), (0.0, 0.0), 0.5, (100.0, 50.0));
         assert_eq!(s.to_screen(p(500.0, 200.0)), (350.0, 150.0));
         assert_eq!(s.region(), None);
+    }
+
+    #[test]
+    fn a_typed_text_the_box_did_not_take_is_reported_as_that() {
+        let call = ToolCall::new("ui_type", json!({"text": "hello"}));
+        let mut o = ToolOutcome::success("Typed 5 characters.");
+        assert_eq!(Agent::typed_summary(&call, &o), "Typed 5 characters.");
+        o.data.insert("value_changed".into(), json!(false));
+        let s = Agent::typed_summary(&call, &o);
+        assert!(
+            s.starts_with("Typed 5 characters.") && s.contains("did not change"),
+            "{s}"
+        );
+        o.data.insert("value_changed".into(), json!(true));
+        assert_eq!(Agent::typed_summary(&call, &o), "Typed 5 characters.");
+        // other tools are never annotated
+        let key = ToolCall::new("ui_key", json!({"chord": "enter"}));
+        let mut k = ToolOutcome::success("Pressed enter.");
+        k.data.insert("value_changed".into(), json!(false));
+        assert_eq!(Agent::typed_summary(&key, &k), "Pressed enter.");
     }
 
     #[test]

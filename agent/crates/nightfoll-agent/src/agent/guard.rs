@@ -113,6 +113,84 @@ pub(crate) fn is_unasked_move(request: &str, call: &ToolCall) -> bool {
             .any(|w| MOVE_WORDS.contains(&w.as_str()))
 }
 
+/// Words of a request that may end in a submit: a message sent, a form confirmed, a search run.
+const SUBMIT_WORDS: &[&str] = &[
+    "send", "sent", "submit", "enter", "return", "post", "reply", "search", "find", "google",
+    "look", "type", "write", "say", "tell", "text", "message", "dm", "ask", "confirm", "accept",
+    "apply", "run", "save", "login", "log", "sign", "play", "open", "press", "hit", "go", "visit",
+    "navigate", "share", "commit", "yes", "continue", "done",
+];
+
+/// A key press that submits (`enter`, `return`, `cmd+enter`) when the request has no word that
+/// asks for a send or a submit. The 13:32 demo pressed enter on the cancelled message after
+/// "Anyways." because a draft was in the context: only the current utterance may send.
+pub(crate) fn is_unasked_submit(request: &str, call: &ToolCall) -> bool {
+    if call.name != "ui_key" {
+        return false;
+    }
+    let chord = call
+        .arguments
+        .get("chord")
+        .or_else(|| call.arguments.get("key"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+    let last = chord.rsplit(['+', '-', ' ']).next().unwrap_or("");
+    matches!(last, "enter" | "return") && {
+        // Any verb of a request ("send it", "confirm", "close the dialog") may need the enter.
+        !nf_chains::gate::has_verb(request)
+            && !words(request)
+                .iter()
+                .any(|x| SUBMIT_WORDS.contains(&x.as_str()))
+    }
+}
+
+/// Whether the request asks for something to be sent or posted.
+pub(crate) fn asks_to_send(request: &str) -> bool {
+    // Stems, so "sending", "sends", "messages" and "posting" count.
+    const SEND: &[&str] = &[
+        "send", "sent", "submit", "post", "repl", "tweet", "share", "publish", "deliver", "text",
+        "messag", "enter", "return", "forward", "email", "mail",
+    ];
+    words(request)
+        .iter()
+        .any(|w| w == "dm" || SEND.iter().any(|s| w.starts_with(s)))
+}
+
+/// Whether the label is that of a button that sends what was typed.
+pub(crate) fn is_send_label(label: &str) -> bool {
+    matches!(
+        label
+            .split(" | ")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_lowercase()
+            .as_str(),
+        "send" | "submit" | "post" | "send message" | "reply" | "tweet" | "publish" | "send now"
+    )
+}
+
+/// A call identical to the one that just ran, for an utterance with no verb and no word that asks
+/// for a repeat ("again", "one more"): a remark after an undo pressed the undo key again, five
+/// times, in the 13:32 demo. A repeat needs a repeat word or a command of its own.
+pub(crate) fn is_unasked_repeat(
+    request: &str,
+    call: &ToolCall,
+    last: Option<&nf_core_types::LastCall>,
+) -> bool {
+    const REPEAT: &[&str] = &[
+        "again", "more", "same", "another", "twice", "repeat", "also", "keep", "continue", "too",
+        "once", "thrice", "times",
+    ];
+    let Some(last) = last else { return false };
+    last.age_s <= 60
+        && last.call.name == call.name
+        && last.call.arguments == call.arguments
+        && !nf_chains::gate::has_verb(request)
+        && !words(request).iter().any(|w| REPEAT.contains(&w.as_str()))
+}
+
 /// An utterance longer than this many words is a ramble: a destructive verb counts only in its
 /// last [`TAIL_WORDS`] words.
 pub(super) const LONG_UTTERANCE: usize = 24;
@@ -272,6 +350,66 @@ pub(crate) fn check(request: &str, call: &ToolCall, apps: &AppIndex) -> Guard {
     Guard::Allow
 }
 
+/// Arguments that name the target of a destructive call.
+const NAMING_ARGS: &[&str] = &["match", "title", "app", "name"];
+
+/// The name a destructive call aims at, if it names one.
+fn named_target(call: &ToolCall) -> Option<&str> {
+    NAMING_ARGS.iter().find_map(|k| {
+        call.arguments
+            .get(*k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    })
+}
+
+/// A destructive call that named its target and failed. Whatever the name meant, nothing else
+/// may be closed in its place: a retry at an index, at "the first one" or at "the current" tab
+/// acts on something the user never named (demo 15:01: "close the tab named New Tab" found no
+/// such tab, then the replan closed tab 1, a music tab).
+pub(crate) fn failed_named_destructive(
+    steps: &[nf_planner::PriorStep],
+) -> Option<&nf_planner::PriorStep> {
+    steps
+        .iter()
+        .find(|s| !s.outcome.ok && kind(&s.call).is_some() && named_target(&s.call).is_some())
+}
+
+/// Remove from a retry plan every destructive call of a tool whose named call already failed in
+/// this request. Returns how many were removed.
+pub(crate) fn drop_retargeted(prior: &[nf_planner::PriorStep], calls: &mut Vec<ToolCall>) -> usize {
+    let failed: Vec<&str> = prior
+        .iter()
+        .filter(|s| !s.outcome.ok && kind(&s.call).is_some() && named_target(&s.call).is_some())
+        .map(|s| s.call.name.as_str())
+        .collect();
+    if failed.is_empty() {
+        return 0;
+    }
+    let before = calls.len();
+    calls.retain(|c| !(kind(c).is_some() && failed.contains(&c.name.as_str())));
+    before - calls.len()
+}
+
+/// What to tell the user when a named destructive call failed and nothing was retried: what
+/// failed, and that nothing else was touched.
+pub(crate) fn no_fallback_message(step: &nf_planner::PriorStep) -> String {
+    let what = match step.call.name.as_str() {
+        "browser_tab_close" => "close that tab",
+        "app_quit" => "quit that app",
+        "app_hide" => "hide that app",
+        "window_close" => "close that window",
+        "dock_remove" => "remove that from the Dock",
+        _ => "do that",
+    };
+    let name = named_target(&step.call).unwrap_or("it");
+    format!(
+        "I could not {what} (\"{name}\"): {} I did not touch anything else. Which one do you mean?",
+        step.outcome.summary.trim_end_matches('.').to_string() + "."
+    )
+}
+
 /// The host app the call would quit, hide or close a window of, if it is one of `host_apps`
 /// (the apps the agent runs inside).
 pub(crate) fn hits_host(call: &ToolCall, host_apps: &[String], apps: &AppIndex) -> Option<String> {
@@ -379,6 +517,47 @@ mod tests {
         assert!(ok(ask, &quit("WhatsApp")));
         // A short request is read whole.
         assert!(ok("close WhatsApp", &quit("WhatsApp")));
+    }
+
+    fn failed(call: ToolCall) -> nf_planner::PriorStep {
+        nf_planner::PriorStep {
+            call,
+            outcome: nf_core_types::ToolOutcome::failure(
+                nf_core_types::ErrorCode::NotFound,
+                "no tab matches 'new tab'",
+            ),
+        }
+    }
+
+    #[test]
+    fn a_named_close_that_failed_is_never_retried_at_another_target() {
+        let prior = vec![failed(ToolCall::new(
+            "browser_tab_close",
+            json!({"match": "new tab"}),
+        ))];
+        assert!(failed_named_destructive(&prior).is_some());
+        let mut retry = vec![
+            ToolCall::new("browser_tab_close", json!({"index": 1})),
+            ToolCall::new("browser_tab_close", json!({})),
+            ToolCall::new("app_open", json!({"app": "Notes"})),
+        ];
+        assert_eq!(drop_retargeted(&prior, &mut retry), 2);
+        assert_eq!(retry.len(), 1);
+        let msg = no_fallback_message(&prior[0]);
+        assert!(
+            msg.contains("new tab") && msg.contains("did not touch anything else"),
+            "{msg}"
+        );
+        // Other destructive tools and other apps follow the same rule.
+        let q = vec![failed(quit("Zaptalk"))];
+        let mut retry = vec![quit("Terminal"), ToolCall::new("window_close", json!({}))];
+        assert_eq!(drop_retargeted(&q, &mut retry), 1);
+        assert_eq!(retry[0].name, "window_close");
+        // A failed call that named nothing, or a safe tool, does not block a retry.
+        let plain = vec![failed(ToolCall::new("browser_tab_close", json!({})))];
+        assert!(failed_named_destructive(&plain).is_none());
+        let safe = vec![failed(ToolCall::new("app_open", json!({"app": "Reddit"})))];
+        assert!(failed_named_destructive(&safe).is_none());
     }
 
     #[test]

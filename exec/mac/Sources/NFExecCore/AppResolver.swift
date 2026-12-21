@@ -221,13 +221,18 @@ enum AppResolver {
             if an == nn { return 0.99 }
         }
         let qt = qn.split(separator: " ").map(String.init), nt = nn.split(separator: " ").map(String.init)
+        // One or two letters name nothing by prefix: a bare "X" is not Xcode (2026-12-21 demo). Only an
+        // exact name, bundle id or alias above finds an app by so short a query.
+        if qs.count < 3 { return 0 }
         if ns.hasPrefix(qs) { return 0.86 + 0.12 * Double(qs.count) / Double(ns.count) }
         if qt.allSatisfy({ t in nt.contains { $0.hasPrefix(t) } }) {
             return 0.78 + 0.1 * Double(qs.count) / Double(ns.count)
         }
         if qs.count >= 4, ns.contains(qs) { return 0.72 + 0.1 * Double(qs.count) / Double(ns.count) }
         if SoundKey.near(q, candidate.name) { return 0.8 }
-        let jw = max(Fuzzy.jaroWinkler(qs, ns), nt.map { Fuzzy.jaroWinkler(qs, $0) }.max() ?? 0)
+        // One spoken word may near-match one word of a longer name ("Photoshp" to "Adobe Photoshop"), but a
+        // two-word name never matches one word of another ("Control Center" is not "Mission Control").
+        let jw = max(Fuzzy.jaroWinkler(qs, ns), qt.count == 1 ? (nt.map { Fuzzy.jaroWinkler(qs, $0) }.max() ?? 0) : 0)
         if jw >= 0.88 { return 0.5 + 0.2 * jw }
         return 0
     }

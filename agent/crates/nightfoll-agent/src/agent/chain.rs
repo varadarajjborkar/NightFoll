@@ -94,6 +94,11 @@ fn lead_verb(piece: &str) -> Option<String> {
             i += 1;
             continue;
         }
+        // "this time please close ...", "one more time, close ...": a lead-in, not a step.
+        if matches!(w, "this" | "next" | "one") && ws.get(i + 1).is_some_and(|n| n == "time") {
+            i += 2;
+            continue;
+        }
         if COMMAND_VERBS.contains(&w)
             && !(LEAD.contains(&w) && i + 1 < ws.len() && is_lead_chain(&ws[i + 1..]))
         {
@@ -360,6 +365,32 @@ impl Agent {
     /// Run one request end to end. A request that holds several clear steps runs them one after
     /// the other, each on fresh state, and stops at the first that did not go through.
     pub async fn handle(&self, tr: Transcript) -> RequestReport {
+        // "send this, no wait, don't send, first switch to chat": what was taken back never runs,
+        // on any route, chain or not. Only the clauses after the last retraction go on.
+        let mut cancel_rule = None;
+        let tr = match nf_chains::cancel::resolve(&tr.text) {
+            nf_chains::cancel::Resolved::Unchanged => tr,
+            nf_chains::cancel::Resolved::Run(text) => {
+                cancel_rule = Some(format!("{}:kept `{text}`", nf_chains::cancel::RULE));
+                Transcript { text, ..tr }
+            }
+            nf_chains::cancel::Resolved::Nothing => {
+                let mut rep = RequestReport::new(Trace::new().id().to_string(), tr.text.clone());
+                rep.rules
+                    .push(format!("{}:nothing left", nf_chains::cancel::RULE));
+                rep.route = Route::Ignored;
+                rep.message = "Cancelled, so I did nothing.".into();
+                return rep;
+            }
+        };
+        let mut rep = self.handle_text(tr).await;
+        if let Some(r) = cancel_rule {
+            rep.rules.insert(0, r);
+        }
+        rep
+    }
+
+    async fn handle_text(&self, tr: Transcript) -> RequestReport {
         // "Could you please try again?" means the request before it.
         let mut tr = tr;
         if is_retry(&tr.text) {
@@ -385,7 +416,22 @@ impl Agent {
     /// The steps of the request when it is a chain the fast path and the skills do not take whole.
     fn chain_of(&self, tr: &Transcript) -> Option<Vec<String>> {
         let apps = self.fast.resolver().apps().clone();
-        let steps = split_chain(&tr.text, &apps).filter(|s| needs_screen_state(s))?;
+        let ctx = self.context_snapshot();
+        // A chain also splits when a step depends on what was done before it ("undo", "again",
+        // "reopen the tab") and the others do not: the planner would plan it from the wrong state.
+        let mixed = |s: &[String]| {
+            let history_bound = |x: &String| match self.fast.decide(x, &ctx) {
+                Decision::Match(m) => m.rules.iter().any(|r| {
+                    r.starts_with("key.undo")
+                        || r.starts_with("key.redo")
+                        || r.starts_with("key.reopen")
+                        || r.starts_with("repeat.")
+                }),
+                Decision::Defer(_) => false,
+            };
+            s.iter().any(history_bound) && !s.iter().all(history_bound)
+        };
+        let steps = split_chain(&tr.text, &apps).filter(|s| needs_screen_state(s) || mixed(s))?;
         if matches!(
             self.fast.decide(&tr.text, &self.context_snapshot()),
             Decision::Match(_)

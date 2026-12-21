@@ -144,6 +144,18 @@ enum UITree {
     }
 }
 
+/// The unit of a scroll amount, written down once: a magnitude under 50 is lines (40 pixels each),
+/// 50 or more is pixels (the tool contract). Results always report pixels and say which unit was asked.
+enum ScrollUnits {
+    static let linePixels = 40
+    static func pixels(_ n: Int) -> Int { abs(n) < 50 ? n * linePixels : n }
+    static func describe(_ dx: Int, _ dy: Int) -> String {
+        var parts: [String] = []
+        for (axis, v) in [("dx", dx), ("dy", dy)] where v != 0 && abs(v) < 50 { parts.append("\(axis) \(v) is lines at \(linePixels) pixels each") }
+        return parts.joined(separator: ", ")
+    }
+}
+
 extension ToolRegistry {
     func registerUI() {
         register("ui_tree") { args in
@@ -161,6 +173,8 @@ extension ToolRegistry {
                 usleep(350_000)
                 win = AX.focusedWindow(of: front.processIdentifier) ?? win
             }
+            // the probe comes first: a screen that changes during the walk is then caught at action time
+            let probe = StateBook.shared.probe()
             ElementStore.shared.reset()
             var built = UITree.build(root: win, maxDepth: maxDepth, maxNodes: maxNodes)
             // Other toolkits (Firefox) answer to the older switch when the tree stayed nearly empty.
@@ -174,9 +188,12 @@ extension ToolRegistry {
             }
             let appName = front.localizedName ?? "?"
             let title = AX.string(win, kAXTitleAttribute) ?? ""
+            let stateID = StateBook.shared.observe(kind: "tree", probe: probe)
+            StateBook.shared.bindRefs(stateID)
             return ToolOutput("\(built.count) elements in \(appName)\(title.isEmpty ? "" : ": \(title)").",
                               ["app": .string(appName), "window": .string(title), "nodes": .int(built.count),
-                               "truncated": .bool(built.truncated), "tree": .string(built.text)])
+                               "truncated": .bool(built.truncated), "tree": .string(built.text),
+                               "state_id": .string(stateID)])
         }
 
         register("ui_click") { args in
@@ -223,10 +240,11 @@ extension ToolRegistry {
                 }
                 guard let f = frame, f.width > 0 else { throw ToolFailure(.failed, "element \(ref) is not on screen") }
                 let p = CGPoint(x: f.midX, y: f.midY)
-                let report = try Mouse.click(at: p, button: button, count: count, flags: flags, holdMs: holdMs)
+                let (report, check) = try await ActionVerify.click(at: p, button: button, count: count, flags: flags, holdMs: holdMs)
                 var data: [String: Value] = ["ref": .string(ref), "route": .string("cgevent"), "x": .int(Int(p.x)), "y": .int(Int(p.y))]
                 data.merge(report.fields) { _, new in new }
-                return ToolOutput("Clicked \(ref) at \(Int(p.x)),\(Int(p.y)).", data)
+                if let check { data.merge(ActionVerify.fields(check)) { _, new in new } }
+                return ToolOutput("Clicked \(ref) at \(Int(p.x)),\(Int(p.y)).\(ActionVerify.sentence(check))", data)
             }
             guard let target = try PointerTarget.resolve(args, label: "click")?.point else {
                 throw ToolFailure(.failed, "ui_click needs a ref or both x and y")
@@ -247,10 +265,11 @@ extension ToolRegistry {
                     return ToolOutput("Clicked at \(Int(at.x)),\(Int(at.y)) (\(role)).", data)
                 }
             }
-            let report = try Mouse.click(at: at, button: button, count: count, flags: flags, holdMs: holdMs)
+            let (report, check) = try await ActionVerify.click(at: at, button: button, count: count, flags: flags, holdMs: holdMs)
             data["route"] = .string("cgevent")
             data.merge(report.fields) { _, new in new }
-            return ToolOutput("Clicked at \(Int(at.x)),\(Int(at.y)).", data)
+            if let check { data.merge(ActionVerify.fields(check)) { _, new in new } }
+            return ToolOutput("Clicked at \(Int(at.x)),\(Int(at.y)).\(ActionVerify.sentence(check))", data)
         }
 
         register("ui_move") { args in
@@ -301,8 +320,10 @@ extension ToolRegistry {
                 usleep(40_000)
             }
             try SecureField.guardTyping(element: nil, allowed: args.allowSecure)
-            try Keyboard.type(text)
-            return ToolOutput("Typed \(text.count) characters.", ["characters": .int(text.count)])
+            let changed = try await ActionVerify.type { try Keyboard.type(text) }
+            var data: [String: Value] = ["characters": .int(text.count)]
+            if let changed { data["value_changed"] = .bool(changed) }
+            return ToolOutput("Typed \(text.count) characters.", data)
         }
 
         register("ui_key") { args in
@@ -316,8 +337,8 @@ extension ToolRegistry {
         }
 
         register("ui_scroll") { args in
-            func pixels(_ n: Int) -> Int { abs(n) < 50 ? n * 40 : n }
-            let dx = pixels(args.int("dx") ?? 0), dy = pixels(args.int("dy") ?? 0)
+            let asked = (args.int("dx") ?? 0, args.int("dy") ?? 0)
+            let dx = ScrollUnits.pixels(asked.0), dy = ScrollUnits.pixels(asked.1)
             guard dx != 0 || dy != 0 else { throw ToolFailure(.failed, "ui_scroll needs a non-zero dx or dy") }
             // ref wins over x and y; a lone x or y is an error.
             let target = try PointerTarget.resolve(args, label: "scroll")
@@ -331,10 +352,12 @@ extension ToolRegistry {
                 at = CGPoint(x: f.midX, y: f.midY)
                 inApp = " in \(w.app.name)"
             }
-            let report = try Mouse.scroll(dx: dx, dy: dy, at: at)
-            var data: [String: Value] = ["dx": .int(dx), "dy": .int(dy)]
+            let (report, outcome) = try await ActionVerify.scroll(dx: dx, dy: dy, at: at)
+            var data: [String: Value] = ["dx": .int(dx), "dy": .int(dy), "unit": .string("pixels")]
             data.merge(report.fields) { _, new in new }
-            return ToolOutput("Scrolled by \(dx),\(dy) pixels\(at.map { " at \(Int($0.x)),\(Int($0.y))" } ?? "")\(inApp).", data)
+            data.merge(ActionVerify.fields(outcome)) { _, new in new }
+            let said = ScrollUnits.describe(asked.0, asked.1)
+            return ToolOutput("Scrolled by \(dx),\(dy) pixels\(said.isEmpty ? "" : " (\(said))")\(at.map { " at \(Int($0.x)),\(Int($0.y))" } ?? "")\(inApp).\(ActionVerify.sentence(outcome))", data)
         }
 
         register("screen_capture") { args in
@@ -343,14 +366,17 @@ extension ToolRegistry {
             guard CGPreflightScreenCaptureAccess() else {
                 throw ToolFailure.denied(.screenRecording, "screen capture needs Screen Recording permission")
             }
+            let probe = StateBook.shared.probe()
             let shot = try await ScreenGrab.capture(window: target == "window", maxSide: maxSide)
+            let stateID = StateBook.shared.observe(kind: "screen", probe: probe)
             return ToolOutput("Captured the \(shot.kind) (\(shot.pixelWidth)x\(shot.pixelHeight) px).",
                               ["kind": .string(shot.kind), "image_width": .int(shot.pixelWidth), "image_height": .int(shot.pixelHeight),
                                "region": .object(["x": .double(shot.region.minX), "y": .double(shot.region.minY),
                                                   "width": .double(shot.region.width), "height": .double(shot.region.height)]),
                                "scale": .double(shot.scale), "app": .string(shot.app),
                                "origin_x": .double(shot.region.minX), "origin_y": .double(shot.region.minY),
-                               "screen_per_pixel": .double(shot.scale > 0 ? 1.0 / shot.scale : 1.0)],
+                               "screen_per_pixel": .double(shot.scale > 0 ? 1.0 / shot.scale : 1.0),
+                               "state_id": .string(stateID)],
                               images: [ToolImage(data: shot.jpeg, mimeType: "image/jpeg")])
         }
     }

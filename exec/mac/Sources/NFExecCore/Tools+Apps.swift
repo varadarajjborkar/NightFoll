@@ -56,6 +56,13 @@ extension ToolRegistry {
                 }
                 return ToolOutput("Opened the Trash.", ["path": .string(trash.path)])
             }
+            // Control Center is a panel behind a menu bar icon, not an app: "open Control Center" once fuzzy
+            // matched "Mission Control" (live demo 2026-12-21).
+            if ExtrasCatalog.isControlCenterName(q) {
+                if args.dry { return args.wouldDo("open Control Center") }
+                _ = try await ControlCenterPanel.open()
+                return ToolOutput("Opened Control Center.", ["open": .bool(true)])
+            }
             let app = try AppResolver.resolve(q)
             let wasRunning = AppResolver.runningApp(app) != nil
             guard let url = app.url else { throw ToolFailure(.failed, "no bundle URL for \(app.name)") }
@@ -84,11 +91,19 @@ extension ToolRegistry {
             if args.dry { return args.wouldDo("\(force ? "force quit" : "quit") \(app.name)", ["app": appValue(app)]) }
             let ok = force ? run.forceTerminate() : run.terminate()
             if !ok { throw ToolFailure(.failed, "\(app.name) did not accept the quit request") }
-            for _ in 0..<40 {
+            for n in 0..<40 {
                 if !AppResolver.alive(run.processIdentifier) { return ToolOutput("Quit \(app.name).", ["app": appValue(app), "quit": .bool(true)]) }
+                // A dialog that blocks the quit shows within a second: no need to wait four.
+                if n == 8, AppDialog.read(pid: run.processIdentifier) != nil { break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            return ToolOutput("Asked \(app.name) to quit; it is still open, probably waiting on a dialog.",
+            // Say what it is waiting on (read only; nothing is pressed).
+            if let d = AppDialog.read(pid: run.processIdentifier) {
+                return ToolOutput("Asked \(app.name) to quit; it is still open and shows \(d.sentence).",
+                                  ["app": appValue(app), "quit": .bool(false),
+                                   "dialog": .object(["title": .string(d.title), "text": .strings(d.texts), "buttons": .strings(d.buttons)])])
+            }
+            return ToolOutput("Asked \(app.name) to quit; it is still open\(AXIsProcessTrusted() ? ", and no dialog is showing in its windows (it may be saving or have refused)" : ", probably waiting on a dialog I cannot read without Accessibility permission").",
                               ["app": appValue(app), "quit": .bool(false)])
         }
 

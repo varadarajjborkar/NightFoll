@@ -115,6 +115,14 @@ impl AppIndex {
         self.installed.len()
     }
 
+    /// The display names of the installed apps, as scanned (no aliases).
+    pub fn installed_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.installed.values().cloned().collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     /// Names that contain the word "and", for the compound splitter.
     pub fn names_with_and(&self) -> &[String] {
         &self.with_and

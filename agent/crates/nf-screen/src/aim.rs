@@ -120,6 +120,19 @@ fn lower(w: &str) -> String {
 /// ("Uh could you please click on uh command centre?" gives "command centre"). Case and
 /// spelling are kept for the grounder. `None` when nothing names a thing ("click it", "ok").
 pub fn describe(request: &str) -> Option<String> {
+    // Only the clause with the pointing verb names the thing; a negated one names nothing.
+    let scoped;
+    let request = match crate::scope::scope(request) {
+        crate::scope::Scope::Clause(s) => {
+            scoped = s.text;
+            scoped.as_str()
+        }
+        crate::scope::Scope::Negated => return None,
+        crate::scope::Scope::Whole => {
+            scoped = crate::scope::lead_request(request);
+            scoped.as_str()
+        }
+    };
     let mut words: Vec<&str> = request.split_whitespace().collect();
     // openers and politeness
     let mut i = 0;
@@ -202,6 +215,22 @@ pub fn describe(request: &str) -> Option<String> {
     let text =
         text.trim_matches(|c: char| c == ',' || c == '.' || c == '?' || c == '!' || c == ' ');
     (!is_vague(text)).then(|| text.to_string())
+}
+
+/// True when `desc` says only what kind of control it is ("the chat button", "a tab"), not which.
+pub fn names_only_a_kind(desc: &str) -> bool {
+    let mut any = false;
+    for w in desc.split_whitespace() {
+        let l = lower(w);
+        if l.is_empty() || matches!(l.as_str(), "the" | "a" | "an" | "that" | "this") {
+            continue;
+        }
+        if !KIND.contains(&l.as_str()) {
+            return false;
+        }
+        any = true;
+    }
+    any
 }
 
 /// What a scroll request names as the area to scroll: the words after "in", "on", "over" or

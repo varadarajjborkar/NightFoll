@@ -8,6 +8,7 @@ extension ToolRegistry {
         registerMenus()
         registerDock()
         registerWindows()
+        registerWindowLayout()
         registerBrowser()
         registerMisc()
         registerUI()

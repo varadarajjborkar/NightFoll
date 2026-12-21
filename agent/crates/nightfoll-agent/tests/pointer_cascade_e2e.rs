@@ -145,8 +145,9 @@ async fn an_unsure_point_on_the_planner_ref_route_goes_through_the_cascade() {
     let r = say(&a, "click the Docs link").await;
     assert_eq!(r.route, Route::Reply, "{}", r.render());
     assert!(clicks(&m).is_empty());
-    // the first pass and the three crops of the vote, then a question that names the spot
-    assert_eq!(g.requests().len(), 4);
+    // the first pass and two crops of the vote (the third could not change it: the crops gave no
+    // point, so three of four can no longer agree), then a question that names the spot
+    assert_eq!(g.requests().len(), 3);
     assert!(
         r.message.to_lowercase().contains("do you mean"),
         "{}",
@@ -180,7 +181,7 @@ async fn a_planner_guess_of_coordinates_reaches_the_cascade_too() {
     // never at the guess: the guess became a description and the cascade took it from there
     assert_eq!(r.route, Route::Reply, "{}", r.render());
     assert!(clicks(&m).is_empty());
-    assert_eq!(g.requests().len(), 4);
+    assert_eq!(g.requests().len(), 3);
     assert!(
         r.message.to_lowercase().contains("do you mean"),
         "{}",

@@ -235,7 +235,7 @@ fn a_reason_after_a_window_move_does_not_hide_the_command() {
     )
     .expect("deferred");
     let names: Vec<&str> = calls.iter().map(|c| c.0.as_str()).collect();
-    assert_eq!(names, ["app_focus", "ui_key"], "{calls:?}");
-    assert_eq!(calls[0].1["app"], "terminal");
-    assert_eq!(calls[1].1["chord"], "ctrl+fn+right");
+    assert_eq!(names, ["window_arrange"], "{calls:?}");
+    assert_eq!(calls[0].1["windows"][0]["app"], "terminal");
+    assert_eq!(calls[0].1["position"], "right");
 }

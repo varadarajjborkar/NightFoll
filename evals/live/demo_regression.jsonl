@@ -58,7 +58,7 @@
 {"source": "demo3", "text": "Okay, now please uh minimize the window which i is on right now.", "expect": ["window_minimize"], "args": {}}
 {"source": "demo3", "text": "Could you minimize VS Xcode?", "expect": ["window_minimize"], "args": {}}
 {"source": "demo3", "text": "Could you please maximize the um uh VS Xcode that we had minimized earlier?", "expect": ["window_maximize", "app_focus"], "args": {}}
-{"source": "demo3", "text": "Um okay uh could you just shift the terminal towards the right side because I can't see the main window.", "expect": ["app_focus", "ui_key"], "args": {}}
+{"source": "demo3", "text": "Um okay uh could you just shift the terminal towards the right side because I can't see the main window.", "expect": ["window_arrange"], "args": {}}
 {"source": "demo3", "text": "Could you scroll for me?", "expect": ["ui_scroll"], "args": {"dy": 600}}
 {"source": "demo3", "text": "Yo none of your actions were registered. Could you please scroll it?", "expect": ["ui_scroll"], "args": {"dy": 600}}
 {"source": "demo3", "text": "Okay, that was reels. Anyways, could you scroll the reels for me?", "expect": ["ui_scroll"], "args": {"dy": 600}}
@@ -125,7 +125,7 @@
 {"source": "demo8", "text": "Open the notification centre.", "expect": ["menubar_click"], "args": {"item": "clock"}}
 {"source": "demo8", "text": "Could you show me the notifications panel?", "expect": ["menubar_click"], "args": {"item": "clock"}}
 {"source": "demo8", "text": "Close the notification center.", "expect": ["ui_key"], "args": {"chord": "esc"}}
-{"source": "demo8", "text": "Could you move the terminal to the left side because I cannot see the editor?", "expect": ["app_focus", "ui_key"], "args": {}}
-{"source": "demo8", "text": "Um please push Safari towards the right side so that I can see the terminal.", "expect": ["app_focus", "ui_key"], "args": {}}
+{"source": "demo8", "text": "Could you move the terminal to the left side because I cannot see the editor?", "expect": ["window_arrange"], "args": {}}
+{"source": "demo8", "text": "Um please push Safari towards the right side so that I can see the terminal.", "expect": ["window_arrange"], "args": {}}
 {"source": "demo8", "text": "You didn't open Chrome.", "expect": ["app_open", "app_focus"], "args": {}}
 {"source": "demo8", "text": "Uh in the chat add that I am running late.", "expect": ["ui_type"], "args": {"text": "(17 characters)"}}

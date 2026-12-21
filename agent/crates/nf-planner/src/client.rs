@@ -106,6 +106,7 @@ pub struct ChatClient {
     api_key: Option<String>,
     timeout: Duration,
     soft_timeout: Duration,
+    connect_timeout: Duration,
     health_timeout: Duration,
     retries: u32,
     backoff: Duration,
@@ -141,6 +142,7 @@ impl ChatClient {
             api_key,
             timeout,
             soft_timeout: Duration::from_millis(cfg.host.soft_timeout_ms),
+            connect_timeout: Duration::from_millis(cfg.host.connect_timeout_ms),
             health_timeout: Duration::from_millis(cfg.host.health_timeout_ms),
             retries: cfg.host.retries,
             backoff: Duration::from_millis(cfg.host.retry_backoff_ms),
@@ -247,7 +249,12 @@ impl ChatClient {
     }
 
     fn map_err(&self, e: reqwest::Error, limit: Duration) -> PlannerError {
-        if e.is_timeout() {
+        if e.is_timeout() && e.is_connect() {
+            PlannerError::ConnectTimeout {
+                url: self.base_url.clone(),
+                after: self.connect_timeout,
+            }
+        } else if e.is_timeout() {
             PlannerError::Timeout(limit)
         } else {
             PlannerError::Connect {
@@ -291,7 +298,7 @@ impl ChatClient {
                     tracing::warn!(?limit, "model request timed out, sending it once more");
                     attempt += 1;
                 }
-                Err(e) if attempt < self.retries && is_retryable(&e) => {
+                Err(e) if attempt < self.retries.min(max_retries(&e)) && is_retryable(&e) => {
                     let delay = self
                         .backoff
                         .saturating_mul(1 << attempt.min(6))
@@ -360,9 +367,18 @@ impl ChatClient {
     }
 }
 
+/// A host that did not accept the connection within its timeout gets one more try, not the
+/// whole retry budget: the demo of 2026-12-21 lost 6 s to two silent connect timeouts.
+fn max_retries(e: &PlannerError) -> u32 {
+    match e {
+        PlannerError::ConnectTimeout { .. } => 1,
+        _ => u32::MAX,
+    }
+}
+
 fn is_retryable(e: &PlannerError) -> bool {
     match e {
-        PlannerError::Connect { .. } => true,
+        PlannerError::Connect { .. } | PlannerError::ConnectTimeout { .. } => true,
         PlannerError::Http { status, .. } => *status == 429 || (500..600).contains(status),
         _ => false,
     }
@@ -433,6 +449,33 @@ pub(crate) fn parse_full_response(v: &Value) -> Result<ChatResult, PlannerError>
             })
             .unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod connect_tests {
+    use super::*;
+
+    #[test]
+    fn a_connect_timeout_is_named_and_gets_one_retry() {
+        let e = PlannerError::ConnectTimeout {
+            url: "http://192.168.1.20:8081/v1".into(),
+            after: Duration::from_secs(3),
+        };
+        let m = e.to_string();
+        assert!(
+            m.contains("could not connect") && m.contains("8081") && m.contains("3s"),
+            "{m}"
+        );
+        assert!(!m.contains("planner"), "{m}");
+        assert_eq!(max_retries(&e), 1);
+        assert!(is_retryable(&e));
+        assert_eq!(
+            max_retries(&PlannerError::Timeout(Duration::from_secs(1))),
+            u32::MAX
+        );
+        let t = PlannerError::Timeout(Duration::from_secs(27)).to_string();
+        assert_eq!(t, "model request timed out after 27s");
+    }
 }
 
 #[cfg(test)]

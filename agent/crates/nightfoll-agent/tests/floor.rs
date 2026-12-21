@@ -243,7 +243,7 @@ async fn identical_clicks_collapse_and_different_clicks_are_paced() {
         c.safety.max_calls_per_request = 10;
     })
     .await;
-    let r = say(&a, "open the menu then reopen the tab and undo twice").await;
+    let r = say(&a, "press the menu, the tab and the shortcut keys for me").await;
     assert!(r.succeeded(), "{}", r.render());
     let g = mock.state().gestures;
     assert_eq!(
@@ -509,7 +509,11 @@ async fn instant_actions_stay_instant_and_wifi_airplane_still_ask() {
         );
         let mock = MockExecutor::new();
         let a = agent(mock.clone(), &model, Answer::No, |_| {}).await;
-        let r = say(&a, "flip that radio setting for me right now").await;
+        let said = format!(
+            "flip the {} setting for me right now",
+            feature.replace('_', " ")
+        );
+        let r = say(&a, &said).await;
         if asks {
             assert_eq!(
                 r.route,

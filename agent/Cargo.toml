@@ -7,6 +7,7 @@ members = [
     "crates/nf-history",
     "crates/nf-board",
     "crates/nf-screen",
+    "crates/nf-digest",
     "crates/nf-attention",
     "crates/nf-telemetry",
     "crates/nf-mcp",
@@ -59,6 +60,7 @@ nf-context = { path = "crates/nf-context" }
 nf-history = { path = "crates/nf-history" }
 nf-board = { path = "crates/nf-board" }
 nf-screen = { path = "crates/nf-screen" }
+nf-digest = { path = "crates/nf-digest" }
 nf-attention = { path = "crates/nf-attention" }
 nf-telemetry = { path = "crates/nf-telemetry" }
 nf-mcp = { path = "crates/nf-mcp" }

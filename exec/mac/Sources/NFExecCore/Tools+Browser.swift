@@ -147,7 +147,20 @@ enum BrowserKit {
 
     static func canScript(_ b: Browser) -> Bool { automationGranted(b) }
 
-    struct Tab { var index: Int; var title: String; var url: String; var active: Bool }
+    struct Tab {
+        var index: Int
+        /// The page's title without the browser's state decoration (" - Memory usage - 231 MB").
+        var title: String
+        var url: String
+        var active: Bool
+
+        init(index: Int, title: String, url: String, active: Bool) {
+            self.index = index
+            self.title = TabTitles.clean(title)
+            self.url = url
+            self.active = active
+        }
+    }
 
 
     static func listTabs(_ b: Browser) async throws -> [Tab] {
@@ -212,8 +225,7 @@ enum BrowserKit {
             if let a = tabs.first(where: { $0.active }) { return [a] }
             throw ToolFailure(.failed, "no tab specified")
         }
-        let q = Fuzzy.normalize(m), raw = m.lowercased()
-        let hits = tabs.filter { Fuzzy.normalize($0.title).contains(q) || $0.url.lowercased().contains(raw) }
+        let hits = tabs.filter { TabTitles.matches(title: $0.title, url: $0.url, spoken: m) || $0.url.lowercased().contains(m.lowercased()) }
         if hits.isEmpty { throw ToolFailure(.notFound, "no tab matches '\(m)'", extra: ["tabs": .strings(tabs.map { "\($0.index): \($0.title)" })]) }
         return hits
     }
@@ -256,37 +268,26 @@ enum BrowserKit {
 
 /// Tab control through Accessibility and the keyboard, for when Apple Events are not available.
 enum BrowserAX {
-    struct TabElement { var tab: BrowserKit.Tab; var el: AXUIElement }
+    struct TabElement { var tab: BrowserKit.Tab; var node: StripNode }
 
     static func isAutomationDenied(_ f: ToolFailure) -> Bool {
         f.code == .permissionDenied && f.extra["permission"] == .string(Permission.automation.rawValue)
     }
 
-    /// The tab strip of the browser's front window: the radio buttons of its tab group.
-    static func tabs(pid: pid_t) -> [TabElement] {
+    /// The tab strip of the browser's front window, read from its accessibility structure (see
+    /// `TabStrip`), with a probe of the roles seen for the message when none is found.
+    static func strip(pid: pid_t) -> (tabs: [TabElement], probe: String) {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 2)
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-        guard let win = AX.focusedWindow(of: pid) else { return [] }
-        var queue: [(AXUIElement, Int)] = [(win, 0)]
-        var i = 0
-        while i < queue.count, i < 1600 {
-            let (el, depth) = queue[i]; i += 1
-            if AX.string(el, kAXRoleAttribute) == kAXTabGroupRole as String {
-                let radios = AX.children(el).filter { ["AXRadioButton", "AXTab"].contains(AX.string($0, kAXRoleAttribute) ?? "") }
-                if !radios.isEmpty {
-                    return radios.enumerated().map { n, r in
-                        let selected = (AX.attr(r, kAXValueAttribute) as? NSNumber)?.intValue == 1
-                        let title = AX.string(r, kAXTitleAttribute) ?? AX.string(r, kAXDescriptionAttribute) ?? ""
-                        return TabElement(tab: BrowserKit.Tab(index: n + 1, title: title, url: "", active: selected), el: r)
-                    }
-                }
-            }
-            if depth < 9 { for c in AX.children(el) { queue.append((c, depth + 1)) } }
-        }
-        return []
+        guard let win = AX.focusedWindow(of: pid) else { return ([], "no window") }
+        let found = TabStrip.find(in: AXStripNode(win))
+        let tabs = TabStrip.entries(found)
+        return (zip(tabs, found.tabs).map { TabElement(tab: $0, node: $1) }, found.probe)
     }
+
+    static func tabs(pid: pid_t) -> [TabElement] { strip(pid: pid).tabs }
 
     /// Whether a page or window title holds the spoken text (also without a domain ending).
     static func titleMatches(_ title: String, _ spoken: String) -> Bool {
@@ -299,12 +300,7 @@ enum BrowserAX {
         guard index == nil, let m = match, !m.trimmingCharacters(in: .whitespaces).isEmpty else {
             return try BrowserKit.select(tabs, index: index, match: match)
         }
-        var q = m.lowercased().replacingOccurrences(of: " dot ", with: ".")
-        var cands = [Fuzzy.normalize(q)]
-        for tld in [".com", ".org", ".net", ".in", ".io", ".co", ".app"] where q.hasSuffix(tld) {
-            q = String(q.dropLast(tld.count)); cands.append(Fuzzy.normalize(q))
-        }
-        let hits = tabs.filter { t in cands.contains { !$0.isEmpty && Fuzzy.normalize(t.title).contains($0) } }
+        let hits = tabs.filter { TabTitles.matches(title: $0.title, url: $0.url, spoken: m) }
         if hits.isEmpty { throw ToolFailure(.notFound, "no tab matches '\(m)'", extra: ["tabs": .strings(tabs.map { "\($0.index): \($0.title)" })]) }
         return hits
     }
@@ -442,7 +438,7 @@ extension BrowserKit {
             ?? select(tabs, index: args.int("index"), match: args.string("match"))
         var target = hits[0]
         if hits.count > 1 {
-            let exact = hits.filter { Fuzzy.normalize($0.title) == Fuzzy.normalize(args.string("match") ?? "") }
+            let exact = hits.filter { TabTitles.key($0.title) == TabTitles.key(args.string("match") ?? "") }
             if exact.count == 1 { target = exact[0] } else if let after = hits.first(where: { !$0.active }) { target = after } else {
                 throw ToolFailure(.ambiguous, "'\(args.string("match") ?? "")' matches \(hits.count) tabs", extra: ["candidates": .array(hits.map(tabValue))])
             }

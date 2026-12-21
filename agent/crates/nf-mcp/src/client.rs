@@ -165,6 +165,8 @@ pub struct McpClient {
     live: Mutex<Option<Arc<Live>>>,
     starts: StdMutex<VecDeque<Instant>>,
     total_starts: AtomicU64,
+    /// The `state_id` of the last observation this executor returned (spec 0.5.0).
+    observed: StdMutex<Option<String>>,
 }
 
 impl McpClient {
@@ -177,6 +179,7 @@ impl McpClient {
             live: Mutex::new(None),
             starts: StdMutex::new(VecDeque::new()),
             total_starts: AtomicU64::new(0),
+            observed: StdMutex::new(None),
         }
     }
 
@@ -215,7 +218,9 @@ impl McpClient {
         loop {
             attempts_left -= 1;
             let live = self.ensure().await?;
-            let mut params = json!({"name": name, "arguments": arguments});
+            let bound = self.bind_state(&live, name, &arguments);
+            let mut params =
+                json!({"name": name, "arguments": bound.as_ref().unwrap_or(&arguments)});
             if let Some(m) = &opts.meta {
                 params["_meta"] = m.clone();
             }
@@ -223,7 +228,14 @@ impl McpClient {
                 .rpc("tools/call", params, timeout, opts.cancel.as_ref())
                 .await
             {
-                Ok(v) => return Ok(parse_call_result(&v)),
+                Ok(v) => {
+                    let outcome = parse_call_result(&v);
+                    // an observation (ui_tree, screen_capture) is what later actions are bound to
+                    if let Some(id) = outcome.state_id() {
+                        *lock(&self.observed) = Some(id.to_string());
+                    }
+                    return Ok(outcome);
+                }
                 Err(e) if e.is_disconnect() && attempts_left > 0 => {
                     tracing::warn!(
                         tool = name,
@@ -239,6 +251,40 @@ impl McpClient {
                 }
             }
         }
+    }
+
+    /// The id of the last observation, when the executor gave one.
+    pub fn observed_state(&self) -> Option<String> {
+        lock(&self.observed).clone()
+    }
+
+    /// Forget the last observation (a new connection, or a test).
+    pub fn forget_state(&self) {
+        *lock(&self.observed) = None;
+    }
+
+    /// State-bound actions (spec 0.5.0): an action that targets a place on the screen carries
+    /// the id of the observation it was planned on. The id is the last one the executor
+    /// returned, kept even after an action made it stale: the executor then refuses the call
+    /// with `stale_state` instead of letting it land on a screen nobody looked at. Only an
+    /// executor that advertises `state_id` for the tool gets it, and a caller that set its own
+    /// wins. `Some` is the arguments to send.
+    fn bind_state(&self, live: &Live, name: &str, args: &Value) -> Option<Value> {
+        let obj = args.as_object()?;
+        if obj.contains_key("state_id") || !targets_a_place(name, obj) {
+            return None;
+        }
+        let advertised = live
+            .tools
+            .iter()
+            .any(|t| t.name == name && t.input_schema["properties"].get("state_id").is_some());
+        if !advertised {
+            return None;
+        }
+        let id = lock(&self.observed).clone()?;
+        let mut bound = obj.clone();
+        bound.insert("state_id".into(), Value::String(id));
+        Some(Value::Object(bound))
     }
 
     async fn discard(&self, dead: &Arc<Live>) {
@@ -469,6 +515,19 @@ fn truncate(s: &str, n: usize) -> &str {
 /// Order of preference: `structuredContent`, then the first text block parsed
 /// as JSON, then plain text (wrapped), honouring `isError`. Image blocks are
 /// kept under the `images` key as `{mime, data}` entries.
+/// Whether a call acts on a place on the screen (a ref, a point, a drag end) or on a focused
+/// field the call itself taps. Scrolls and swipes that name no place, key chords and text typed
+/// into whatever has focus are not bound: they cannot land on another screen's control.
+fn targets_a_place(name: &str, a: &Map<String, Value>) -> bool {
+    let has = |k: &str| a.contains_key(k);
+    match name {
+        "ui_click" | "ui_move" | "ui_drag" => true,
+        "ui_scroll" | "ui_swipe" => has("ref") || has("x") || has("y"),
+        "ui_type" => has("ref"),
+        _ => false,
+    }
+}
+
 pub(crate) fn parse_call_result(v: &Value) -> ToolOutcome {
     let is_error = v.get("isError").and_then(Value::as_bool).unwrap_or(false);
     let images: Vec<Value> = v

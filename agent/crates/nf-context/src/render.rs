@@ -22,7 +22,7 @@ pub struct RenderOpts {
     pub budget_chars: usize,
     /// Window titles listed per app.
     pub windows_per_app: usize,
-    /// Tabs listed.
+    /// Tabs listed (0 leaves the tabs section out, for a host that lists them elsewhere).
     pub tabs_max: usize,
     /// Apps listed.
     pub apps_max: usize,
@@ -279,7 +279,7 @@ fn displays_section(m: &Machine) -> Option<String> {
 }
 
 fn tabs_section(t: &TabsBucket, opts: &RenderOpts) -> Option<String> {
-    if t.tabs.is_empty() {
+    if t.tabs.is_empty() || opts.tabs_max == 0 {
         return None;
     }
     let n = t.tabs.len();

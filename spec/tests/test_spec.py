@@ -1,8 +1,9 @@
-"""Contract tests for spec/versions/tools.0.3.2.json (the computer contract) and for 0.4.0 (spec/tools.json).
+"""Contract tests for spec/versions/tools.0.3.2.json (the computer contract) for 0.4.0 (versions/tools.0.4.0.json) for 0.5.0 (versions/tools.0.5.0.json) and for 0.6.0 (spec/tools.json).
 
 Run from the repo root:  python3 -m unittest discover -s spec/tests -v
 Needs the `jsonschema` package; the tests are skipped without it.
 """
+import copy
 import json
 import unittest
 from pathlib import Path
@@ -14,7 +15,9 @@ except ImportError:  # pragma: no cover
 
 ROOT = Path(__file__).resolve().parents[2]
 NEW = json.loads((ROOT / "spec" / "versions" / "tools.0.3.2.json").read_text())
-V040 = json.loads((ROOT / "spec" / "tools.json").read_text())
+V040 = json.loads((ROOT / "spec" / "versions" / "tools.0.4.0.json").read_text())
+V050 = json.loads((ROOT / "spec" / "versions" / "tools.0.5.0.json").read_text())
+V060 = json.loads((ROOT / "spec" / "tools.json").read_text())
 OLD = json.loads((ROOT / "spec" / "versions" / "tools.0.2.0.json").read_text())
 NEW_BY = {t["name"]: t for t in NEW["tools"]}
 OLD_BY = {t["name"]: t for t in OLD["tools"]}
@@ -296,3 +299,106 @@ class Spec040(unittest.TestCase):
                          ["app_list_installed", "device_info", "device_nav", "ui_swipe"])
         for t in added:
             self.assertEqual(t["platforms"], ["android"])
+
+
+BOUND = ["ui_click", "ui_move", "ui_drag", "ui_scroll", "ui_swipe", "ui_type", "ui_key"]
+
+
+@unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
+class Spec050(unittest.TestCase):
+    """0.5.0 (state-bound actions) only adds an optional state_id and result fields."""
+
+    def test_version_and_shape(self):
+        self.assertEqual(V050["version"], "0.5.0")
+        self.assertEqual(len(V050["tools"]), 60)
+        for t in V050["tools"]:
+            Draft202012Validator.check_schema(t["input_schema"])
+            self.assertIs(t["input_schema"].get("additionalProperties"), False, t["name"])
+
+    def test_only_state_id_is_added_to_the_acting_tools(self):
+        old = {t["name"]: t for t in V040["tools"]}
+        self.assertEqual([t["name"] for t in V050["tools"]], [t["name"] for t in V040["tools"]])
+        for t in V050["tools"]:
+            o = copy.deepcopy(old[t["name"]])
+            n = copy.deepcopy(t)
+            if t["name"] in BOUND:
+                sid = n["input_schema"]["properties"].pop("state_id")
+                self.assertEqual(sid["type"], "string")
+                self.assertEqual(n["input_schema"]["properties"].pop("continues")["type"], "boolean")
+                self.assertNotIn("state_id", n["input_schema"].get("required", []))
+            else:
+                self.assertNotIn("state_id", n["input_schema"]["properties"], t["name"])
+            self.assertEqual(n, o, t["name"])
+
+    def test_every_0_4_0_call_is_still_valid(self):
+        by = {t["name"]: t for t in V050["tools"]}
+        for name in BOUND:
+            v = Draft202012Validator(by[name]["input_schema"])
+            v.validate({"chord": "enter"} if name == "ui_key" else {"text": "x"} if name == "ui_type"
+                       else {"direction": "up"} if name == "ui_swipe" else {})
+            if name == "ui_click":
+                v.validate({"x": 1, "y": 2, "state_id": "st-1"})
+
+    def test_error_codes_and_result_contract(self):
+        self.assertEqual(V050["error_codes"], V040["error_codes"])
+        self.assertIn("outcome", V050["result_shape"])
+        self.assertIn("state_id", V050["result_shape"])
+        self.assertIn("state_binding", V050["conventions"])
+        for k, v in V040["result_shape"].items():
+            self.assertEqual(V050["result_shape"][k], v)
+
+
+@unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
+class Spec060(unittest.TestCase):
+    """0.6.0 adds window_arrange (macOS) and changes nothing else."""
+
+    def test_version_and_shape(self):
+        self.assertEqual(V060["version"], "0.6.0")
+        self.assertEqual(len(V060["tools"]), 61)
+        for t in V060["tools"]:
+            Draft202012Validator.check_schema(t["input_schema"])
+            self.assertIs(t["input_schema"].get("additionalProperties"), False, t["name"])
+
+    def test_only_window_arrange_is_added_and_everything_else_is_identical(self):
+        old = {t["name"]: t for t in V050["tools"]}
+        added = [t for t in V060["tools"] if t["name"] not in old]
+        self.assertEqual([t["name"] for t in added], ["window_arrange"])
+        self.assertEqual(added[0]["platforms"], ["macos"])
+        for t in V060["tools"]:
+            if t["name"] in old:
+                self.assertEqual(t, old[t["name"]], t["name"])
+        for k in ("error_codes", "result_shape", "conventions"):
+            self.assertEqual(V060[k], V050[k], k)
+
+    def test_calls(self):
+        t = {x["name"]: x for x in V060["tools"]}["window_arrange"]
+        v = Draft202012Validator(t["input_schema"])
+        for ok in [
+            {"windows": [{"app": "Comet"}, {"app": "WhatsApp"}]},
+            {"windows": [{"app": "Comet"}, {"app": "WhatsApp"}], "ratios": [70, 30], "direction": "columns"},
+            {"ratios": [2, 1]},
+            {"windows": [{"app": "WhatsApp"}], "position": "left"},
+            {"windows": [{"app": "Comet"}], "adjust": "bigger", "step": 15},
+            {"position": "right"},
+            {"windows": [{"app": "A"}, {"app": "B"}, {"app": "C"}, {"app": "D"}], "direction": "grid"},
+            {"windows": [{"app": "A"}, {"app": "B"}, {"app": "C"}], "direction": "main_left", "ratios": [60, 40]},
+            {"windows": [{"app": "Comet"}], "percent": 60},
+            {"which": "left", "adjust": "smaller"},
+            {"direction": "rows"},
+        ]:
+            self.assertEqual(list(v.iter_errors(ok)), [], ok)
+        for bad in [
+            {"windows": []},
+            {"windows": [{"title": "x"}]},
+            {"ratios": [0, 1]},
+            {"position": "middle"},
+            {"adjust": "huge"},
+            {"step": 80},
+            {"direction": "diagonal"},
+            {"windows": [{"app": "A"}] * 5},
+            {"percent": 100},
+            {"percent": 0},
+            {"which": "middle"},
+            {"unknown": 1},
+        ]:
+            self.assertNotEqual(list(v.iter_errors(bad)), [], bad)

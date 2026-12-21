@@ -382,7 +382,7 @@ async fn the_phone_executor_conforms_to_the_android_slice_of_the_draft_spec() {
         "tool list differs from the draft"
     );
     assert_eq!(phone.platform(), nf_core_types::Platform::Android);
-    assert_eq!(phone.catalog().version, "0.4.0");
+    assert_eq!(phone.catalog().version, "0.6.0");
 }
 
 #[tokio::test]
@@ -1021,15 +1021,17 @@ async fn the_planner_never_answers_an_action_request_with_chat() {
     );
     assert_eq!(rep.reply, None, "{}", rep.render());
     assert!(acted(&r).is_empty(), "{:?}", acted(&r));
-    // a question back is allowed, and a request that is not an action word is untouched
+    // a question back is allowed
     r.planner
         .push(MockReply::Text("Which app do you mean?".into()));
     let rep = say(&r, "on my phone open the app").await;
     assert_eq!(rep.message, "Which app do you mean?", "{}", rep.render());
     r.planner
         .push(MockReply::Text("It is a lovely video.".into()));
+    // a question answered with something neither the screen nor the history holds is not shown
     let rep = say(&r, "on my phone how is this video").await;
-    assert_eq!(rep.message, "It is a lovely video.", "{}", rep.render());
+    assert_eq!(rep.route, Route::Ignored, "{}", rep.render());
+    assert_eq!(rep.reply, None, "{}", rep.render());
 }
 
 #[tokio::test]
@@ -1070,4 +1072,317 @@ async fn a_long_ramble_of_commands_runs_as_fast_rules_in_order() {
         3,
         "{acts:?}"
     );
+}
+
+// ---- state-bound actions (spec 0.5.0): a tap lands only on the screen it was planned on ------
+
+#[tokio::test]
+async fn a_screen_that_is_off_refuses_even_a_fast_swipe_and_says_what_to_do() {
+    let phone = FakePhone::new();
+    phone.set_screen(false, false);
+    let r = rig_with(phone, |_| {}).await;
+    let rep = say(&r, "on my phone scroll down").await;
+    assert!(!rep.succeeded(), "{}", rep.render());
+    assert!(
+        r.phone.input_commands().is_empty(),
+        "{:?}",
+        r.phone.commands()
+    );
+    assert!(rep.message.contains("screen is off"), "{}", rep.render());
+    assert!(
+        r.planner.requests().is_empty(),
+        "a screen that is off needs the user, not a replan"
+    );
+    // the user wakes and unlocks the phone: the same request works
+    r.phone.set_screen(true, false);
+    let rep = say(&r, "on my phone scroll down").await;
+    assert!(rep.succeeded(), "{}", rep.render());
+    assert_eq!(r.phone.input_commands().len(), 1);
+}
+
+#[tokio::test]
+async fn a_locked_phone_never_gets_a_like_tap() {
+    let phone = FakePhone::new();
+    phone.set_screen(true, true);
+    let r = rig_with(phone, |_| {}).await;
+    let rep = say(&r, "on my phone like this reel").await;
+    assert!(
+        r.phone.input_commands().is_empty(),
+        "{:?}",
+        r.phone.commands()
+    );
+    assert!(!r.phone.state().liked);
+    assert!(rep.message.contains("locked"), "{}", rep.render());
+}
+
+#[tokio::test]
+async fn a_tap_planned_on_one_screen_is_not_sent_when_another_app_took_the_front() {
+    // the incident: the screen changed between reading it and tapping, and the tap landed on a
+    // playlist instead
+    let r = rig_with(FakePhone::on_chats(), |_| {}).await;
+    r.phone.switch_focus_after_next_dump(
+        "com.google.android.youtube",
+        "com.google.android.youtube.Playlist",
+    );
+    let rep = say(&r, "on my phone tap Settings").await;
+    assert!(
+        r.phone.state().taps.is_empty(),
+        "no tap may land: {}",
+        rep.render()
+    );
+    assert!(r.phone.input_commands().is_empty());
+    assert!(
+        rep.message.contains("did not tap") || rep.message.contains("changed"),
+        "{}",
+        rep.render()
+    );
+    // after a look at the new screen the request is a new plan: nothing carries over
+    r.phone
+        .set_focus("com.demo.reels", "com.demo.reels.MainActivity");
+    let rep = say(&r, "on my phone tap Settings").await;
+    assert_eq!(rep.message, "Tapped Settings.", "{}", rep.render());
+    assert_eq!(r.phone.state().taps.len(), 1);
+}
+
+#[tokio::test]
+async fn a_like_is_tapped_once_and_the_epoch_moves_so_a_second_plan_cannot_reuse_it() {
+    let r = rig().await;
+    let rep = say(&r, "on my phone like this reel").await;
+    assert_eq!(rep.message, "Liked.", "{}", rep.render());
+    assert_eq!(r.phone.state().taps.len(), 1);
+    // every executor call of the request carried the observation it was planned on
+    let tapped = rep
+        .calls
+        .iter()
+        .find(|c| c.tool == "ui_click")
+        .expect("a tap");
+    assert_eq!(tapped.ok, Some(true));
+}
+
+// ---- the phone demo of 2026-12-21 ---------------------------------------------------------
+
+fn phone_session(phone: FakePhone) -> impl std::future::Future<Output = Rig> {
+    rig_with(phone, |c| c.devices.default = "phone".into())
+}
+
+#[tokio::test]
+async fn a_long_complaint_about_the_agent_is_ignored_and_never_becomes_a_tap() {
+    let r = phone_session(FakePhone::on_chats()).await;
+    // a tap puts "Settings" in the reference store: the old rewrite turned "click it again" in
+    // any long remark into a tap on it
+    say(&r, "tap Settings").await;
+    let taps = r.phone.state().taps.len();
+    let remark = "But and once again it it doesn't even understand that for some reason. I don't know. At one point I I ask it to open um YouTube it does. But when it when I ask it to click on the sec uh I mean while opening the screen obviously it s sorts of feels like he's reading it, but whereas here if I'm click trying to click it, uh I mean asking it to click it on the screen for shots, it's not. I don't know what's the issue, whether it's reading the screen or not or what I I I don't know. But yeah, anyways.";
+    let rep = say(&r, remark).await;
+    assert_eq!(rep.route, Route::Ignored, "{}", rep.render());
+    assert!(
+        rep.render().contains("ignored (remark)"),
+        "{}",
+        rep.render()
+    );
+    assert!(rep.calls.is_empty(), "{}", rep.render());
+    assert_eq!(r.phone.state().taps.len(), taps, "no tap");
+    assert!(r.phone.state().swipes.is_empty(), "no swipe");
+    assert!(r.planner.requests().is_empty() && r.grounder.requests().is_empty());
+    assert!(rep.message.is_empty(), "silent: {}", rep.message);
+    // a story that ends in a request is still read as one (it goes on to the planner)
+    let before = r.planner.requests().len();
+    let rep = say(
+        &r,
+        "Well, it can see. I guess there is a screen recording sort of going on. I guess I don't know. Uh, anyways, uh open shorts.",
+    )
+    .await;
+    assert_ne!(rep.route, Route::Ignored, "{}", rep.render());
+    assert_eq!(r.planner.requests().len(), before + 1, "{}", rep.render());
+}
+
+#[tokio::test]
+async fn scroll_for_me_again_scrolls_and_never_asks_the_store_or_the_grounder() {
+    let r = phone_session(FakePhone::on_chats()).await;
+    say(&r, "tap Settings").await;
+    let taps = r.phone.state().taps.len();
+    // the demo: both went to ref_store:element, then to the grounder
+    let rep = say(&r, "Could you please scroll for me again?").await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert!(
+        !rep.rules.iter().any(|x| x.starts_with("ref_store")),
+        "{}",
+        rep.render()
+    );
+    assert_eq!(r.phone.state().taps.len(), taps, "{}", rep.render());
+    assert_eq!(r.phone.state().swipes.len(), 1);
+    // scroll up, then "scroll for me again" repeats the last scroll in its direction
+    say(&r, "Could you please scroll up for me?").await;
+    let up = *r.phone.state().swipes.last().unwrap();
+    let rep = say(&r, "Please scroll for me again.").await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert_eq!(
+        *r.phone.state().swipes.last().unwrap(),
+        up,
+        "same direction again"
+    );
+    let rep = say(&r, "Please scroll up for me again.").await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert_eq!(r.phone.state().swipes.len(), 4);
+    assert_eq!(r.phone.state().taps.len(), taps);
+    assert!(r.grounder.requests().is_empty() && r.planner.requests().is_empty());
+}
+
+#[tokio::test]
+async fn scroll_for_me_scrolls_down_without_a_question() {
+    let r = phone_session(FakePhone::new()).await;
+    let rep = say(&r, "Could you please scroll for me?").await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert!(!rep.message.contains('?'), "{}", rep.message);
+    let sw = r.phone.state().swipes;
+    assert_eq!(sw.len(), 1);
+    assert!(
+        sw[0].1 > sw[0].3,
+        "a scroll down moves the finger up: {sw:?}"
+    );
+    // and when the planner is the one that asks, the answer is still a scroll
+    let r = phone_session(FakePhone::new()).await;
+    r.planner
+        .push(MockReply::Text("Which direction, and where?".into()));
+    let rep = say(&r, "scroll through this list for me").await;
+    assert!(
+        rep.rules.contains(&"phone.default_direction".to_string()),
+        "{}",
+        rep.render()
+    );
+    assert_eq!(r.phone.state().swipes.len(), 1, "{}", rep.render());
+    assert!(!rep.message.contains("Which direction"), "{}", rep.message);
+}
+
+#[tokio::test]
+async fn opening_an_app_that_stays_in_the_background_is_reported_as_a_failure() {
+    let yt = "com.google.android.youtube";
+    let phone = FakePhone::new().with_stubborn_app(yt).with_app(
+        yt,
+        "com.google.android.youtube/.app.honeycomb.Shell$HomeActivity",
+    );
+    let r = phone_session(phone).await;
+    let rep = say(&r, "open youtube").await;
+    assert!(!rep.message.contains("Opened"), "{}", rep.render());
+    assert!(
+        rep.message.contains("did not come to the front"),
+        "{}",
+        rep.render()
+    );
+    // the component with a dollar sign works when the app does come up
+    let phone = FakePhone::new().with_app(
+        yt,
+        "com.google.android.youtube/.app.honeycomb.Shell$HomeActivity",
+    );
+    let r = phone_session(phone).await;
+    let rep = say(&r, "Could you please open YouTube?").await;
+    assert_eq!(rep.message, "Opened Youtube.", "{}", rep.render());
+    assert!(r
+        .phone
+        .commands()
+        .iter()
+        .any(|c| c.contains("'com.google.android.youtube/.app.honeycomb.Shell$HomeActivity'")));
+}
+
+#[tokio::test]
+async fn open_shorts_opens_youtube_and_taps_the_shorts_tab_and_checks_it() {
+    // the demo: "open shorts" ran app_open youtube and nothing else
+    let r = phone_session(FakePhone::with_youtube_app()).await;
+    let rep = say(&r, "Anyways, open shorts.").await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert!(
+        rep.rules.contains(&"phone.open_tab".to_string()),
+        "{}",
+        rep.render()
+    );
+    assert_eq!(
+        r.phone.state().tab,
+        1,
+        "the Shorts tab is selected: {}",
+        rep.render()
+    );
+    assert_eq!(r.phone.state().taps.len(), 1);
+    assert!(
+        rep.message.contains("Opened the Shorts tab"),
+        "{}",
+        rep.message
+    );
+    assert!(r.planner.requests().is_empty() && r.grounder.requests().is_empty());
+    // already there: no second tap
+    let rep = say(&r, "go to shorts").await;
+    assert_eq!(r.phone.state().taps.len(), 1, "{}", rep.render());
+    assert!(rep.message.contains("already open"), "{}", rep.message);
+}
+
+#[tokio::test]
+async fn open_shorts_says_so_when_the_tab_is_not_on_the_screen() {
+    // a phone on which YouTube opens on a screen without the bottom bar
+    let phone = FakePhone::new().with_app(
+        "com.google.android.youtube",
+        "com.google.android.youtube/.app.honeycomb.Shell$HomeActivity",
+    );
+    let r = phone_session(phone).await;
+    let rep = say(&r, "open shorts").await;
+    assert!(
+        rep.message.contains("could not find the Shorts tab"),
+        "{}",
+        rep.render()
+    );
+    assert!(r.phone.state().taps.is_empty());
+}
+
+#[tokio::test]
+async fn the_second_option_at_the_bottom_is_tapped_from_the_tree_not_swiped() {
+    let r = phone_session(FakePhone::on_youtube_tabs()).await;
+    // the demo sentence that became "swipe up"
+    let rep = say(
+        &r,
+        "Uh could you uh so uh uh in YouTube you can see under there are four options. Could you get onto the second one and click it?",
+    )
+    .await;
+    assert_eq!(r.phone.state().tab, 1, "{}", rep.render());
+    assert!(
+        r.phone.state().swipes.is_empty(),
+        "no swipe: {}",
+        rep.render()
+    );
+    assert!(r.planner.requests().is_empty() && r.grounder.requests().is_empty());
+    assert!(rep.message.contains("Shorts"), "{}", rep.message);
+    // first, last and "third tab"
+    say(&r, "tap the last icon at the bottom").await;
+    assert_eq!(r.phone.state().tab, 4);
+    say(&r, "click the first tab").await;
+    assert_eq!(r.phone.state().tab, 0);
+    say(&r, "select option three at the bottom").await;
+    assert_eq!(r.phone.state().tab, 2);
+}
+
+#[tokio::test]
+async fn a_bar_that_disagrees_with_the_count_is_a_question_and_a_screen_without_one_is_said() {
+    let r = phone_session(FakePhone::on_youtube_tabs()).await;
+    let rep = say(&r, "click the second one of the six options at the bottom").await;
+    assert_eq!(rep.route, Route::Reply, "{}", rep.render());
+    assert!(
+        rep.message.contains("Home") && rep.message.contains("Which one"),
+        "{}",
+        rep.message
+    );
+    assert!(r.phone.state().taps.is_empty());
+    let r = phone_session(FakePhone::on_chats()).await;
+    let rep = say(&r, "tap the second option at the bottom").await;
+    assert!(rep.message.contains("cannot see a bar"), "{}", rep.render());
+    assert!(r.phone.state().taps.is_empty() && r.phone.state().swipes.is_empty());
+}
+
+#[tokio::test]
+async fn a_story_that_ends_in_open_shorts_runs_the_rule_on_its_last_sentence() {
+    let r = phone_session(FakePhone::with_youtube_app()).await;
+    let rep = say(
+        &r,
+        "Well, it can see. I guess there is a screen recording sort of going on. I guess I don't know. Uh, anyways, uh open Shorts.",
+    )
+    .await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert_eq!(r.phone.state().tab, 1, "{}", rep.render());
+    assert!(r.planner.requests().is_empty(), "{}", rep.render());
 }

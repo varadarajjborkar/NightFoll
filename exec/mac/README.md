@@ -20,7 +20,15 @@ python3 scripts/gen_spec.py            # regenerate Sources/NFExecCore/SpecData.
 nf-exec-mac --permissions              # TCC status as JSON, never prompts
 nf-exec-mac --request-permissions      # the ONLY path that raises consent prompts; user-initiated
 nf-exec-mac --list-implemented
+nf-exec-mac --diagnose-menubar         # read only: the menu bar status items this build can see, and what "control_center" would press
+nf-exec-mac --diagnose-tabs [browser]  # read only: the tab strip of a running browser as this build reads it
 ```
+
+The two diagnostics need the Accessibility permission, so run them from a Terminal that has it (a process started by a
+coding agent does not). `--diagnose-menubar` lists every status item of `com.apple.controlcenter` and
+`com.apple.systemuiserver` (`AXExtrasMenuBar`, `AXMenuBar`, groups unwrapped), the item that would be pressed for Control
+Center, Wi-Fi, battery and the clock, and a hit-test along the menu bar; paste its output when an icon is not found.
+`--diagnose-tabs` prints the tabs found, the roles it saw, and the first four levels of the window.
 
 ## Dry-run mode
 
@@ -90,7 +98,12 @@ agent or Terminal during development), not to `nf-exec-mac` itself.
   space `ui_click` x and y use. `screen_capture` returns the region in points and the image size so the agent
   can convert model pixels to points.
 - `ui_scroll`: dx and dy under 50 in absolute value are wheel lines (40 px each), otherwise pixels. Positive
-  dy scrolls down, positive dx scrolls right.
+  dy scrolls down, positive dx scrolls right. The result always reports pixels (`unit: pixels`) and says which amount
+  was lines. The agent scales amounts in one unit (a larger factor is never less distance) and aims a pane with x and y.
+- Tab strip: read from the accessibility structure of any browser (tabs are AXTab, a role description of "tab", or radio
+  buttons of an AXTabGroup; page content is never entered), the selected tab carries the address field's text, a tab
+  closes with its own close button when the browser exposes one. `app_quit` that stays open reports the sheet or dialog
+  it is waiting on (read only).
 - Input (spec 0.3.0): every synthetic event goes through an `EventSink` (`Gestures.swift`). Modifiers (`cmd`, `win`
   and `super` are Command, `alt` and `option` are Option) are set as event flags on the mouse and key events.
   `hold_ms`, `duration_ms` and the path length are capped (10 s, 200 points). Anything pressed is released

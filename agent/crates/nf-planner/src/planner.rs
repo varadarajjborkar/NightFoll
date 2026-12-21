@@ -115,6 +115,20 @@ impl Planner {
         self
     }
 
+    /// The request the model would get for `req`: the messages and the tool definitions
+    /// (`only` restricts them as in [`Planner::plan_with_tools`]). For evals and token counts.
+    pub fn request_for(
+        &self,
+        req: &PlanRequest<'_>,
+        only: Option<&[String]>,
+    ) -> (Vec<Value>, Vec<Value>) {
+        let tools = match only.filter(|o| !o.is_empty()) {
+            Some(o) => self.tools.openai_subset(o),
+            None => self.tools.openai_tools().to_vec(),
+        };
+        (self.initial_messages(req), tools)
+    }
+
     /// The tools offered.
     pub fn tools(&self) -> &ToolSet {
         &self.tools
@@ -127,16 +141,30 @@ impl Planner {
 
     /// Turn a request into validated tool calls, or a short text reply.
     pub async fn plan(&self, req: PlanRequest<'_>) -> Result<PlanOutput, PlannerError> {
+        self.plan_with_tools(req, None).await
+    }
+
+    /// Like [`Planner::plan`], offering only the tools named in `only` to the model (the
+    /// validator still knows every tool, so a call outside the subset is checked as usual).
+    /// `None` or an empty set offers every tool.
+    pub async fn plan_with_tools(
+        &self,
+        req: PlanRequest<'_>,
+        only: Option<&[String]>,
+    ) -> Result<PlanOutput, PlannerError> {
+        let offered: Option<Vec<Value>> = only
+            .filter(|o| !o.is_empty())
+            .map(|o| self.tools.openai_subset(o));
+        let tools: &[Value] = offered
+            .as_deref()
+            .unwrap_or_else(|| self.tools.openai_tools());
         let mut messages = self.initial_messages(&req);
         let mut out = PlanOutput::default();
         let max_attempts = 1 + self.repair_retries;
         let mut last_problem = String::new();
         for attempt in 0..max_attempts {
             out.attempts = attempt + 1;
-            let res = self
-                .client
-                .complete(&messages, self.tools.openai_tools())
-                .await?;
+            let res = self.client.complete(&messages, tools).await?;
             out.llm_ms += res.elapsed.as_secs_f64() * 1000.0;
             out.http_retries += res.retries;
             out.ttft_ms = res.ttft.map(|d| d.as_secs_f64() * 1000.0);

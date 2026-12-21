@@ -280,3 +280,144 @@ async fn hidden_tools_show_up_as_missing() {
     );
     assert_eq!(report.missing, vec!["camera_open"]);
 }
+
+// ---- state-bound actions (spec 0.5.0) -------------------------------------------------------
+
+fn binding_mock() -> MockExecutor {
+    MockExecutor::with_config(MockConfig {
+        state_binding: true,
+        ..Default::default()
+    })
+}
+
+fn sent_state_ids(mock: &MockExecutor) -> Vec<(String, Option<String>)> {
+    mock.calls()
+        .into_iter()
+        .map(|c| {
+            (
+                c.name,
+                c.arguments
+                    .get("state_id")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_action_that_targets_a_place_carries_the_last_observation_and_a_stale_one_is_refused() {
+    let mock = binding_mock();
+    mock.with_state(|s| s.ui_tree = Some("e1 Button \"OK\" @0,0,10,10".into()));
+    let c = client_for(&mock, fast());
+    // nothing observed yet: nothing to bind (the executor still checks its own refs)
+    c.call_tool("ui_click", json!({"x": 5, "y": 5}), CallOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(c.observed_state(), None);
+    let tree = c
+        .call_tool("ui_tree", json!({}), CallOptions::default())
+        .await
+        .unwrap();
+    let id = tree
+        .state_id()
+        .expect("the mock gives a state_id")
+        .to_string();
+    assert_eq!(c.observed_state().as_deref(), Some(id.as_str()));
+    let ok = c
+        .call_tool("ui_click", json!({"ref": "e1"}), CallOptions::default())
+        .await
+        .unwrap();
+    assert!(ok.ok, "{}", ok.summary);
+    // the click made the observation stale: the same plan again is refused, not run
+    let again = c
+        .call_tool("ui_click", json!({"x": 5, "y": 5}), CallOptions::default())
+        .await
+        .unwrap();
+    assert!(!again.ok);
+    assert_eq!(again.stale_reason(), Some("epoch"));
+    assert_eq!(again.error.as_ref().unwrap().code, ErrorCode::Failed);
+    let sent = sent_state_ids(&mock);
+    assert_eq!(sent[2], ("ui_click".into(), Some(id.clone())));
+    assert_eq!(sent[3], ("ui_click".into(), Some(id)));
+    // looking again binds the next action to the new observation
+    c.call_tool("ui_tree", json!({}), CallOptions::default())
+        .await
+        .unwrap();
+    let r = c
+        .call_tool("ui_click", json!({"x": 5, "y": 5}), CallOptions::default())
+        .await
+        .unwrap();
+    assert!(r.ok, "{}", r.summary);
+}
+
+#[tokio::test]
+async fn fast_calls_that_name_no_place_stay_unbound_and_a_callers_own_id_wins() {
+    let mock = binding_mock();
+    mock.with_state(|s| s.ui_tree = Some("e1 Button \"OK\" @0,0,10,10".into()));
+    let c = client_for(&mock, fast());
+    c.call_tool("ui_tree", json!({}), CallOptions::default())
+        .await
+        .unwrap();
+    for (name, args) in [
+        ("ui_scroll", json!({"dy": 3})),
+        ("ui_key", json!({"chord": "enter"})),
+        ("ui_type", json!({"text": "hi"})),
+    ] {
+        let r = c
+            .call_tool(name, args, CallOptions::default())
+            .await
+            .unwrap();
+        assert!(r.ok, "{name}: {}", r.summary);
+    }
+    for (name, id) in sent_state_ids(&mock).into_iter().skip(1) {
+        assert_eq!(id, None, "{name} must not be bound");
+    }
+    // a scroll that names a place is bound; an id the caller set is kept
+    c.call_tool("ui_tree", json!({}), CallOptions::default())
+        .await
+        .unwrap();
+    c.call_tool(
+        "ui_scroll",
+        json!({"x": 1, "y": 2, "dy": 3}),
+        CallOptions::default(),
+    )
+    .await
+    .unwrap();
+    let last = sent_state_ids(&mock).pop().unwrap();
+    assert_eq!(last.0, "ui_scroll");
+    assert!(last.1.is_some());
+    let own = c
+        .call_tool(
+            "ui_click",
+            json!({"x": 1, "y": 2, "state_id": "mine"}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(own.stale_reason(), Some("epoch"));
+    assert_eq!(
+        sent_state_ids(&mock).pop().unwrap().1.as_deref(),
+        Some("mine")
+    );
+}
+
+#[tokio::test]
+async fn an_executor_that_does_not_advertise_state_id_never_gets_one() {
+    // an older executor validates arguments strictly: an unknown field would fail the call
+    let mock = MockExecutor::new();
+    let c = client_for(&mock, fast());
+    c.call_tool("ui_tree", json!({}), CallOptions::default())
+        .await
+        .unwrap();
+    mock.with_state(|s| s.ui_tree = Some("e1 Button \"OK\" @0,0,10,10".into()));
+    c.call_tool("ui_click", json!({"x": 5, "y": 5}), CallOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        c.observed_state(),
+        None,
+        "this executor returns no state_id"
+    );
+    assert!(sent_state_ids(&mock).iter().all(|(_, id)| id.is_none()));
+}

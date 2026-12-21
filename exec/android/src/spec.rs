@@ -1,4 +1,4 @@
-//! The tool catalogue. spec/tools.json (0.4.0, which adds the Android tools to 0.3.2) is embedded
+//! The tool catalogue. spec/tools.json (0.5.0: 0.4.0 plus state-bound actions) is embedded
 //! at build time, so `tools/list` is generated from the contract and cannot drift from it.
 
 use serde_json::{json, Value};
@@ -89,13 +89,67 @@ mod tests {
         }
     }
 
-    /// Backward compatibility: 0.4.0 only adds to spec/versions/tools.0.3.2.json. Every existing
-    /// tool keeps its schema, risk and rules, and the new tools are the only extra names.
+    /// Backward compatibility: 0.5.0 only adds an optional `state_id` argument to the tools that
+    /// act on the screen, and result fields. Everything else of 0.4.0 is byte-identical.
     #[test]
-    fn spec_is_additive_over_0_3_2() {
+    fn spec_is_additive_over_0_4_0() {
+        let old: Value =
+            serde_json::from_str(include_str!("../../../spec/versions/tools.0.4.0.json")).unwrap();
+        let new = spec();
+        assert_eq!(old["version"], "0.4.0");
+        assert_eq!(new["version"], "0.6.0");
+        let (o, mut n) = (by_name(&old), by_name(&new));
+        // 0.6.0 adds window_arrange, a macOS-only tool the phone does not offer
+        assert!(n.remove("window_arrange").is_some());
+        assert_eq!(o.keys().collect::<Vec<_>>(), n.keys().collect::<Vec<_>>());
+        let bound = [
+            "ui_click",
+            "ui_move",
+            "ui_drag",
+            "ui_scroll",
+            "ui_swipe",
+            "ui_type",
+            "ui_key",
+        ];
+        for (name, ot) in &o {
+            let nt = &n[name];
+            let mut ns = nt["input_schema"].clone();
+            if bound.contains(&name.as_str()) {
+                let st = ns["properties"].as_object_mut().unwrap().remove("state_id");
+                assert_eq!(st.unwrap()["type"], "string", "{name}");
+                let c = ns["properties"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("continues");
+                assert_eq!(c.unwrap()["type"], "boolean", "{name}");
+            }
+            assert_eq!(
+                ns, ot["input_schema"],
+                "{name} schema changed beyond state_id"
+            );
+            for k in [
+                "risk",
+                "risk_rules",
+                "idempotent",
+                "description",
+                "platforms",
+            ] {
+                assert_eq!(nt.get(k), ot.get(k), "{name}.{k} changed");
+            }
+        }
+        // the six error codes stay: a stale call is `failed` plus an `outcome`
+        assert_eq!(old["error_codes"], new["error_codes"]);
+        assert!(new["result_shape"]["outcome"].is_object());
+        assert!(new["result_shape"]["state_id"].is_string());
+    }
+
+    /// 0.4.0 only adds to spec/versions/tools.0.3.2.json (kept loadable for readers that pin it).
+    #[test]
+    fn the_0_4_0_copy_is_additive_over_0_3_2() {
         let old: Value =
             serde_json::from_str(include_str!("../../../spec/versions/tools.0.3.2.json")).unwrap();
-        let new = spec();
+        let new: Value =
+            serde_json::from_str(include_str!("../../../spec/versions/tools.0.4.0.json")).unwrap();
         assert_eq!(old["version"], "0.3.2");
         assert_eq!(new["version"], "0.4.0");
         let (o, n) = (by_name(&old), by_name(&new));
@@ -107,22 +161,9 @@ mod tests {
             );
             assert_eq!(nt["risk"], ot["risk"], "{name} risk changed");
             assert_eq!(
-                nt.get("risk_rules"),
-                ot.get("risk_rules"),
-                "{name} risk_rules changed"
-            );
-            assert_eq!(nt["idempotent"], ot["idempotent"], "{name}");
-            // descriptions too: the macOS and Windows prompts are built from them and stay identical
-            assert_eq!(
                 nt["description"], ot["description"],
                 "{name} description changed"
             );
-            for p in ot["platforms"].as_array().unwrap() {
-                assert!(
-                    nt["platforms"].as_array().unwrap().contains(p),
-                    "{name} lost platform {p}"
-                );
-            }
         }
         let extra: Vec<&String> = n.keys().filter(|k| !o.contains_key(*k)).collect();
         assert_eq!(
@@ -135,7 +176,6 @@ mod tests {
             ]
         );
         assert_eq!(old["error_codes"], new["error_codes"]);
-        assert_eq!(old["result_shape"], new["result_shape"]);
     }
 
     #[test]

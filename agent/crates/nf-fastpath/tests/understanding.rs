@@ -166,6 +166,56 @@ fn instant_commands_follow_the_context() {
 }
 
 #[test]
+fn speed_words_scale_the_last_scroll_in_one_unit() {
+    // Demo 2026-12-21: "two x your speed" scrolled 2 lines (less than before) and "ten times your
+    // speed" 10 lines; both now scale the last amount, and the unit never flips under it.
+    let scrolled = |dy: i64| ContextSnapshot {
+        last_call: Some(LastCall {
+            call: ToolCall::new("ui_scroll", json!({ "dy": dy })),
+            age_s: 5,
+        }),
+        ..Default::default()
+    };
+    for (t, want) in [
+        ("Could you please scroll uh two X your speed?", 10),
+        ("scroll 2x your speed", 10),
+        ("scroll twice as fast", 10),
+        ("double the speed", 10),
+        ("go faster", 10),
+        ("scroll faster", 10),
+        ("scroll ten times your speed", 2000),
+        ("10 times as fast", 2000),
+        ("scroll slower", 2),
+        ("half the speed", 2),
+    ] {
+        assert_eq!(one(t, &scrolled(5)).1, json!({ "dy": want }), "{t}");
+    }
+    assert_eq!(
+        one("triple the speed", &scrolled(-400)).1,
+        json!({"dy": -1200})
+    );
+    // A horizontal scroll scales its own axis.
+    let sideways = ContextSnapshot {
+        last_call: Some(LastCall {
+            call: ToolCall::new("ui_scroll", json!({"dx": 4})),
+            age_s: 5,
+        }),
+        ..Default::default()
+    };
+    assert_eq!(one("faster", &sideways).1, json!({"dx": 8}));
+    // Not after something that was not a scroll: the planner decides ("play it faster").
+    let typed = ContextSnapshot {
+        last_call: Some(LastCall {
+            call: ToolCall::new("ui_key", json!({"chord": "space"})),
+            age_s: 5,
+        }),
+        ..Default::default()
+    };
+    assert!(run("faster", &typed).is_none());
+    assert!(run("scroll faster", &ContextSnapshot::default()).is_none());
+}
+
+#[test]
 fn two_step_site_requests_hand_over() {
     // Live demo 2026-12-20: the site rule took a whole clause as a site name and searched for it.
     let none = ContextSnapshot::default();
