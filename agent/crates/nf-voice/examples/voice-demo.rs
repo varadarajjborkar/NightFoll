@@ -2,7 +2,7 @@
 //!
 //! File driven (no microphone, no audio output):
 //!   cargo run --release --example voice-demo -- --models ~/nightfoll-data/voice/models --wav clip.wav
-//!     [--model parakeet-v3-int8 | --sidecar http://127.0.0.1:8765] [--mode ptt|auto] [--realtime] [--lexicon "Chrome,Slack,WhatsApp"] [--threads 3]
+//!     [--model parakeet-v3-int8] [--mode ptt|auto] [--realtime] [--lexicon "Chrome,Slack,WhatsApp"] [--threads 3]
 //!
 //! Microphone (needs mic permission; run it yourself, Enter toggles push-to-talk in ptt mode):
 //!   cargo run --release --example voice-demo -- --models ~/nightfoll-data/voice/models --mic
@@ -24,7 +24,6 @@ struct Args {
     threads: i32,
     mic: bool,
     model: String,
-    sidecar: Option<String>,
 }
 
 fn parse() -> Args {
@@ -38,14 +37,12 @@ fn parse() -> Args {
         threads: 3,
         mic: false,
         model: "parakeet-v3-int8".into(),
-        sidecar: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
             "--models" => a.models = it.next().expect("--models DIR").into(),
             "--model" => a.model = it.next().expect("--model DIRNAME"),
-            "--sidecar" => a.sidecar = Some(it.next().expect("--sidecar URL")),
             "--wav" => a.wav.push(it.next().expect("--wav FILE").into()),
             "--mode" => {
                 a.mode = if it.next().as_deref() == Some("auto") {
@@ -78,13 +75,7 @@ async fn main() {
     cfg.mode = a.mode;
     cfg.threads = a.threads;
     let t0 = Instant::now();
-    let mut engine = match &a.sidecar {
-        Some(url) => {
-            let b = nf_voice::stt::HttpBackend::new(url).expect("sidecar");
-            VoiceEngine::with_backend(cfg, std::sync::Arc::new(b))
-        }
-        None => VoiceEngine::new(cfg).expect("load models"),
-    };
+    let mut engine = VoiceEngine::new(cfg).expect("load models");
     if !a.lexicon.is_empty() {
         engine = engine.with_lexicon(Lexicon::new(&a.lexicon));
     }

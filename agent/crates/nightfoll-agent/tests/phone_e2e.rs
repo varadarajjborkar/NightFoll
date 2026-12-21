@@ -991,10 +991,11 @@ async fn demo_openers_do_not_send_a_like_to_the_planner() {
 }
 
 #[tokio::test]
-async fn a_remark_is_ignored_before_the_planner_can_chat_about_it() {
+async fn a_remark_reaches_the_planner_and_acts_on_nothing() {
     let r = rig().await;
     say(&r, "on my phone go home").await;
-    // the exact remarks of the live demo, then two more
+    let acted_before = acted(&r).len();
+    let mut asked = r.planner.requests().len();
     for t in [
         "I know it won't, but anyways.",
         "St I'm still waiting.",
@@ -1002,9 +1003,15 @@ async fn a_remark_is_ignored_before_the_planner_can_chat_about_it() {
         "I think I want to know more about it",
     ] {
         let rep = say(&r, t).await;
-        assert_eq!(rep.route, Route::Ignored, "{t}: {}", rep.render());
+        assert!(
+            !rep.rules.iter().any(|x| x == "empty_input"),
+            "{t}: {}",
+            rep.render()
+        );
+        asked += 1;
+        assert_eq!(r.planner.requests().len(), asked, "{t}: {}", rep.render());
     }
-    assert!(r.planner.requests().is_empty());
+    assert_eq!(acted(&r).len(), acted_before, "{:?}", acted(&r));
 }
 
 #[tokio::test]
@@ -1166,25 +1173,21 @@ fn phone_session(phone: FakePhone) -> impl std::future::Future<Output = Rig> {
 }
 
 #[tokio::test]
-async fn a_long_complaint_about_the_agent_is_ignored_and_never_becomes_a_tap() {
+async fn a_long_complaint_about_the_agent_is_read_and_never_becomes_a_tap() {
     let r = phone_session(FakePhone::on_chats()).await;
     // a tap puts "Settings" in the reference store: the old rewrite turned "click it again" in
     // any long remark into a tap on it
     say(&r, "tap Settings").await;
     let taps = r.phone.state().taps.len();
     let remark = "But and once again it it doesn't even understand that for some reason. I don't know. At one point I I ask it to open um YouTube it does. But when it when I ask it to click on the sec uh I mean while opening the screen obviously it s sorts of feels like he's reading it, but whereas here if I'm click trying to click it, uh I mean asking it to click it on the screen for shots, it's not. I don't know what's the issue, whether it's reading the screen or not or what I I I don't know. But yeah, anyways.";
+    let before = r.planner.requests().len();
     let rep = say(&r, remark).await;
-    assert_eq!(rep.route, Route::Ignored, "{}", rep.render());
-    assert!(
-        rep.render().contains("ignored (remark)"),
-        "{}",
-        rep.render()
-    );
+    assert_ne!(rep.route, Route::Ignored, "{}", rep.render());
+    assert_eq!(r.planner.requests().len(), before + 1, "{}", rep.render());
     assert!(rep.calls.is_empty(), "{}", rep.render());
     assert_eq!(r.phone.state().taps.len(), taps, "no tap");
     assert!(r.phone.state().swipes.is_empty(), "no swipe");
-    assert!(r.planner.requests().is_empty() && r.grounder.requests().is_empty());
-    assert!(rep.message.is_empty(), "silent: {}", rep.message);
+    assert!(r.grounder.requests().is_empty());
     // a story that ends in a request is still read as one (it goes on to the planner)
     let before = r.planner.requests().len();
     let rep = say(

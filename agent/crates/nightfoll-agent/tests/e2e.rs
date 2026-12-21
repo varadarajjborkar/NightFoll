@@ -847,7 +847,8 @@ async fn an_expired_ref_rereads_the_screen_and_plans_again() {
 }
 
 #[tokio::test]
-async fn narration_does_nothing_and_a_request_after_it_still_runs() {
+async fn narration_alone_is_read_and_narration_before_a_request_is_dropped() {
+    // Narration alone is not thrown away: it goes to the planner like any other utterance.
     let model = MockOpenAi::start().await;
     let mock = MockExecutor::new();
     let a = agent_with(mock.clone(), Some(model.base_url()), Answer::No).await;
@@ -855,11 +856,16 @@ async fn narration_does_nothing_and_a_request_after_it_still_runs() {
         "I'll just pause this.",
         "I need to take a pause because I every Messages which I send, it gets registered.",
     ] {
+        let asked = model.requests().len();
         let r = say(&a, said).await;
-        assert_eq!(r.route, Route::Ignored, "{said}: {}", r.render());
+        assert!(
+            !r.rules.iter().any(|x| x == "empty_input"),
+            "{said}: {}",
+            r.render()
+        );
+        assert_eq!(model.requests().len(), asked + 1, "{said}: {}", r.render());
     }
-    assert!(model.requests().is_empty());
-    assert!(mock.calls().is_empty());
+    // the request after narration still runs, on its own words
     let r = say(&a, "I'll just pause this. Uh turn the volume down 20%.").await;
     assert_eq!(r.route, Route::Fast, "{}", r.render());
     assert_eq!(mock.state().volume, 30);

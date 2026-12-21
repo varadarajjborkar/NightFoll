@@ -73,8 +73,6 @@ pub(super) struct Pending {
 #[derive(Default)]
 pub(super) struct ChainState {
     pending: Mutex<Option<Pending>>,
-    /// When the agent last ran a tool for a request.
-    last_act: Mutex<Option<Instant>>,
     /// The request in hand is a question about state: it may read the screen, never change it.
     pub(super) question: std::sync::atomic::AtomicBool,
 }
@@ -86,29 +84,13 @@ impl Agent {
         rep.reply = Some(text);
     }
 
-    /// A remark with no request in it: nothing to do. `true` when the request is finished.
-    pub(super) fn gate_remark(&self, tr: &Transcript, rep: &mut RequestReport) -> bool {
-        if !self.cfg.chains.gate {
-            return false;
-        }
-        let recent = self
-            .chains
-            .last_act
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(60));
-        let g = gate::classify_in(&tr.text, None, self.cfg.chains.min_logprob, recent);
+    /// Mark the request in hand as a state question ("is it open?"): it may read the screen,
+    /// never change it. Nothing is stopped here; the request goes on to the planner either way.
+    pub(super) fn note_question(&self, tr: &Transcript) {
         self.chains.question.store(
-            g.kind == gate::Kind::Question && gate::is_state_question(&tr.text),
+            gate::is_state_question(&tr.text),
             std::sync::atomic::Ordering::SeqCst,
         );
-        if g.kind != gate::Kind::Remark {
-            return false;
-        }
-        rep.rules.push(format!("gate_remark:{}", g.why));
-        rep.route = Route::Ignored;
-        rep.message = "That sounded like a comment, not a request, so I did nothing.".into();
-        true
     }
 
     /// Whether the request in hand is a state question (set by the gate, cleared by the next).
@@ -116,17 +98,6 @@ impl Agent {
         self.chains
             .question
             .load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Remember that this request ran tools (a short statement after it is a follow-up).
-    pub(super) fn note_request(&self, rep: &RequestReport) {
-        if !rep.calls.is_empty() {
-            *self
-                .chains
-                .last_act
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-        }
     }
 
     /// A request that describes its target: search, rank, ask. `true` when it took the request.

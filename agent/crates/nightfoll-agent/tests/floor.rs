@@ -605,17 +605,21 @@ async fn emptying_the_trash_and_purchases_ask_by_default() {
 /// once (the spec rule), not twice.
 #[tokio::test]
 async fn key_chords_quit_and_trash_instant_empty_trash_asks() {
-    for (chord, asks) in [
-        ("cmd+q", false),
-        ("alt+f4", false),
-        ("cmd+delete", false),
-        ("cmd+shift+delete", true),
+    for (chord, said, asks) in [
+        ("cmd+q", "quit it with that key press for me please", false),
+        ("alt+f4", "quit it with that key press for me please", false),
+        (
+            "cmd+delete",
+            "move this file to the trash for me please",
+            false,
+        ),
+        ("cmd+shift+delete", "empty the trash for me please", true),
     ] {
         let model = MockOpenAi::start().await;
         plan(&model, vec![("ui_key", json!({"chord": chord}))]);
         let mock = MockExecutor::new();
         let a = agent(mock.clone(), &model, Answer::No, |_| {}).await;
-        let r = say(&a, "quit it with that key press for me please").await;
+        let r = say(&a, said).await;
         if asks {
             assert_eq!(r.route, Route::Refused, "{chord}: {}", r.render());
             assert!(mock.state().gestures.is_empty());

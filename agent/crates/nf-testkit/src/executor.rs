@@ -792,6 +792,10 @@ impl MockExecutor {
                 None => bad("app required"),
             },
             "app_quit" => match string("app") {
+                // The real executor: the Finder is always running and refuses to quit.
+                Some(app) if app.eq_ignore_ascii_case("finder") => {
+                    ToolOutcome::failure(ErrorCode::Failed, "Finder cannot be quit")
+                }
                 Some(app) => {
                     let before = s.running.len();
                     s.running.retain(|r| !r.eq_ignore_ascii_case(&app));

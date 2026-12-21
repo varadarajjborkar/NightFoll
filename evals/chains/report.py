@@ -35,57 +35,6 @@ def run_cases():
     return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
-def run_gate():
-    subprocess.run([sys.executable, str(HERE / "make_gate_cases.py")], check=True, stdout=subprocess.DEVNULL)
-    cmd = ["nice", "-n", "10", "cargo", "run", "-q", "-p", "nf-chains", "--example", "gate_eval", "--",
-           str(HERE / "gate_cases.jsonl")]
-    out = subprocess.run(cmd, cwd=ROOT / "agent", check=True, capture_output=True, text=True).stdout
-    return [json.loads(line) for line in out.splitlines() if line.strip()]
-
-
-def suite_rows():
-    """Real commands from the command suite (dev and train splits) and the live demo regression."""
-    rows = []
-    for line in (ROOT / "evals/commands/suite.v1.jsonl").read_text().splitlines():
-        r = json.loads(line)
-        if r["expect"] == "call" and r["split"] != "test":
-            rows.append({"text": r["text"], "label": "command"})
-    for line in (ROOT / "evals/live/demo_regression.jsonl").read_text().splitlines():
-        r = json.loads(line)
-        if any(e not in ("ignored", "reply") for e in r["expect"]):
-            rows.append({"text": r["text"], "label": "command"})
-    return rows
-
-
-def gate_suite():
-    import tempfile
-    rows = suite_rows()
-    with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
-        f.write("".join(json.dumps(r) + "\n" for r in rows))
-    cmd = ["nice", "-n", "10", "cargo", "run", "-q", "-p", "nf-chains", "--example", "gate_eval", "--", f.name]
-    out = subprocess.run(cmd, cwd=ROOT / "agent", check=True, capture_output=True, text=True).stdout
-    res = [json.loads(line) for line in out.splitlines() if line.strip()]
-    bad = [r for r in res if r["pred"] == "remark"]
-    print(f"  real commands called remarks (dropped!) {len(bad):>4}/{len(res):<4} {pct(len(bad), len(res))}%   (command suite + demo regression)")
-    for r in bad[:12]:
-        print("    dropped:", r.get("text"))
-
-
-def gate_table(rows):
-    cmd = [r for r in rows if r["label"] == "command"]
-    rem = [r for r in rows if r["label"] == "remark"]
-    q = [r for r in rows if r["label"] == "question"]
-    hit = sum(r["pred"] == "command" for r in cmd)
-    print()
-    print("command gate (rules only, no log-prob)")
-    print(f"  commands passed on       {hit:>3}/{len(cmd):<3} {pct(hit, len(cmd))}%   (a miss does nothing: recoverable)")
-    bad = sum(r["pred"] == "command" for r in rem)
-    print(f"  remarks acted on (false action) {bad:>3}/{len(rem):<3} {pct(bad, len(rem))}%")
-    stopped = sum(r["pred"] == "remark" for r in q)
-    print(f"  questions dropped        {stopped:>3}/{len(q):<3} {pct(stopped, len(q))}%")
-    gate_suite()
-
-
 def pct(a, b):
     return "   - " if b == 0 else f"{100.0 * a / b:5.1f}"
 
@@ -122,7 +71,6 @@ def main():
     else:
         rows = run_cases()
     stats = table(rows)
-    gate_rows = None if a.results else run_gate()
     if a.json:
         print(json.dumps(stats, indent=1))
         return
@@ -136,8 +84,6 @@ def main():
             tot[k] += s[k]
     print(f"{'ALL':<15}{tot['n_ok']:>5}{pct(tot['success'], tot['n_ok']):>9}{pct(tot['unknown'], tot['n_ok']):>9}"
           f"{pct(tot['blocked'], tot['n_ok']):>9}{tot['n_bad']:>6}{pct(tot['false'], tot['n_bad']):>8}{'':>7}{tot['recovered']:>6}")
-    if gate_rows:
-        gate_table(gate_rows)
 
 
 if __name__ == "__main__":

@@ -218,31 +218,22 @@ async fn a_kind_and_a_place_pick_the_row_at_that_place() {
 
 #[tokio::test]
 async fn short_remarks_after_an_action_do_not_repeat_it() {
-    // The planner would repeat the scroll for anything; the gate and the repeat guard stop it.
+    // The planner would repeat the scroll for anything: no classifier stops the remark any more,
+    // the repeat guard stops the identical call.
     for (app, first, remarks) in [
         (
             "Safari",
             "scroll down",
-            vec![
-                "Now let's see what happens.",
-                "It has gotten quite well, but we need a lot of improvement here.",
-                "Anyways.",
-                "Hmm sup bro",
-            ],
+            vec!["Anyways.", "Hmm sup bro", "Fine."],
         ),
         (
             "Notes",
             "scroll down",
-            vec![
-                "We'll see if that works.",
-                "I don't know why.",
-                "Lot of it.",
-            ],
+            vec!["Okay.", "I don't know why.", "Fine."],
         ),
     ] {
         let model = MockOpenAi::start().await;
-        model
-            .set_fallback(|_| MockReply::ToolCalls(vec![("ui_scroll".into(), json!({"dy": 600}))]));
+        model.set_fallback(|_| MockReply::ToolCalls(vec![("ui_scroll".into(), json!({"dy": 5}))]));
         let m = MockExecutor::from_state(state(app, CHATS));
         let a = agent_with(m.clone(), Some(&model)).await;
         say(&a, first).await;
@@ -539,11 +530,14 @@ async fn dictation_keeps_every_sentence_the_planner_cut() {
 }
 
 #[tokio::test]
-async fn fragments_are_ignored_without_a_planner_round() {
+async fn fragments_reach_the_planner_and_never_act() {
+    // Nothing stands in front of the planner: a clipped sentence is read like any other, and a
+    // planner that answers it with chat changes nothing on the machine.
     let model = MockOpenAi::start().await;
     model.set_fallback(|_| MockReply::Text("She's what, she's a girl?".into()));
     let m = MockExecutor::from_state(state("WhatsApp", CHATS));
     let a = agent_with(m.clone(), Some(&model)).await;
+    let mut asked = 0;
     for said in [
         "She's",
         "Could you please uh",
@@ -553,18 +547,14 @@ async fn fragments_are_ignored_without_a_planner_round() {
         "Um sup bro.",
     ] {
         let r = say(&a, said).await;
-        assert_eq!(r.route, Route::Ignored, "{said}: {}", r.render());
         assert!(
-            r.message.is_empty()
-                || !r.message.contains('?')
-                || r.rules.iter().any(|x| x.starts_with("gate_remark")),
-            "{said}"
+            !r.rules.iter().any(|x| x == "empty_input"),
+            "{said}: {}",
+            r.render()
         );
+        asked += 1;
+        assert_eq!(model.requests().len(), asked, "{said}: {}", r.render());
     }
-    assert!(
-        model.requests().is_empty(),
-        "the planner was asked about a fragment"
-    );
     assert!(acts(&m).is_empty());
 }
 
@@ -627,14 +617,30 @@ async fn a_question_about_state_changes_nothing() {
 }
 
 #[tokio::test]
-async fn a_question_about_the_agent_is_not_a_request() {
+async fn a_question_is_read_by_the_planner_and_changes_nothing() {
+    // A planner that answers a question with a click is held to reads only.
+    let model = MockOpenAi::start().await;
+    model.set_fallback(|_| MockReply::ToolCalls(vec![("ui_click".into(), json!({"ref": "e7"}))]));
     let m = MockExecutor::from_state(state("WhatsApp", CHATS));
-    let a = agent(m.clone()).await;
-    for said in ["Has it understood?", "Is it working now?", "did it finish?"] {
+    let a = agent_with(m.clone(), Some(&model)).await;
+    let mut asked = 0;
+    for said in [
+        "Has it understood?",
+        "Is it working now?",
+        "did it finish?",
+        "are you done with that?",
+    ] {
         let r = say(&a, said).await;
-        assert_eq!(r.route, Route::Ignored, "{said}: {}", r.render());
+        asked += 1;
+        assert_ne!(r.route, Route::Ignored, "{said}: {}", r.render());
+        assert_eq!(model.requests().len(), asked, "{said}: {}", r.render());
+        assert!(
+            r.rules.iter().any(|x| x == "question_not_acted"),
+            "{said}: {}",
+            r.render()
+        );
     }
-    assert!(acts(&m).is_empty());
+    assert!(acts(&m).is_empty(), "{:?}", acts(&m));
 }
 
 #[tokio::test]

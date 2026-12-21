@@ -171,64 +171,6 @@ impl SttBackend for Recognizer {
     }
 }
 
-/// Sidecar backend: POSTs raw little-endian f32 PCM to a local server (see
-/// `evals/stt/bark_server.py`, which serves Bark 3.0 Pro with PyTorch on MPS, CUDA or CPU)
-/// and reads `{"text": ...}`. Loopback HTTP only.
-pub struct HttpBackend {
-    url: String,
-    agent: ureq::Agent,
-}
-
-impl HttpBackend {
-    /// Client for an STT server at `base_url`.
-    pub fn new(base_url: &str) -> Result<Self> {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(std::time::Duration::from_secs(20))
-            .build();
-        let url = format!("{}/transcribe", base_url.trim_end_matches('/'));
-        agent
-            .get(&format!("{}/health", base_url.trim_end_matches('/')))
-            .call()
-            .map_err(|e| {
-                VoiceError::Audio(format!("stt sidecar not reachable at {base_url}: {e}"))
-            })?;
-        Ok(Self { url, agent })
-    }
-}
-
-impl SttBackend for HttpBackend {
-    fn transcribe(&self, samples: &[f32]) -> Decoded {
-        if samples.len() < (SAMPLE_RATE as usize) / 10 {
-            return Decoded {
-                text: String::new(),
-                confidence: None,
-                words: Vec::new(),
-            };
-        }
-        let mut body = Vec::with_capacity(samples.len() * 4);
-        for s in samples {
-            body.extend_from_slice(&s.to_le_bytes());
-        }
-        let text = self
-            .agent
-            .post(&self.url)
-            .set("Content-Type", "application/octet-stream")
-            .send_bytes(&body)
-            .ok()
-            .and_then(|r| r.into_json::<serde_json::Value>().ok())
-            .and_then(|v| v["text"].as_str().map(|t| t.trim().to_string()))
-            .unwrap_or_default();
-        Decoded {
-            text,
-            confidence: None,
-            words: Vec::new(),
-        }
-    }
-    fn name(&self) -> &str {
-        "http sidecar"
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

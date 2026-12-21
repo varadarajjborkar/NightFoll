@@ -25,7 +25,7 @@ from typing import Any, Iterable
 
 from .common import read_jsonl
 from .prompts import planner_system
-from .toolcalls import ToolCall, openai_tools, parse_tool_calls, render_tool_calls
+from .toolcalls import ToolCall, android_tools, openai_tools, parse_tool_calls, render_tool_calls
 
 MAX_TOOL_TEXT = 600  # chars kept from tool responses in converted open data
 
@@ -327,12 +327,17 @@ CONVERTERS = {"toolace": convert_toolace, "hermes": convert_hermes, "when2call":
 
 # ------------------------------------------------------------------ rendering
 
+def tool_platform(row: dict[str, Any]) -> str | None:
+    """Platform that filters the tool catalogue: macos and windows use spec/tools.json as before, android uses the 0.4.0 draft (19 tools); anything else gets the full list."""
+    return row.get("platform") if row.get("platform") in ("macos", "windows", "android") else None
+
+
 def pick_tools(row: dict[str, Any], rng: random.Random, full_prob: float = 0.5, platform: str | None = None,
                distractors: tuple[int, int] = (6, 22)) -> list[dict[str, Any]]:
     """Tool list for a row. NightFoll rows use the full catalogue with probability full_prob, else gold tools plus lo..hi distractors."""
     if row["tools"] != "nightfoll":
         return row["tools"]
-    allt = openai_tools(platform=platform)
+    allt = android_tools() if platform == "android" else openai_tools(platform=platform)
     if rng.random() < full_prob:
         return allt
     gold = {c["name"] for c in row["target"].get("calls", [])}
@@ -363,7 +368,7 @@ def build_messages(row: dict[str, Any]) -> list[dict[str, Any]]:
 def render_sft(tokenizer, row: dict[str, Any], rng: random.Random, full_prob: float = 0.5, enable_thinking: bool = False,
                distractors: tuple[int, int] = (6, 22)) -> tuple[str, str]:
     """(prompt_text, completion_text). The prompt ends with the generation prefix; completion ends with <|im_end|>."""
-    tools = pick_tools(row, rng, full_prob, row.get("platform") if row.get("platform") in ("macos", "windows") else None, distractors)
+    tools = pick_tools(row, rng, full_prob, tool_platform(row), distractors)
     prompt = tokenizer.apply_chat_template(build_messages(row), tools=tools, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking)
     return prompt, assistant_text(row["target"]) + "<|im_end|>"
 
@@ -383,7 +388,7 @@ def grpo_rows(tokenizer, rows: list[dict[str, Any]], seed: int = 0, full_prob: f
     out = []
     for r in rows:
         msgs = build_messages(r)
-        tools = pick_tools(r, rng, full_prob, r.get("platform") if r.get("platform") in ("macos", "windows") else None)
+        tools = pick_tools(r, rng, full_prob, tool_platform(r))
         msgs[0] = {"role": "system", "content": system_block_with_tools(tokenizer, msgs[0]["content"], tools)}
         out.append({"id": r["id"], "prompt": msgs, "target": json.dumps(r["target"]), "source": r["source"]})
     return out

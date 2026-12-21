@@ -59,7 +59,7 @@ impl VoiceEngine {
         })
     }
 
-    /// Use another backend (for example [`crate::stt::HttpBackend`]); VAD and turn logic
+    /// Use another backend (another engine behind the [`crate::stt::SttBackend`] trait); VAD and turn logic
     /// still come from `cfg`, but the sherpa model files are not loaded.
     pub fn with_backend(cfg: VoiceConfig, backend: Arc<dyn SttBackend>) -> Self {
         Self {
@@ -461,6 +461,21 @@ impl Worker {
     /// Correct a recognizer transcript: against the utterance vocabulary when there is one,
     /// else with the fixed lexicon.
     fn post(&self, text: &str) -> (String, Vec<nf_vocab::Correction>) {
+        // A Latin-script language and a transcript in another script ("Опен превью."): read it
+        // as Latin first so the correction below finds the word, or drop it.
+        let guarded;
+        let text = if crate::script::is_latin_language(&self.cfg.language) {
+            match crate::script::guard(text) {
+                crate::script::Script::Latin => text,
+                crate::script::Script::Transliterated(t) => {
+                    guarded = t;
+                    guarded.as_str()
+                }
+                crate::script::Script::Foreign => return (String::new(), Vec::new()),
+            }
+        } else {
+            text
+        };
         if let Some(v) = &self.vocab {
             let c = v.corrector.correct(text, &self.turn_vocab);
             return (c.text, c.changes);

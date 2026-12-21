@@ -1,41 +1,58 @@
-# Next planner run, with the forgetting fix (probe of 2026-12-19, arms 0, A, W, W2, W3 on 144 website-vs-app names, 200 ARC, 50 off-task requests).
-# Result: no significant loss on names or ARC for any arm; off-task answers dropped for A (-8.0 points), W2 (-6.0) and W3 (-4.0), W (-2.0): the tuned model
-# sometimes refuses a plain question ("I can't browse the web", "I can't translate. I control your computer."). Small n, McNemar p above 0.2, but the drop rule
-# (over 3 points) fired, so the next run guards against it:
-#  - general data mix 30 percent (range 20 to 50): short plain Q&A, translation, arithmetic and ARC-train style questions that must be ANSWERED in text without a tool,
-#    built by the data workstream into planner/general.jsonl, with every probe item (nf_train.forgetting sets) and every eval item excluded
-#  - lr 2e-4 to 1e-4, LoRA rank 32 to 16 (alpha 32); continuation stages use at most 5e-5
-#  - the forgetting probe is a standing eval: run `python -m nf_train.forgetting run` on every candidate adapter and `compare` against arm 0 before it can be chosen
+# Planner run plan_v2 (box config; paths are the Vast A100 layout under /workspace/train).
+# Why: forgetting probe of 2026-12-19 (arms 0, A, W, W2, W3): no loss on names or ARC, but off-task answers dropped for A (-8.0), W2 (-6.0), W3 (-4.0), W (-2.0)
+# (the tuned model sometimes refuses a plain question: "I can't browse the web", "I can't translate. I control your computer."). The drop rule (over 3 points) fired, so:
+#  - general text-answer data is 30 percent of the mix (range 20 to 50): ml/data/general/build.py -> planner/general.jsonl (answers in text, no tool call; probe and eval items excluded)
+#  - context_block rows (ml/data/context_block, machine-context block in the user turn, 20 percent of states sealed) at 15 percent, so the adapter reads the block
+#  - pointer and negatives rows of planner03 (what made W strong on pointer calls and ask-first rows) stay in, because this run starts from the base model, not from W
+#  - lr 1e-4, LoRA rank 16 (alpha 32); the forgetting probe is a standing eval: run on the chosen adapter and compared with arm 0 and W before any claim
+# Cut against the first draft of this file: 4,400 rows for one epoch instead of 8,000 for two (paid-box budget); nightfoll_paraphrase is not built, so it is not in the mix.
+# Row count is checked against the measured step time in the first minutes of the run.
 task: plan
 base_model: LoyalAI/Underdog-Poodle-4B
-output_dir: ~/nightfoll-data/runs/plan_sft_v2
+output_dir: /workspace/train/work_plan_v2/runs/plan_v2
 data:
   sources:
-    nightfoll: ~/nightfoll-data/datasets/planner/nightfoll.jsonl
-    nightfoll_paraphrase: ~/nightfoll-data/datasets/planner/nightfoll_paraphrase.jsonl
-    toolace: ~/nightfoll-data/datasets/planner/toolace.jsonl
-    hermes: ~/nightfoll-data/datasets/planner/hermes.jsonl
-    when2call: ~/nightfoll-data/datasets/planner/when2call.jsonl
-    glaive: ~/nightfoll-data/datasets/planner/glaive.jsonl
-    general: ~/nightfoll-data/datasets/planner/general.jsonl      # to be built; answers in text, no tool call
-  weights: {nightfoll: 0.30, nightfoll_paraphrase: 0.10, toolace: 0.07, hermes: 0.05, when2call: 0.10, glaive: 0.08, general: 0.30}
-  total: 8000
+    nightfoll: /workspace/train/input/planner/nightfoll.jsonl
+    pointer: /workspace/train/input/planner03/pointer.jsonl
+    negatives: /workspace/train/input/planner03/negatives.jsonl
+    context_block: /workspace/train/input/planner_v2/context_block_all.jsonl
+    general: /workspace/train/input/planner_v2/general.jsonl
+    when2call: /workspace/train/input/planner/when2call.jsonl
+    toolace: /workspace/train/input/planner/toolace.jsonl
+    hermes: /workspace/train/input/planner/hermes.jsonl
+    glaive: /workspace/train/input/planner/glaive.jsonl
+  weights: {general: 0.30, nightfoll: 0.17, pointer: 0.13, negatives: 0.08, context_block: 0.15, when2call: 0.07, toolace: 0.04, hermes: 0.03, glaive: 0.03}
+  total: 4400
   max_val: 600
-  full_tools_prob: 0.25
-  exclude_hashes_file: ~/nightfoll-data/datasets/ab/exclude_hashes.txt
+  max_len: 6144
+  full_tools_prob: 0.2
+  distractors: [6, 12]
+  exclude_hashes_file: /workspace/train/work_plan03/cfg/exclude_all.txt
 lora: {r: 16, alpha: 32, dropout: 0.05}
 train:
   lr: 1.0e-4
-  epochs: 2
-  per_device_batch: 4
+  epochs: 1
+  per_device_batch: 2
   grad_accum: 4
   warmup: 0.03
   scheduler: cosine
-  eval_steps: 100
-  save_steps: 100
+  eval_steps: 1000
+  save_steps: 110
+  logging_steps: 5
   dtype: bfloat16
   attn: sdpa
-  workers: 2
-  max_runtime_s: 12600
+  workers: 4
+  max_runtime_s: 5400
   seed: 0
-preflight: {params_b: 4.7, seq_len: 3000, min_free_disk_gb: 40, min_free_ram_gb: 6, require_cuda: true}
+  resume: true
+  load_best: false
+supervisor:
+  enabled: true
+  eval_every: 110
+  eval_at_start: false
+  dev_n: 240
+  dev_sources: [nightfoll-templates, nightfoll-context, nightfoll-pointer, nightfoll-negatives]
+  wrong_action_weight: 1.0
+  patience: 3
+  min_delta: 0.01
+preflight: {params_b: 4.7, seq_len: 3000, min_free_disk_gb: 20, min_free_ram_gb: 6, require_cuda: true, vram_check: false}

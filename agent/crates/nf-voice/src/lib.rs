@@ -13,6 +13,7 @@ pub mod config;
 pub mod error;
 pub mod lexicon;
 pub mod save;
+pub mod script;
 pub mod session;
 /// Audio sources: the microphone and WAV files.
 pub mod source;
@@ -21,7 +22,6 @@ pub mod turn;
 /// Transcript and other public value types.
 pub mod types;
 pub mod vad;
-pub mod whisper;
 
 pub use config::{Mode, ModelPaths, VoiceConfig};
 pub use error::VoiceError;

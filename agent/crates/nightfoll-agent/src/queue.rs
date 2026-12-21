@@ -1,68 +1,11 @@
 //! Speech that arrives while a request runs.
 //!
-//! The next utterances queue behind the running request. The demo of 2026-12-21 showed that some
-//! of them should never run: "Okay." and "Yep." said to the room, and a request the running one
-//! already carries out (the same thing said twice, or its own tail). [`drop_reason`] says why a
-//! queued utterance is skipped, so the log can show it; everything else runs in order. Pure: no
-//! app, site or phrase of one demo is named here.
-
-/// Words that acknowledge or hesitate and ask for nothing.
-const ACK: &[&str] = &[
-    "uh",
-    "uhh",
-    "um",
-    "umm",
-    "er",
-    "erm",
-    "ah",
-    "oh",
-    "hmm",
-    "hm",
-    "mm",
-    "mhm",
-    "huh",
-    "okay",
-    "ok",
-    "alright",
-    "right",
-    "so",
-    "well",
-    "yeah",
-    "yep",
-    "yup",
-    "yes",
-    "sure",
-    "fine",
-    "good",
-    "great",
-    "cool",
-    "nice",
-    "perfect",
-    "thanks",
-    "thank",
-    "you",
-    "got",
-    "it",
-    "i",
-    "see",
-    "understood",
-    "noted",
-    "exactly",
-    "correct",
-    "wow",
-    "anyway",
-    "anyways",
-    "all",
-    "know",
-    "like",
-    "then",
-    "now",
-    "alrighty",
-    "super",
-    "awesome",
-    "no",
-    "problem",
-];
+//! The next utterances queue behind the running request and every one of them runs, in order,
+//! with one exception: a request that a request before it already carried out (the same thing
+//! said twice, or its own tail). It is skipped only when that request succeeded at the action.
+//! After a failure, a refusal or a question the queued utterance runs, because the user is saying
+//! it again for a reason. [`drop_reason`] says why one is skipped, so the log can show it. Pure:
+//! no app, site or phrase of one demo is named here.
 
 /// Words that say please or hedge and add no request.
 const SOFT: &[&str] = &[
@@ -81,18 +24,11 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the utterance is only an acknowledgement or a hesitation ("Okay.", "Yep.", "Yeah, got
-/// it", "Thanks"): nothing to run.
-pub fn is_acknowledgement(text: &str) -> bool {
-    let w = words(text);
-    !w.is_empty() && w.iter().all(|x| ACK.contains(&x.as_str()))
-}
-
 /// The words that carry the request: what is left without please, hedges and pronouns.
 fn core(text: &str) -> Vec<String> {
     let mut v: Vec<String> = words(text)
         .into_iter()
-        .filter(|w| !SOFT.contains(&w.as_str()) && !ACK.contains(&w.as_str()))
+        .filter(|w| !SOFT.contains(&w.as_str()))
         .collect();
     v.sort();
     v.dedup();
@@ -113,15 +49,24 @@ pub fn already_satisfied(queued: &str, done: &str) -> bool {
     q.len() >= 2 && q.iter().all(|w| d.contains(w))
 }
 
-/// Why a queued utterance is skipped, or `None` when it runs. `standing_offer`: an offer waits
-/// for a "yes", so an acknowledgement is an answer and is kept. `done`: the texts of the
-/// requests that ran or are running in this turn.
-pub fn drop_reason(text: &str, standing_offer: bool, done: &[String]) -> Option<&'static str> {
-    if !standing_offer && is_acknowledgement(text) {
-        return Some("acknowledgement");
-    }
-    if done.iter().any(|d| already_satisfied(text, d)) {
-        return Some("already satisfied by the running request");
+/// What ran for an earlier utterance of this turn: its text, and whether it succeeded at what it
+/// did (it ran at least one action and every action went through).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ran {
+    /// What was said.
+    pub text: String,
+    /// The request carried out its action.
+    pub succeeded: bool,
+}
+
+/// Why a queued utterance is skipped, or `None` when it runs: a request that ran earlier in this
+/// turn and succeeded already carries it out.
+pub fn drop_reason(text: &str, done: &[Ran]) -> Option<&'static str> {
+    if done
+        .iter()
+        .any(|d| d.succeeded && already_satisfied(text, &d.text))
+    {
+        return Some("already satisfied by the request that just succeeded");
     }
     None
 }
@@ -129,36 +74,6 @@ pub fn drop_reason(text: &str, standing_offer: bool, done: &[String]) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn acknowledgements_and_fillers_are_not_requests() {
-        for t in [
-            "Okay.",
-            "Yep.",
-            "Yeah.",
-            "Uh okay.",
-            "Yeah, got it.",
-            "Thanks!",
-            "Sure",
-            "Hmm, right.",
-            "Alright, cool.",
-            "Mm-hmm",
-            "I see.",
-            "Perfect, thank you",
-        ] {
-            assert!(is_acknowledgement(t), "{t}");
-        }
-        for t in [
-            "Okay, close the tab.",
-            "Yes close it",
-            "Okay pause the video",
-            "scroll up",
-            "no, the other one",
-            "",
-        ] {
-            assert!(!is_acknowledgement(t), "{t}");
-        }
-    }
 
     #[test]
     fn a_request_the_running_one_carries_is_satisfied() {
@@ -184,13 +99,49 @@ mod tests {
         ));
     }
 
+    fn ran(text: &str, succeeded: bool) -> Ran {
+        Ran {
+            text: text.into(),
+            succeeded,
+        }
+    }
+
     #[test]
-    fn an_answer_to_a_standing_offer_is_kept() {
-        assert_eq!(drop_reason("Yes.", false, &[]), Some("acknowledgement"));
-        assert_eq!(drop_reason("Yes.", true, &[]), None);
+    fn acknowledgements_and_fillers_are_requests_like_any_other() {
+        for t in [
+            "Okay.",
+            "Yep.",
+            "Um",
+            "Uh okay.",
+            "Thanks!",
+            "So anyways, uh",
+            "Yes.",
+        ] {
+            assert_eq!(drop_reason(t, &[]), None, "{t}");
+            assert_eq!(drop_reason(t, &[ran("open Kaggle", true)]), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_repeat_is_skipped_only_when_the_request_before_it_succeeded() {
+        let said = "Please press cross on finder";
+        assert!(drop_reason(said, &[ran("Press Cross on Finder", true)]).is_some());
+        // a failure, a refusal or a question: the user says it again for a reason, so it runs
         assert_eq!(
-            drop_reason("open Kaggle", true, &["please open Kaggle".into()]),
-            Some("already satisfied by the running request")
+            drop_reason(said, &[ran("Press Cross on Finder", false)]),
+            None
+        );
+        assert_eq!(
+            drop_reason("open Kaggle", &[ran("could you open Kaggle", false)]),
+            None
+        );
+        // a different request is never skipped
+        assert_eq!(drop_reason("scroll up", &[ran("scroll down", true)]), None);
+        // paraphrase in another app
+        assert!(drop_reason("please scroll down", &[ran("scroll down", true)]).is_some());
+        assert_eq!(
+            drop_reason("please scroll down", &[ran("scroll down", false)]),
+            None
         );
     }
 }

@@ -174,10 +174,8 @@ side = "auto"                # colour you play: auto (the one at the bottom), wh
 square_px = 0                # side of one square in screen units, 0 to measure it
 locate = "auto"              # how the board is found: auto (accessibility, then grounder), ax, grounder
 
-# Command gate, verified chains and search-then-select.
+# Verified chains and search-then-select.
 [chains]
-gate = true                  # a remark with no request in it produces no action
-min_logprob = -1.5           # a weakly stated command under this planner log-prob is a remark
 verify = false               # check the screen after each chain step (one extra read per step)
 search = false               # describe it, I search and ask: "open the video of ..."
 settle_ms = 300              # wait after a step before reading the screen

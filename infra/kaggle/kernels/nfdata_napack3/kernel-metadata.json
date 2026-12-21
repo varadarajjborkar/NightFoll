@@ -1,0 +1,31 @@
+{
+  "id": "USER/nfdata-napack3",
+  "title": "nfdata napack3",
+  "code_file": "run.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": false,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [
+    "USER/nfdata-agentnet0",
+    "USER/nfdata-agentnet1",
+    "USER/nfdata-agentnet2",
+    "USER/nfdata-agentnet3",
+    "USER/nfdata-guirilla",
+    "USER/nfdata-guirilla-train",
+    "USER/nfdata-guiset",
+    "USER/nfdata-gxgroundcua",
+    "USER/nfdata-gxintentloc",
+    "USER/nfdata-gxosatlaslinux",
+    "USER/nfdata-gxosatlaswin",
+    "USER/nfdata-gxshowui",
+    "USER/nfdata-nadrag",
+    "USER/nfdata-naguidrag",
+    "USER/nfdata-namolmo",
+    "USER/nfdata-nawebchain"
+  ],
+  "model_sources": []
+}

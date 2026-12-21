@@ -5,6 +5,7 @@ mod chain;
 mod chains;
 mod dictation;
 mod digest;
+mod followup;
 mod guard;
 mod history;
 mod license;
@@ -14,6 +15,7 @@ mod phone;
 mod pointer;
 mod pointrec;
 mod repair;
+mod scrollfix;
 mod skills;
 mod stale;
 mod tabfix;
@@ -169,11 +171,12 @@ struct Block {
     info: ContextInfo,
 }
 
-/// Words that carry no request on their own. "yes" and "no" are not here: they answer questions.
-const FILLERS: &[&str] = &[
-    "uh", "uhh", "um", "umm", "hmm", "hm", "mm", "mmm", "mhm", "ah", "oh", "er", "erm", "huh",
-    "okay", "ok", "alright", "right", "so", "well", "like", "you", "know", "yeah", "all", "anyway",
-    "anyways", "yep",
+/// Pure disfluency tokens: the sounds a speaker makes while thinking. A transcript made only of
+/// these has no word in it, so it is empty input, not a request. Every other word, "okay" and
+/// "yeah" and "sorry" included, is a word the planner reads.
+const DISFLUENCIES: &[&str] = &[
+    "uh", "uhh", "uhm", "um", "umm", "er", "erm", "ah", "ahh", "mm", "mmm", "mhm", "hm", "hmm",
+    "hmmm", "mmhmm", "mmhm", "mhmm",
 ];
 
 /// A person's name as the screen shows it: one to four words, each starting with a capital.
@@ -187,28 +190,15 @@ fn looks_like_name(s: &str) -> bool {
         })
 }
 
-/// True when `text` is only filler words and punctuation ("Uh.", "Um", "You know.", "Mm-hmm").
-fn is_filler(text: &str) -> bool {
-    let mut any = false;
-    for w in text
-        .split(|c: char| c.is_whitespace() || c == '-')
+/// True when `text` holds nothing but disfluency tokens and punctuation ("Uh.", "Um", "Mm-hmm").
+fn is_disfluency_only(text: &str) -> bool {
+    text.split(|c: char| c.is_whitespace() || c == '-')
         .map(|w| {
             w.trim_matches(|c: char| !c.is_alphanumeric())
                 .to_lowercase()
         })
         .filter(|w| !w.is_empty())
-    {
-        any = true;
-        let w = if w == "hmm" || w.starts_with("hm") || w.starts_with("mm") {
-            "hmm".to_string()
-        } else {
-            w
-        };
-        if !FILLERS.contains(&w.as_str()) {
-            return false;
-        }
-    }
-    any
+        .all(|w| DISFLUENCIES.contains(&w.as_str()))
 }
 
 /// `haystack` with every occurrence of `secret` replaced (whole words only for short secrets).
@@ -266,6 +256,8 @@ pub struct Agent {
     host_apps: Mutex<Vec<String>>,
     /// The last request that was a real one, for "try again".
     last_said: Mutex<Option<String>>,
+    /// The turn before this one, for corrections and the license check.
+    turns: followup::Turns,
     /// Where the last click landed (`ref` or `x`/`y`), for "it requires a double click".
     last_click: Mutex<Option<(Instant, Value)>>,
     /// What "his", "that one", "the second one" and "again" can mean (bounded).
@@ -430,6 +422,7 @@ impl Agent {
             board: board::BoardState::default(),
             host_apps: Mutex::new(host_apps),
             last_said: Mutex::new(None),
+            turns: followup::Turns::default(),
             last_click: Mutex::new(None),
             ents: Mutex::new(nf_context::entities::Store::default()),
             phone: PhoneHub::new(&cfg),
@@ -1020,11 +1013,6 @@ impl Agent {
         )]))
     }
 
-    /// Whether an offer ("say yes to open the site") waits for an answer.
-    pub fn has_standing_offer(&self) -> bool {
-        self.cfg.context.machine && self.mlock().memory.offer(unix_now()).is_some()
-    }
-
     /// The app that a failed `app_open` or `app_focus` could not find.
     fn missing_app(steps: &[PriorStep]) -> Option<String> {
         steps.iter().find_map(|s| {
@@ -1267,13 +1255,6 @@ impl Agent {
         if let Some(ms) = tr.stt_latency_ms {
             trace.record("stt", Duration::from_millis(ms));
         }
-        // A long story or a complaint about the agent is not a request, and no reference word in
-        // it may be turned into a tap ("once again it doesn't understand ... click it" was).
-        if self.platform == Platform::Android && self.phone_remark(&tr, &mut rep) {
-            rep.stages = trace.stages();
-            rep.total_ms = started.elapsed().as_secs_f64() * 1000.0;
-            return rep;
-        }
         let click = self.resolve_entities(&mut tr, &mut rep);
         if self.platform == Platform::Android {
             self.phone_pipeline(&tr, &trace, &cancel, &mut rep, started)
@@ -1283,7 +1264,6 @@ impl Agent {
                 .await;
         }
         self.history_record(&tr, &rep);
-        self.note_request(&rep);
         self.px.mark_request();
         self.hub.disarm();
         rep.stages = trace.stages();
@@ -1306,15 +1286,17 @@ impl Agent {
         rep: &mut RequestReport,
         started: Instant,
     ) {
-        // The speaker narrates ("I'll just pause this"): not a request. A request after it stays.
+        // The one thing never taken for a request: a transcript with no word in it (only "uh",
+        // "um", "hmm"). Every other utterance, "okay" and "sorry?" included, is read.
+        if is_disfluency_only(&tr.text) {
+            rep.rules.push("empty_input".into());
+            rep.route = Route::Ignored;
+            return;
+        }
+        // The speaker narrates ("I'll just pause this") before a request: act on the request.
         let stripped;
         let tr = match tone::strip_narration(&tr.text) {
             tone::Narration::None => tr,
-            tone::Narration::Only => {
-                rep.rules.push("narration".into());
-                rep.route = Route::Ignored;
-                return;
-            }
             tone::Narration::Rest(text) => {
                 rep.rules.push("narration_dropped".into());
                 stripped = Transcript { text, ..tr.clone() };
@@ -1340,11 +1322,6 @@ impl Agent {
                 .bare_app_switch(&tr.text)
                 .map(|app| vec![ToolCall::new("app_focus", json!({ "app": app }))])
         });
-        // 0b. Filler only ("uh", "okay", "you know"): the turn detector closed on a hesitation.
-        if pre.is_none() && is_filler(&tr.text) {
-            rep.route = Route::Ignored;
-            return;
-        }
         // 0b2. Requests that sit inside long sentences or need the screen: scroll to the end, a tab by
         // name, "open X" with an X tab open, a row of a list, "close Wi-Fi" in System Settings.
         if pre.is_none() && self.mac_intents(tr, trace, cancel, rep, started).await {
@@ -1391,6 +1368,13 @@ impl Agent {
                 let g = trace.stage("fastpath");
                 decision = self.fast.decide(&tr.text, &fctx);
                 g.finish();
+            }
+            // A clarification of the turn before it ("as in the red one", "I meant ...") is read
+            // with that turn, by the planner: a rule that matches its words alone would answer a
+            // different question.
+            if matches!(decision, Decision::Match(_)) && self.is_follow_up(&tr.text) {
+                rep.rules.push("clarification_to_planner".into());
+                decision = Decision::Defer(DeferReason::NoMatch);
             }
             self.set_decided(&fctx);
             match decision {
@@ -1441,6 +1425,10 @@ impl Agent {
                 }
                 Decision::Defer(why) => {
                     tracing::debug!(?why, "fast path deferred");
+                    // "Delete whatever is typed in there": a field is emptied, in any app.
+                    if self.clear_field(tr, trace, cancel, rep, started).await {
+                        return;
+                    }
                     // "click the chat called me in WhatsApp" with the terminal in front.
                     self.focus_named_app(tr, trace, cancel, rep, started).await;
                     // A like of a post, video or reel is a click on the page's like button.
@@ -1464,10 +1452,8 @@ impl Agent {
                     if self.compose_plan(tr).is_none() && self.offer_add_to_draft(tr, rep) {
                         return;
                     }
-                    // A remark with no request in it does nothing; a described target is searched.
-                    if self.gate_remark(tr, rep) {
-                        return;
-                    }
+                    // A state question may read the screen, never change it. Nothing is dropped.
+                    self.note_question(tr);
                     if self.search_open_ended(tr, cancel, rep).await {
                         return;
                     }
@@ -1802,7 +1788,15 @@ impl Agent {
         };
         // A correction says what should have happened; tell the planner so it plans that instead
         // of reading the last action's words as a new request.
-        let block = if self.cfg.chains.gate && nf_chains::gate::is_correction(&tr.text) {
+        // A correction or a clarification carries the turn before it.
+        let block = match self.previous_request_line(&tr.text) {
+            Some(line) => Some(match block {
+                Some(b) => format!("{b}\n{line}"),
+                None => line,
+            }),
+            None => block,
+        };
+        let block = if nf_chains::gate::is_correction(&tr.text) {
             let note =
                 "The user is correcting the last action. Plan what they say should have happened, on exactly the thing they name (a tab is not its app or its window).";
             Some(match block {
@@ -1969,6 +1963,8 @@ impl Agent {
                 return Vec::new();
             }
         }
+        // A scroll with no amount of its own goes about 80 percent of the visible height.
+        self.fit_scrolls(request, &mut calls, cancel, rep).await;
         // A send, a submit or an enter nobody asked for in this utterance is not run, whatever
         // draft the context holds ("Anyways." after a cancelled message pressed enter).
         let before = calls.len();
@@ -1980,26 +1976,38 @@ impl Agent {
         });
         if calls.is_empty() && before > 0 {
             rep.rules.push("unasked_submit_or_repeat".into());
-            rep.route = Route::Ignored;
+            Self::refuse_plainly(rep, "That was a send or a repeat you did not ask for.");
             return Vec::new();
         }
         // A planner call that changes system state or sends a key or a scroll runs only when the
         // utterance asks for that kind of effect (a remark about audio does not mute).
         if rep.route == Route::Planner {
             let before = calls.len();
-            calls.retain(|c| match license::unlicensed(request, c) {
-                Some(why) => {
-                    rep.refusals.push(format!(
-                        "{}: {why} (license.unlicensed)",
-                        nf_safety::describe_call(c)
-                    ));
-                    false
-                }
-                None => true,
-            });
+            let previous = self.previous_text();
+            calls.retain(
+                |c| match license::unlicensed(request, previous.as_deref(), c) {
+                    Some(why) => {
+                        rep.refusals.push(format!(
+                            "{}: {why} (license.unlicensed)",
+                            nf_safety::describe_call(c)
+                        ));
+                        false
+                    }
+                    None => true,
+                },
+            );
             if calls.is_empty() && before > 0 {
                 rep.rules.push("unlicensed_action".into());
-                rep.route = Route::Ignored;
+                let what = rep
+                    .refusals
+                    .last()
+                    .and_then(|r| r.split(": ").next())
+                    .unwrap_or("that")
+                    .to_string();
+                Self::refuse_plainly(
+                    rep,
+                    &format!("I did not do that ({what}): it was not what you asked for."),
+                );
                 return Vec::new();
             }
         }
@@ -2163,6 +2171,11 @@ impl Agent {
                 .await;
             self.tracker.end_synthetic();
             guard.after_run(&call, Instant::now());
+            // What this request decided on is no longer the screen once our own action ran: the
+            // next plan of the same request (a scroll, a pointer click) learns the screen anew.
+            if res.as_ref().is_ok_and(|o| o.ok) && !perception::is_read_tool(&call.name) {
+                *self.decided.lock().unwrap_or_else(|e| e.into_inner()) = Decided::default();
+            }
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             match res {
                 Ok(outcome) => {
@@ -2274,6 +2287,9 @@ impl Agent {
             }
         }
         g.finish();
+        // An app that cannot quit (the Finder): close its windows instead and say so.
+        self.close_windows_of_unquittable(&mut steps, cancel, rep)
+            .await;
         self.note_acted(&steps);
         steps
     }
@@ -2647,6 +2663,12 @@ impl Agent {
         }
     }
 
+    /// A refusal is said as one, never as "Done.": the route is Refused and the message says so.
+    fn refuse_plainly(rep: &mut RequestReport, message: &str) {
+        rep.route = Route::Refused;
+        rep.message = message.to_string();
+    }
+
     /// Sleep unless the request is cancelled first. False when cancelled.
     async fn nap(d: Duration, cancel: &CancelToken) -> bool {
         tokio::select! {
@@ -2816,34 +2838,30 @@ mod tests {
     }
 
     #[test]
-    fn filler_only_turns_are_ignored() {
-        // Second demo, 2026-12-20.
-        assert!(is_filler("All right. Uh"));
-        assert!(is_filler("Anyways, um"));
-        assert!(!is_filler("all apps"));
+    fn only_a_transcript_with_no_word_in_it_is_empty_input() {
         for t in [
-            "Uh",
-            "Um",
-            "Uh.",
-            "Okay.",
-            "You know.",
-            "Mm-hmm.",
-            "Hmm",
-            "uh, okay",
-            "Mmhmm",
+            "Uh", "Um", "Uh.", "Uhm", "Er...", "Ah", "Mm-hmm.", "Hmm", "uh, um", "Mmhmm", "", ".",
+            "Hmm, uh.",
         ] {
-            assert!(is_filler(t), "{t}");
+            assert!(is_disfluency_only(t), "{t}");
         }
+        // everything else has a word in it, and is read
         for t in [
-            "",
-            "yes",
+            "Okay.",
+            "Yeah",
+            "Yes",
             "no",
-            "Hey Dad.",
-            "okay open chrome",
+            "sorry?",
+            "You know.",
+            "Anyways, um",
+            "All right. Uh",
             "uh close this tab",
-            "you",
+            "okay open chrome",
+            "Hey Dad.",
+            "right",
+            "ah okay",
         ] {
-            assert_eq!(is_filler(t), t == "you", "{t}");
+            assert!(!is_disfluency_only(t), "{t}");
         }
     }
 

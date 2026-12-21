@@ -3,7 +3,7 @@
 //! Layers, in the order a request meets them:
 //!
 //! 0. [`cancel`]: "no wait, don't send" drops what was cancelled before anything is read.
-//! 1. [`gate`]: command, question or remark, before any planning.
+//! 1. [`gate`]: verbs, requests, state questions and corrections read from one utterance.
 //! 2. [`risk`]: the one table of which actions ask first.
 //! 3. [`observe`] and [`post`]: typed facts read from the screen and the exact checks on them.
 //! 4. [`unit`]: one action, run, checked, with allow-listed recovery and at most two retries.

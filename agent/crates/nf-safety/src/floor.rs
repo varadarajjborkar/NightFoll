@@ -953,6 +953,11 @@ impl PlanGuard<'_> {
         if is_ui(&c.name) && !keeps_focus(&c.name) {
             self.baseline_valid = false;
         }
+        // Our own action may change the window title (a document's page, a feed's heading): the
+        // title is no longer a baseline for the next call of this plan. The front app still is.
+        if is_ui(&c.name) {
+            self.baseline.window_title = None;
+        }
         if !keeps_dedup(&c.name) {
             self.last = signature(c);
         }
@@ -1306,6 +1311,39 @@ mod tests {
         g.after_run(&s, Instant::now());
         assert!(matches!(
             run(&mut g, &c, &facts("Safari", "")),
+            Verdict::Replan(_)
+        ));
+    }
+
+    #[test]
+    fn our_own_scroll_changing_the_window_title_is_not_drift() {
+        // Preview shows "Page 3 of 20" in its title: scrolling changes it.
+        let f = floor();
+        let base = Decided {
+            front_app: Some("Preview".into()),
+            window_title: Some("doc.pdf (page 1 of 20)".into()),
+        };
+        let mut g = f.plan("scroll all the way down", base.clone());
+        let s = call("ui_scroll", json!({"dy": 1500}));
+        assert_eq!(
+            run(&mut g, &s, &facts("Preview", "doc.pdf (page 1 of 20)")),
+            Verdict::Allow
+        );
+        g.after_run(&s, Instant::now());
+        for page in [4, 8, 12] {
+            let t = format!("doc.pdf (page {page} of 20)");
+            assert_eq!(run(&mut g, &s, &facts("Preview", &t)), Verdict::Allow);
+            g.after_run(&s, Instant::now());
+        }
+        // another app in front is still drift
+        assert!(matches!(
+            run(&mut g, &s, &facts("Safari", "x")),
+            Verdict::Replan(_)
+        ));
+        // and without our own action first, a changed title is still drift
+        let mut g = f.plan("scroll", base);
+        assert!(matches!(
+            run(&mut g, &s, &facts("Preview", "other.pdf (page 1 of 2)")),
             Verdict::Replan(_)
         ));
     }

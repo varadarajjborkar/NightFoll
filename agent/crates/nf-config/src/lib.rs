@@ -831,11 +831,6 @@ impl Default for ComposeConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChainsConfig {
-    /// Command gate: an utterance that is a remark (no request in it) produces no action.
-    pub gate: bool,
-    /// Planner mean token log-probability under which a weakly stated command is treated as a
-    /// remark. Off when the host gives no log-probabilities.
-    pub min_logprob: f32,
     /// Postcondition checks after each step of a chain (one extra screen read per step).
     pub verify: bool,
     /// Search-then-select for requests that describe their target ("the video of ...").
@@ -847,8 +842,6 @@ pub struct ChainsConfig {
 impl Default for ChainsConfig {
     fn default() -> Self {
         Self {
-            gate: true,
-            min_logprob: -1.5,
             verify: false,
             search: false,
             settle_ms: 300,
@@ -1093,20 +1086,14 @@ impl Default for TelemetryConfig {
 pub enum SttEngine {
     /// Parakeet-TDT through sherpa-onnx, in process (fast, about 0.4 s, weaker on names).
     Parakeet,
-    /// whisper.cpp large-v3-turbo through a local `whisper-server` (about 1 s, takes a
-    /// vocabulary prompt, better on names).
-    Whisper,
-    /// Bark 3.0 Pro through the loopback server `evals/stt/bark_server.py` (`bark_url`).
-    Bark,
 }
 
 impl SttEngine {
-    /// Parse `parakeet` or `whisper` (any case).
+    /// Parse `parakeet` (any case). Parakeet is the only engine; the trait of `nf-voice` is the
+    /// place another one comes back.
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "parakeet" => Some(Self::Parakeet),
-            "whisper" => Some(Self::Whisper),
-            "bark" => Some(Self::Bark),
             _ => None,
         }
     }
@@ -1115,8 +1102,6 @@ impl SttEngine {
     pub fn name(self) -> &'static str {
         match self {
             Self::Parakeet => "parakeet",
-            Self::Whisper => "whisper",
-            Self::Bark => "bark",
         }
     }
 }
@@ -1125,13 +1110,11 @@ impl SttEngine {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SttConfig {
-    /// `"parakeet"` (default), `"bark"` or `"whisper"`. Bark and Whisper fall back to Parakeet,
-    /// with a warning, when the Bark server does not answer or `whisper-server` or its model is
-    /// missing. Override: `NIGHTFOLL_STT_ENGINE`, or
-    /// `nightfoll-agent listen --stt`.
+    /// `"parakeet"`, the only engine. Override: `NIGHTFOLL_STT_ENGINE`.
     pub engine: SttEngine,
-    /// Where the Bark server listens (loopback only).
-    pub bark_url: String,
+    /// Spoken language code. For a Latin-script language (the default `"en"`) a transcript that
+    /// comes back in another script is transliterated (Cyrillic) or dropped with a "say again".
+    pub language: String,
     /// How readily a transcript span is replaced by a vocabulary term: 0.0 off, 1.0 aggressive.
     /// Override: `NIGHTFOLL_STT_FUZZINESS`.
     pub fuzziness: f64,
@@ -1147,20 +1130,11 @@ pub struct SttConfig {
     pub boost_installed: f64,
     /// Added for the fixed command vocabulary.
     pub boost_lexicon: f64,
-    /// Speech models directory (Parakeet folder, Silero VAD, whisper model). Empty means
+    /// Speech models directory (Parakeet folder, Silero VAD). Empty means
     /// `~/nightfoll-data/voice/models`.
     pub models_dir: String,
     /// Parakeet folder inside `models_dir`.
     pub parakeet_model: String,
-    /// ggml model of the whisper engine, a file name inside `models_dir/whisper` or a path.
-    pub whisper_model: String,
-    /// The `whisper-server` binary (name on PATH or Homebrew, or a path).
-    pub whisper_server: String,
-    /// Whisper encoder context in frames (50 per second): 512 is about 10 s and keeps a short
-    /// command near one second; 0 is the full 30 s window (about three times slower).
-    pub whisper_audio_ctx: u32,
-    /// Whisper compute threads.
-    pub whisper_threads: u32,
     /// Milliseconds between vocabulary refreshes while `listen` runs (reads the app, window
     /// and tab lists; 0 builds the vocabulary from what is cached and reads nothing).
     pub vocab_refresh_ms: u64,
@@ -1175,7 +1149,7 @@ impl Default for SttConfig {
     fn default() -> Self {
         Self {
             engine: SttEngine::Parakeet,
-            bark_url: "http://127.0.0.1:8765".into(),
+            language: "en".into(),
             fuzziness: 0.6,
             boost_visible: 0.10,
             boost_running: 0.06,
@@ -1185,10 +1159,6 @@ impl Default for SttConfig {
             boost_lexicon: -0.02,
             models_dir: String::new(),
             parakeet_model: "parakeet-v3-int8".into(),
-            whisper_model: "ggml-large-v3-turbo-q5_0.bin".into(),
-            whisper_server: "whisper-server".into(),
-            whisper_audio_ctx: 512,
-            whisper_threads: 4,
             vocab_refresh_ms: 2000,
             prompt_tokens: 200,
             save_audio: false,
@@ -1215,16 +1185,6 @@ impl SttConfig {
             Config::data_root().join("voice").join("models")
         } else {
             PathBuf::from(&self.models_dir)
-        }
-    }
-
-    /// Whisper model file after applying the default directory.
-    pub fn whisper_model_path(&self) -> PathBuf {
-        let p = PathBuf::from(&self.whisper_model);
-        if p.components().count() > 1 {
-            p
-        } else {
-            self.models_path().join("whisper").join(p)
         }
     }
 
@@ -1593,8 +1553,8 @@ impl Config {
         if !(16..=220).contains(&self.stt.prompt_tokens) {
             errs.push("stt.prompt_tokens must be within 16..=220".into());
         }
-        if self.stt.whisper_audio_ctx > 1500 {
-            errs.push("stt.whisper_audio_ctx must be at most 1500".into());
+        if self.stt.language.trim().is_empty() {
+            errs.push("stt.language must not be empty".into());
         }
         if self.telemetry.max_files > 100 {
             errs.push("telemetry.max_files must be at most 100".into());
@@ -1690,12 +1650,18 @@ mod tests {
         c.stt.fuzziness = 1.5;
         assert!(c.validate().is_err());
         assert!(Config::from_toml("[stt]\nengine = \"vosk\"\n", "t").is_err());
-        let b = Config::from_toml("[stt]\nengine = \"bark\"\n", "t").unwrap();
-        assert_eq!(b.stt.engine, SttEngine::Bark);
-        assert_eq!(b.stt.bark_url, "http://127.0.0.1:8765");
-        assert!(SttConfig::default()
-            .whisper_model_path()
-            .ends_with("voice/models/whisper/ggml-large-v3-turbo-q5_0.bin"));
+        // the engines that were removed are unknown now
+        for gone in ["bark", "whisper"] {
+            assert!(
+                Config::from_toml(&format!("[stt]\nengine = \"{gone}\"\n"), "t").is_err(),
+                "{gone}"
+            );
+        }
+        assert_eq!(Config::default().stt.language, "en");
+        assert!(Config::from_toml("[stt]\nlanguage = \"\"\n", "t")
+            .unwrap()
+            .validate()
+            .is_err());
     }
 
     #[test]
@@ -2043,9 +2009,9 @@ mod chains_tests {
     #[test]
     fn chains_defaults_and_overrides() {
         let c = Config::from_toml("", "t").unwrap();
-        assert!(c.chains.gate && !c.chains.verify && !c.chains.search);
+        assert!(!c.chains.verify && !c.chains.search);
         let c = Config::from_toml("[chains]\nverify = true\nsearch = true\n", "t").unwrap();
-        assert!(c.chains.verify && c.chains.search && c.chains.gate);
+        assert!(c.chains.verify && c.chains.search);
     }
 }
 

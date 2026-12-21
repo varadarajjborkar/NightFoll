@@ -71,6 +71,12 @@ def _args_ok(got: dict[str, Any], want: dict[str, Any], free_amount: bool) -> tu
                 return False, bare
             if not free_amount and w != g:
                 return False, bare
+        elif k == "distance":
+            gv, wv = 0.5 if g is None else g, 0.5 if w is None else w  # the spec default is 0.5
+            if not isinstance(gv, (int, float)) or not isinstance(wv, (int, float)) or abs(wv - gv) > 0.2:
+                return False, bare
+        elif k == "duration_ms":
+            continue
         elif w != g:
             if isinstance(w, (int, float)) and isinstance(g, (int, float)) and not isinstance(w, bool) and abs(w - g) < 1e-6:
                 continue
@@ -107,7 +113,7 @@ def summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 def score_file(res: dict[str, Any], data_rows: list[dict[str, Any]]) -> dict[str, Any]:
     by_id = {r["id"]: r for r in data_rows}
-    scored, per_cat, per_tag, per_tool = [], defaultdict(list), defaultdict(list), defaultdict(list)
+    scored, per_cat, per_tag, per_tool, per_src = [], defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
     for pr in res["per_row"]:
         row = by_id[pr["id"]]
         s = score_row(pr["output"] if "output" in pr else pr.get("full_output", ""), row["target"], row.get("category", ""))
@@ -115,9 +121,10 @@ def score_file(res: dict[str, Any], data_rows: list[dict[str, Any]]) -> dict[str
         scored.append(s)
         per_cat[row.get("category", "")].append(s)
         per_tag[row.get("tag", "")].append(s)
+        per_src[row.get("eval_src") or row.get("source", "")].append(s)
         want = row["target"].get("calls", [])
         per_tool[want[0]["name"] if want else row["target"]["kind"]].append(s)
-    return {"overall": summarize_rows(scored), "by_category": {k: summarize_rows(v) for k, v in sorted(per_cat.items())}, "by_tag": {k: summarize_rows(v) for k, v in per_tag.items()},
+    return {"overall": summarize_rows(scored), "by_category": {k: summarize_rows(v) for k, v in sorted(per_cat.items())}, "by_tag": {k: summarize_rows(v) for k, v in per_tag.items()}, "by_source": {k: summarize_rows(v) for k, v in sorted(per_src.items())},
             "by_first_tool": {k: summarize_rows(v) for k, v in sorted(per_tool.items())}, "per_row": scored}
 
 

@@ -163,8 +163,6 @@ pub(crate) fn is_remark(transcript: &str) -> bool {
 pub(crate) enum Narration {
     /// Nothing to drop.
     None,
-    /// Only narration: do nothing.
-    Only,
     /// Narration then a request: act on the request.
     Rest(String),
 }
@@ -253,8 +251,9 @@ pub(crate) fn strip_narration(transcript: &str) -> Narration {
     if keep.len() == sentences.len() {
         return Narration::None;
     }
+    // Only narration: nothing else is said, so the whole utterance goes on to be read.
     if keep.is_empty() {
-        return Narration::Only;
+        return Narration::None;
     }
     Narration::Rest(keep.join(". "))
 }
@@ -705,14 +704,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn narration_is_not_a_command() {
+    fn narration_before_a_request_is_dropped_and_narration_alone_is_kept_whole() {
+        // nothing else is said: the whole utterance is read, never dropped
         for said in [
             "I'll just pause this.",
             "I need to take a pause because I every Messages which I send, it gets registered.",
             "So you and I'll take a pause after this.",
             "Uh okay, I'm going to take a break.",
         ] {
-            assert_eq!(strip_narration(said), Narration::Only, "{said}");
+            assert_eq!(strip_narration(said), Narration::None, "{said}");
         }
         assert_eq!(
             strip_narration("I'll just pause this. Uh okay, close the Chess Games."),

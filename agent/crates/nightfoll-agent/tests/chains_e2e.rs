@@ -82,15 +82,23 @@ fn acted(mock: &MockExecutor) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_remark_produces_no_action() {
+async fn a_remark_is_read_like_any_other_utterance() {
+    // No classifier stands in front of the planner: a remark is not dropped, whatever it says.
     let mock = browser();
     let a = agent(mock.clone(), |_| {}).await;
     for said in [
         "I think the chain is not ready yet and that is fine",
         "it keeps opening the wrong thing and I do not know why",
+        "you did that wrong",
+        "that is not what I meant",
     ] {
         let r = say(&a, said).await;
-        assert_eq!(r.route, Route::Ignored, "{said}: {}", r.render());
+        assert_ne!(r.route, Route::Ignored, "{said}: {}", r.render());
+        assert!(
+            r.planner.is_some() || r.route == Route::Error,
+            "{said}: {}",
+            r.render()
+        );
     }
     assert!(acted(&mock).is_empty(), "{:?}", acted(&mock));
 }
@@ -107,29 +115,6 @@ async fn a_correction_that_names_what_should_have_happened_is_planned() {
         let r = say(&a, said).await;
         assert_ne!(r.route, Route::Ignored, "{said}: {}", r.render());
     }
-}
-
-#[tokio::test]
-async fn a_complaint_that_names_nothing_is_still_ignored() {
-    let mock = browser();
-    let a = agent(mock.clone(), |_| {}).await;
-    for said in [
-        "you did that wrong",
-        "that is not what I meant",
-        "you never listen",
-    ] {
-        let r = say(&a, said).await;
-        assert_eq!(r.route, Route::Ignored, "{said}: {}", r.render());
-    }
-    assert!(acted(&mock).is_empty(), "{:?}", acted(&mock));
-}
-
-#[tokio::test]
-async fn the_gate_can_be_turned_off() {
-    let mock = browser();
-    let a = agent(mock.clone(), |c| c.chains.gate = false).await;
-    let r = say(&a, "it keeps opening the wrong thing and I do not know why").await;
-    assert_ne!(r.route, Route::Ignored, "{}", r.render());
 }
 
 #[tokio::test]

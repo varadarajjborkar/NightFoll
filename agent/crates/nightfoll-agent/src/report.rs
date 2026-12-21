@@ -429,13 +429,13 @@ impl RequestReport {
             Route::Screen => "screen target".to_string(),
             Route::Skill => "app skill".to_string(),
             Route::Reply => "planner reply".to_string(),
-            Route::Ignored if self.rules.iter().any(|r| r.starts_with("gate_remark")) => {
-                "ignored (remark)".to_string()
-            }
             Route::Ignored if self.rules.iter().any(|r| r.starts_with("cancelled")) => {
                 "ignored (cancelled)".to_string()
             }
-            Route::Ignored => "ignored (filler only)".to_string(),
+            Route::Ignored if self.rules.iter().any(|r| r == "empty_input") => {
+                "ignored (empty input)".to_string()
+            }
+            Route::Ignored => "ignored (nothing to run)".to_string(),
             Route::Refused => "refused".to_string(),
             Route::Cancelled => "cancelled".to_string(),
             Route::Error => "error".to_string(),

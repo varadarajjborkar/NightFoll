@@ -89,6 +89,9 @@ pub struct VoiceConfig {
     pub max_turn_secs: f32,
     /// Save every utterance (WAV plus text) into this folder. `None` stores nothing.
     pub save_audio_dir: Option<std::path::PathBuf>,
+    /// Spoken language code. For a Latin-script language a transcript in another script is
+    /// transliterated or dropped (see `script`).
+    pub language: String,
 }
 
 impl VoiceConfig {
@@ -106,6 +109,7 @@ impl VoiceConfig {
             preroll_ms: 250,
             max_turn_secs: 30.0,
             save_audio_dir: None,
+            language: "en".into(),
         }
     }
 }

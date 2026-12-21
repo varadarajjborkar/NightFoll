@@ -65,6 +65,23 @@ def openai_tools(spec: dict[str, Any] | None = None, platform: str | None = None
     return out
 
 
+ANDROID_SPEC_PATH = Path(TOOLS_SPEC_PATH).parent / "proposals" / "tools.0.4.0-android.json"
+
+
+def android_spec() -> dict[str, Any]:
+    """The 0.4.0 draft (spec/proposals): the 52 desktop tools unchanged plus ui_swipe, device_nav, device_info and app_list_installed; its Android slice has 19 tools."""
+    return load_spec(str(ANDROID_SPEC_PATH))
+
+
+def android_index() -> dict[str, dict[str, Any]]:
+    return tool_index(android_spec())
+
+
+def android_tools() -> list[dict[str, Any]]:
+    """The Android tool list in OpenAI function form (what the agent would send for a phone target)."""
+    return openai_tools(android_spec(), platform="android")
+
+
 def _coerce_scalar(raw: str) -> Any:
     s = raw.strip()
     if s in ("True", "False"):  # the stock Qwen template renders Python booleans this way

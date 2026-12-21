@@ -332,24 +332,6 @@ impl Agent {
                 .is_some_and(|(at, _)| at.elapsed() <= REPEAT_WINDOW)
     }
 
-    /// Whether `tr` is a remark to ignore, silently: a long utterance (a story, a complaint about
-    /// the agent) that holds no request. Short utterances are never judged here, and a story that
-    /// ends in a plain request ("anyways, open shorts") is a request.
-    pub(super) fn phone_remark(&self, tr: &Transcript, rep: &mut RequestReport) -> bool {
-        if !self.cfg.chains.gate
-            || tr.text.split_whitespace().count() <= nf_chains::gate::LONG_UTTERANCE
-        {
-            return false;
-        }
-        let g = nf_chains::gate::classify(&tr.text);
-        if g.kind != nf_chains::gate::Kind::Remark {
-            return false;
-        }
-        rep.rules.push(format!("gate_remark:{}", g.why));
-        rep.route = Route::Ignored;
-        true
-    }
-
     /// The front app on the phone: the cache when it has one, else one `app_list_running`.
     async fn phone_front(&self, cancel: &CancelToken) -> Option<String> {
         match self.context_snapshot().frontmost_app {
@@ -367,7 +349,8 @@ impl Agent {
         rep: &mut RequestReport,
         started: Instant,
     ) {
-        if is_filler(&tr.text) {
+        if is_disfluency_only(&tr.text) {
+            rep.rules.push("empty_input".into());
             rep.route = Route::Ignored;
             return;
         }
@@ -500,11 +483,8 @@ impl Agent {
                 return;
             }
         }
-        // A remark ("I know it won't, but anyways") is not a request: the same gate as the Mac,
-        // before the planner can answer it with chat.
-        if self.gate_remark(tr, rep) {
-            return;
-        }
+        // A state question may read the screen, never change it. Nothing is dropped.
+        self.note_question(tr);
         self.phone_plan(tr, trace, cancel, rep, started).await;
     }
 

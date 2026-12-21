@@ -144,3 +144,60 @@ async fn vocabulary_corrects_and_audio_is_saved_when_asked() {
     assert_eq!(saved.len(), 2, "one wav and one txt");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A recognizer that answers in the wrong script, as Parakeet did for "open preview".
+struct Cyrillic(&'static str);
+
+impl nf_voice::stt::SttBackend for Cyrillic {
+    fn transcribe(&self, _samples: &[f32]) -> nf_voice::stt::Decoded {
+        nf_voice::stt::Decoded {
+            text: self.0.into(),
+            confidence: None,
+            words: Vec::new(),
+        }
+    }
+    fn name(&self) -> &str {
+        "cyrillic"
+    }
+}
+
+#[tokio::test]
+async fn a_transcript_in_the_wrong_script_is_read_as_latin_or_dropped() {
+    use nf_vocab::{Corrector, CorrectorConfig, Source, Vocabulary};
+    let paths = ModelPaths::from_dir(data().join("models"));
+    let wav = data().join("commands/cmd000.wav");
+    if paths.check().is_err() || !wav.exists() {
+        eprintln!("models or audio not present, skipping");
+        return;
+    }
+    for (said, lang, want) in [
+        ("Опен превью.", "en", "Open Preview."),
+        ("Опен сафари", "en", "Open safari"),
+        ("プレビューを開いて", "en", ""),
+        // a Russian speaker's setup keeps its own script
+        ("Опен превью.", "ru", "Опен превью."),
+    ] {
+        let mut cfg = VoiceConfig::new(ModelPaths::from_dir(data().join("models")));
+        cfg.mode = Mode::Auto;
+        cfg.language = lang.into();
+        let mut vocab = Vocabulary::new();
+        vocab.add("Preview", Source::Running);
+        vocab.add("Safari", Source::Running);
+        let e = VoiceEngine::with_backend(cfg, std::sync::Arc::new(Cyrillic(said))).with_vocab(
+            std::sync::Arc::new(vocab),
+            Corrector::new(CorrectorConfig::default()),
+            200,
+            50,
+        );
+        let mut audio = load_wav_16k(&wav).unwrap();
+        audio.extend(std::iter::repeat_n(0.0, 16000 * 2));
+        let (s, stream) = e.open().unwrap();
+        for c in audio.chunks(1600) {
+            s.feed(c).unwrap();
+        }
+        s.close();
+        let all = collect(stream).await;
+        let f = all.iter().find(|t| t.is_final).expect("a final");
+        assert_eq!(f.text, want, "{said} ({lang}): {all:?}");
+    }
+}

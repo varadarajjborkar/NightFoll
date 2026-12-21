@@ -258,7 +258,7 @@ fn app_of(call: &ToolCall) -> Option<&str> {
 /// "turn off", "switch off", "shut down", "get rid of".
 fn has_verb(ws: &[String], verbs: &[&str]) -> bool {
     let single = ws.iter().enumerate().any(|(i, w)| {
-        if !verbs.contains(&w.as_str()) {
+        if !verbs.contains(&w.as_str()) || is_negated(ws, i) {
             return false;
         }
         match w.as_str() {
@@ -272,6 +272,60 @@ fn has_verb(ws: &[String], verbs: &[&str]) -> bool {
                 (p[0].as_str(), p[1].as_str()),
                 ("turn" | "switch", "off") | ("get", "rid")
             )
+        })
+}
+
+/// Whether the verb at `i` is negated in its clause: "don't close it", "I never asked it to
+/// close", "why can't it close finder". A negation right before it, or one that opens a
+/// said, asked or wanted ("never asked it to close") a few words back, takes the verb out: what
+/// was not asked for must not run. A request after it is another verb and still counts.
+fn is_negated(ws: &[String], i: usize) -> bool {
+    // "t" is what is left of "n't" once the apostrophe splits a word ("don", "t").
+    const NEG: &[&str] = &[
+        "never",
+        "not",
+        "didn't",
+        "didnt",
+        "don't",
+        "dont",
+        "doesn't",
+        "doesnt",
+        "wasn't",
+        "wouldn't",
+        "couldn't",
+        "shouldn't",
+        "haven't",
+        "hadn't",
+        "can't",
+        "cant",
+        "won't",
+        "stop",
+        "without",
+        "t",
+    ];
+    const SAID: &[&str] = &[
+        "ask", "asked", "said", "say", "told", "tell", "want", "wanted", "meant", "mean", "wish",
+        "wished", "expect", "expected", "need", "needed",
+    ];
+    let near = &ws[i.saturating_sub(3)..i];
+    // a negation, then a said or asked right before the verb: "never asked it to close"
+    let said = ws[i.saturating_sub(4)..i]
+        .iter()
+        .rposition(|w| SAID.contains(&w.as_str()))
+        .map(|m| i.saturating_sub(4) + m);
+    // "you didn't close my chrome": the speaker says what was not done and wants it done, which
+    // is a correction, not a negation of the request.
+    let accuses = |n: usize| ws[n.saturating_sub(3)..n].iter().any(|w| w == "you");
+    let start = i.saturating_sub(3);
+    let direct = near
+        .iter()
+        .enumerate()
+        .any(|(k, w)| NEG.contains(&w.as_str()) && !accuses(start + k));
+    direct
+        || said.is_some_and(|m| {
+            ws[m.saturating_sub(3)..m]
+                .iter()
+                .any(|w| NEG.contains(&w.as_str()))
         })
 }
 
@@ -647,5 +701,39 @@ mod tests {
         assert!(hits_host(&hide, &host, &idx()).is_some());
         let minimize = ToolCall::new("window_minimize", json!({"app": "Code"}));
         assert!(hits_host(&minimize, &host, &idx()).is_none());
+    }
+
+    #[test]
+    fn a_negated_close_is_not_a_request_to_close() {
+        let apps = AppIndex::new(["WhatsApp", "Safari"]);
+        let quit = ToolCall::new("app_quit", json!({"app": "WhatsApp"}));
+        let chord = ToolCall::new("ui_key", json!({"chord": "cmd+q"}));
+        for said in [
+            "I never asked it to close. You'll now mate.",
+            "I did not ask you to close WhatsApp",
+            "don't close WhatsApp",
+            "why can't it close WhatsApp",
+            "I never wanted you to quit it",
+        ] {
+            assert!(
+                matches!(check(said, &quit, &apps), Guard::Drop(_)),
+                "{said}"
+            );
+            assert!(
+                matches!(check(said, &chord, &apps), Guard::Drop(_)),
+                "{said}"
+            );
+        }
+        // a request after the negation, or none at all, still runs
+        for said in [
+            "you didn't close WhatsApp as I asked you to",
+            "You did not quit WhatsApp",
+            "I never asked it to close, but close WhatsApp now",
+            "no, close WhatsApp",
+            "please close WhatsApp",
+            "could you quit WhatsApp",
+        ] {
+            assert_eq!(check(said, &quit, &apps), Guard::Allow, "{said}");
+        }
     }
 }

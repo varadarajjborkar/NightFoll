@@ -76,6 +76,76 @@ pub(crate) fn resolve_tab(want: &str, tabs: &[nf_context::TabEntry]) -> Option<u
     }
 }
 
+/// Whether the utterance asks to empty a text field: a clear, erase, delete or remove verb aimed
+/// at what was typed or at a field, never at a file, a chat, a tab or an app ("delete whatever is
+/// typed in there", "clear the search box", "erase what I wrote").
+pub(crate) fn is_clear_field(text: &str) -> bool {
+    let w: Vec<String> = text
+        .to_lowercase()
+        .replace('\u{2019}', "'")
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|x| !x.is_empty())
+        .map(str::to_string)
+        .collect();
+    let has = |s: &[&str]| w.iter().any(|x| s.contains(&x.as_str()));
+    let verb = has(&[
+        "clear", "erase", "delete", "remove", "wipe", "empty", "reset", "cancel",
+    ]) || w.windows(2).any(|p| p[0] == "get" && p[1] == "rid");
+    let field_noun = has(&[
+        "typed", "typing", "written", "wrote", "entered", "field", "textbox", "input", "draft",
+    ]) || w.windows(2).any(|p| {
+        (p[0] == "text" && matches!(p[1].as_str(), "box" | "field"))
+            || (p[0] == "search" && matches!(p[1].as_str(), "bar" | "box" | "field"))
+    });
+    // "delete whatever is in there": the place and a word for all of it
+    let in_there = w.windows(2).any(|p| {
+        matches!(p[0].as_str(), "in" | "from") && matches!(p[1].as_str(), "there" | "here" | "it")
+    }) && has(&[
+        "whatever",
+        "everything",
+        "all",
+        "what",
+        "what's",
+        "anything",
+    ]);
+    let object = field_noun || in_there;
+    let not_a_field = has(&[
+        "file",
+        "files",
+        "folder",
+        "folders",
+        "photo",
+        "photos",
+        "email",
+        "emails",
+        "tab",
+        "tabs",
+        "window",
+        "windows",
+        "app",
+        "apps",
+        "chat",
+        "chats",
+        "conversation",
+        "thread",
+        "history",
+        "cache",
+        "cookies",
+        "trash",
+        "bin",
+        "download",
+        "downloads",
+        "contact",
+        "contacts",
+        "account",
+        "reminder",
+        "event",
+        "note",
+        "notes",
+    ]);
+    verb && object && !not_a_field
+}
+
 /// A web area or a text area among the elements of a tree.
 pub(crate) fn has_document_view(tree: &str) -> bool {
     nf_screen::parse_tree(tree)
@@ -167,6 +237,15 @@ impl Agent {
                 .await
             {
                 return true;
+            }
+            // "Close trash", "close Downloads": a window of some app that is called that.
+            if let CloseTarget::Pane(name) = &c {
+                if self
+                    .close_named_window(name, tr, trace, cancel, rep, started)
+                    .await
+                {
+                    return true;
+                }
             }
         }
         if let Some(t) = tab {
@@ -345,7 +424,15 @@ impl Agent {
         let _ = changed;
         self.finish_fast(tr, &steps, rep);
         if rep.route == Route::Fast {
-            rep.message = format!("Scrolled to the {}.", if top { "top" } else { "bottom" });
+            let end = if top { "top" } else { "bottom" };
+            rep.message = match rep.refusals.last() {
+                // Never "Scrolled to the bottom." after a refusal: say what stopped it.
+                Some(r) => format!(
+                    "I did not finish scrolling to the {end}: {}.",
+                    r.split_once(": ").map_or(r.as_str(), |(_, why)| why)
+                ),
+                None => format!("Scrolled to the {end}."),
+            };
         }
         true
     }
@@ -712,6 +799,230 @@ impl Agent {
         true
     }
 
+    /// "Delete whatever is typed in there", "clear the search box": focus the field, select all,
+    /// delete, then read the field back. Any app, any field; `true` when it took the request.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn clear_field(
+        &self,
+        tr: &Transcript,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> bool {
+        if !is_clear_field(&tr.text) {
+            return false;
+        }
+        let read = || async {
+            let o = self
+                .mcp
+                .call_tool(
+                    "ui_tree",
+                    json!({"max_depth": 16, "max_nodes": 400}),
+                    Self::call_opts(cancel, 4000),
+                )
+                .await
+                .ok()?;
+            o.ok.then(|| {
+                nf_screen::parse_tree(o.data.get("tree").and_then(Value::as_str).unwrap_or(""))
+            })
+        };
+        let Some(els) = read().await else {
+            return false;
+        };
+        let editable = |e: &nf_screen::Element| e.is_text_input() && e.enabled;
+        let fields: Vec<&nf_screen::Element> = els.iter().filter(|e| editable(e)).collect();
+        // The focused field, else the only one on screen. Several and none focused: ask.
+        let target = fields
+            .iter()
+            .find(|e| e.focused)
+            .or_else(|| (fields.len() == 1).then(|| &fields[0]))
+            .copied();
+        let Some(field) = target else {
+            let msg = if fields.is_empty() {
+                "I see no text field to clear."
+            } else {
+                "Which text field should I clear? Click in it and say it again."
+            };
+            return self.reply(tr, msg.into(), rep);
+        };
+        rep.rules.push("clear_field".into());
+        let select_all = if self.platform == Platform::MacOs {
+            "cmd+a"
+        } else {
+            "ctrl+a"
+        };
+        let mut calls: Vec<ToolCall> = Vec::new();
+        if !field.focused {
+            calls.push(ToolCall::new("ui_click", json!({"ref": field.r#ref})));
+        }
+        calls.push(ToolCall::new("ui_key", json!({"chord": select_all})));
+        calls.push(ToolCall::new("ui_key", json!({"chord": "backspace"})));
+        let label = field.label.clone();
+        let steps = self
+            .authorize_and_run(calls, &tr.text, false, trace, cancel, rep, started)
+            .await;
+        if matches!(rep.route, Route::Refused | Route::Cancelled) {
+            return true;
+        }
+        self.finish_fast(tr, &steps, rep);
+        if rep.route == Route::Fast && steps.iter().all(|s| s.outcome.ok) {
+            Self::nap(
+                Duration::from_millis(self.cfg.perception.settle_ms.max(100)),
+                cancel,
+            )
+            .await;
+            let still = read().await.is_some_and(|after| {
+                after
+                    .iter()
+                    .any(|e| editable(e) && e.label == label && !e.value.trim().is_empty())
+            });
+            rep.message = if still {
+                "I selected everything and deleted it, but the field still shows text.".into()
+            } else {
+                "Cleared the text field.".into()
+            };
+        }
+        true
+    }
+
+    /// "Close trash", "close Downloads": the window of any app whose title is that name (a Finder
+    /// folder window is one), closed as a window. A name that is an app is left to the app routes
+    /// ("close Slack" quits Slack). Exactly one window must match, else the normal routes go on.
+    async fn close_named_window(
+        &self,
+        name: &str,
+        tr: &Transcript,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> bool {
+        if self.fast.resolver().is_app_exactly(name) {
+            return false;
+        }
+        let Ok(o) = self
+            .mcp
+            .call_tool("window_list", json!({}), Self::call_opts(cancel, 1500))
+            .await
+        else {
+            return false;
+        };
+        let wins: Vec<(String, String)> = o
+            .data
+            .get("windows")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|w| {
+                        let app = w.get("app")?.as_str()?.to_string();
+                        let title = w.get("title")?.as_str()?.to_string();
+                        (!title.is_empty()).then_some((app, title))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let titles: Vec<String> = wins.iter().map(|(_, t)| t.clone()).collect();
+        let nf_screen::NameResolution::One(i) = nf_screen::resolve_name(name, &titles) else {
+            return false;
+        };
+        let (app, title) = wins[i].clone();
+        rep.rules.push("close.named_window".into());
+        // The destructive guard lets a window close with an app run when the request names the
+        // app. The window of that name was just found, so say so in the words the guard checks.
+        let asked = Transcript {
+            text: format!("close the {app} window"),
+            ..tr.clone()
+        };
+        let steps = self
+            .run_one(
+                ToolCall::new("window_close", json!({"app": app, "title": title})),
+                &asked,
+                trace,
+                cancel,
+                rep,
+                started,
+            )
+            .await;
+        self.finish_fast(tr, &steps, rep);
+        true
+    }
+
+    /// An app that cannot quit (the Finder) failed `app_quit`: close its windows instead, and say
+    /// so. The user asked for it to go away; the windows are all there is to close.
+    pub(super) async fn close_windows_of_unquittable(
+        &self,
+        steps: &mut [PriorStep],
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) {
+        let Some(last) = steps.last_mut() else { return };
+        let said = last.outcome.summary.to_lowercase();
+        if last.call.name != "app_quit"
+            || last.outcome.ok
+            || !(said.contains("cannot be quit")
+                || said.contains("can't be quit")
+                || said.contains("cannot quit")
+                || said.contains("not be quit"))
+        {
+            return;
+        }
+        let Some(app) = last
+            .call
+            .arguments
+            .get("app")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let n = self
+            .mcp
+            .call_tool(
+                "window_list",
+                json!({ "app": app }),
+                Self::call_opts(cancel, 1500),
+            )
+            .await
+            .ok()
+            .and_then(|o| {
+                o.data
+                    .get("windows")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+            })
+            .unwrap_or(0);
+        let mut closed = 0;
+        for _ in 0..n.min(12) {
+            if cancel.is_cancelled() {
+                break;
+            }
+            match self
+                .mcp
+                .call_tool(
+                    "window_close",
+                    json!({ "app": app }),
+                    Self::call_opts(cancel, 1500),
+                )
+                .await
+            {
+                Ok(o) if o.ok => closed += 1,
+                _ => break,
+            }
+        }
+        let note = match closed {
+            0 => format!("{app} cannot quit, and it has no window open."),
+            1 => format!("{app} cannot quit, so I closed its window."),
+            k => format!("{app} cannot quit, so I closed its {k} windows."),
+        };
+        rep.rules.push("quit.closed_windows".into());
+        if let Some(c) = rep.calls.last_mut().filter(|c| c.tool == "app_quit") {
+            c.ok = Some(true);
+            c.summary = note.clone();
+        }
+        last.outcome = nf_core_types::ToolOutcome::success(note);
+    }
+
     /// "Select the other network in known networks": the rows of the window, the one meant, clicked.
     #[allow(clippy::too_many_arguments)]
     async fn choose_row(
@@ -771,6 +1082,38 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_a_field_is_told_from_deleting_things() {
+        for t in [
+            "delete whatever is typed in there",
+            "Uh I asked you to delete whatever is typed in there.",
+            "clear the search box",
+            "erase what I wrote",
+            "remove everything I typed",
+            "please clear the text field",
+            "wipe the draft",
+            "get rid of what's in there",
+            "empty the input",
+        ] {
+            assert!(is_clear_field(t), "{t}");
+        }
+        for t in [
+            "delete the file",
+            "delete that chat",
+            "remove it from the dock",
+            "clear my browsing history",
+            "empty the trash",
+            "delete all my emails",
+            "close the tab",
+            "type hello in the field",
+            "delete this note",
+            "open the search bar",
+        ] {
+            assert!(!is_clear_field(t), "{t}");
+        }
+    }
+
     use nf_context::TabEntry;
 
     fn tab(i: u32, title: &str, url: &str, active: bool) -> TabEntry {

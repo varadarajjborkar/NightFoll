@@ -410,6 +410,7 @@ impl Agent {
         if rep.route != Route::Ignored && !is_retry(&tr.text) {
             *self.last_said.lock().unwrap_or_else(|e| e.into_inner()) = Some(tr.text.clone());
         }
+        self.record_turn(&tr.text, &rep);
         rep
     }
 

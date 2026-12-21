@@ -1,5 +1,7 @@
 # STT benchmark results
 
+Note (2026-12-21): Bark and Whisper were removed from the code and the scripts (listen session 1). Parakeet is the only engine. The rows below are the measurements that led to that choice.
+
 Date 2026-12-18. Mac M1 16 GB, CPU 3 threads unless a row says MPS or Metal. Normaliser: Whisper English normaliser, aggregate WER (sum of errors over sum of reference words).
 
 Test sets (audio stays in `~/nightfoll-data/voice`, only manifests are committed):

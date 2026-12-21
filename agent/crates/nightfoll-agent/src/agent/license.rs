@@ -1,16 +1,19 @@
-//! A planner action must be licensed by the current utterance.
+//! A planner action with a risky effect must be asked for.
 //!
 //! The 15:01 demo of 2026-12-21 turned remarks into actions: a long comment on audio quality ended
-//! "That is not what I would like." and the planner muted the sound; vague sentences pressed
-//! cmd+c and cmd+down ("could you please open uh Kaggle quick" scrolled to the bottom). A model
-//! that guesses must not change the machine. Before a planner call that changes system state or
-//! sends a key or a scroll runs, the utterance has to carry a request for that kind of effect: a
-//! sentence that is itself a command and holds a word of the effect (mute, volume, copy, scroll,
-//! brightness, a toggle's own name ...). Otherwise nothing runs.
+//! "That is not what I would like." and the planner muted the sound. The first guard against that
+//! refused too much: "A scroll such that we pass two more posts", "Pre scroll down" and "as in use
+//! backspace" were refused although the user plainly asked. So the guard is narrow now. It looks
+//! only at effects that are hard to take back:
 //!
-//! It is a feature check on the effect of the tool, not a list of phrases: the words come from what
-//! the tool does (a key chord's meaning, a toggle's own name), and any sentence phrased any way
-//! passes when it is a command that names the effect.
+//! - system toggles, audio and display settings, lock and sleep,
+//! - screenshots,
+//! - destructive keys (cmd+delete and its relatives) and anything that sends or posts.
+//!
+//! Ordinary navigation is never refused here: scroll, focus, ui_key navigation, typing into a
+//! field, backspace in a text field, tab and window actions. A risky effect counts as asked when
+//! the current utterance or the one right before it holds a request that names it, in any
+//! wording (verb families and stems, not phrases). A refusal is reported plainly by the caller.
 
 use nf_core_types::ToolCall;
 use serde_json::Value;
@@ -33,102 +36,6 @@ fn words_of(sentence: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(str::to_string)
         .collect()
-}
-
-/// Words that say a key is meant ("press", "shortcut", a modifier).
-const KEY_TALK: &[&str] = &[
-    "press", "push", "hit", "key", "keys", "keyboard", "shortcut", "chord", "hotkey", "cmd",
-    "command", "ctrl", "control", "option", "alt", "shift", "fn",
-];
-
-/// What a key of a chord stands for, in words a speaker uses for the effect.
-fn key_meaning(key: &str) -> &'static [&'static str] {
-    match key {
-        "c" => &["copy", "copied", "copying"],
-        "v" => &["paste", "pasting", "pasted"],
-        "x" => &["cut", "cutting"],
-        "z" => &["undo", "redo", "revert", "back"],
-        "y" => &["redo", "undo"],
-        "a" => &["select", "all", "everything"],
-        "s" => &["save", "saving"],
-        "f" => &["find", "search", "look"],
-        "g" => &["find", "next", "search"],
-        "p" => &["print", "printing"],
-        "n" => &["new", "create", "fresh"],
-        "t" => &["new", "tab", "open"],
-        "o" => &["open"],
-        "w" => &["close", "closing", "shut", "tab", "window"],
-        "q" => &["quit", "exit"],
-        "r" => &["reload", "refresh", "reloading", "refreshing"],
-        "l" => &["address", "location", "url", "bar", "link"],
-        "d" => &["bookmark", "bookmarks"],
-        "b" => &["bold"],
-        "i" => &["italic", "italics"],
-        "u" => &["underline"],
-        "h" => &["hide", "history"],
-        "m" => &["minimize", "minimise"],
-        "k" => &["link", "hyperlink"],
-        "e" => &["search", "find", "selection"],
-        "," => &["settings", "preferences"],
-        "+" | "=" | "plus" => &["zoom", "bigger", "larger", "magnify", "increase", "enlarge"],
-        "-" | "minus" => &["zoom", "smaller", "shrink", "decrease", "reduce"],
-        "0" => &["zoom", "reset", "actual"],
-        "down" | "pagedown" | "page_down" => &[
-            "down", "scroll", "bottom", "end", "page", "lower", "below", "next", "further", "more",
-        ],
-        "up" | "pageup" | "page_up" => &[
-            "up",
-            "scroll",
-            "top",
-            "start",
-            "beginning",
-            "page",
-            "previous",
-            "above",
-            "back",
-        ],
-        "left" => &[
-            "left",
-            "back",
-            "previous",
-            "word",
-            "start",
-            "beginning",
-            "scroll",
-        ],
-        "right" => &["right", "forward", "next", "word", "end", "scroll"],
-        "home" => &["home", "start", "top", "beginning"],
-        "end" => &["end", "bottom", "last", "finish"],
-        "space" | "spacebar" => &["space", "play", "pause", "page", "scroll", "toggle"],
-        "tab" => &["tab", "switch", "next", "field", "app", "cycle"],
-        "escape" | "esc" => &[
-            "escape", "cancel", "dismiss", "close", "exit", "leave", "stop", "abort",
-        ],
-        "delete" | "backspace" | "forwarddelete" => &[
-            "delete",
-            "remove",
-            "erase",
-            "clear",
-            "backspace",
-            "trash",
-            "discard",
-        ],
-        "enter" | "return" => &[
-            "enter", "return", "submit", "send", "confirm", "accept", "ok", "okay", "yes", "go",
-            "search", "run", "post", "done", "continue", "open",
-        ],
-        _ => &[],
-    }
-}
-
-/// The key of a chord that is not a modifier ("cmd+shift+z" is "z").
-fn base_key(chord: &str) -> String {
-    let c = chord.to_lowercase().replace(' ', "");
-    c.rsplit('+')
-        .next()
-        .filter(|k| !k.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| "+".to_string())
 }
 
 /// The stems of words that license `call`, or `None` for a call this check does not look at.
@@ -210,20 +117,19 @@ fn licence_words(call: &ToolCall) -> Option<Vec<String>> {
             "photo",
             "shot",
         ]),
-        "ui_scroll" => v(&[
-            "scroll", "swipe", "down", "up", "page", "bottom", "further", "more", "next",
-            "previous", "keep", "continue", "lower", "higher", "reveal", "left", "right", "pan",
-            "browse", "read",
-        ]),
         "ui_key" => {
             let chord = arg("chord").or_else(|| arg("key"))?;
-            // The key of the chord, its meaning, and the words that say a key is meant.
-            let key = base_key(&chord);
-            let mut w: Vec<String> = KEY_TALK.iter().map(|s| s.to_string()).collect();
-            w.extend(key_meaning(&key).iter().map(|s| s.to_string()));
-            w.push(key);
-            w.extend(chord.to_lowercase().split('+').map(str::to_string));
-            Some(w)
+            if is_delete_chord(&chord) {
+                // The deletion check is its own (see `names_deletion`); no stems stand for it.
+                Some(Vec::new())
+            } else if is_send_chord(&chord) {
+                v(&[
+                    "send", "sent", "submit", "post", "reply", "tweet", "share", "publish",
+                    "message", "text", "enter", "confirm", "deliver", "email", "mail",
+                ])
+            } else {
+                None
+            }
         }
         _ => None,
     }
@@ -247,7 +153,8 @@ fn clauses(text: &str) -> Vec<&str> {
 /// "louder please", "brighter"): effect words that the gate's verb list does not hold.
 const EFFECT_IMPERATIVES: &[&str] = &[
     "quiet", "quieter", "quieten", "hush", "shush", "louder", "softer", "brighter", "dimmer",
-    "darker", "lighter", "mute", "unmute", "page", "down", "up",
+    "darker", "lighter", "mute", "unmute", "page", "down", "up", "trash", "bin", "delete",
+    "remove", "erase", "empty", "discard", "wipe",
 ];
 
 /// Whether one clause asks for something: it has the shape of a request (an imperative, a polite
@@ -283,17 +190,95 @@ fn is_request(clause_words: &[String]) -> bool {
         .is_some_and(|w| EFFECT_IMPERATIVES.contains(&w.as_str()))
 }
 
-/// Why `call` is not licensed by `request`, or `None` when it is. A call that is not checked is
-/// always licensed.
-pub(crate) fn unlicensed(request: &str, call: &ToolCall) -> Option<&'static str> {
-    let stems = licence_words(call)?;
-    let stems: Vec<&str> = stems.iter().map(String::as_str).collect();
-    // A clause that is itself a request and holds a word of the effect. A word of the effect
-    // inside a story ("when I play sound it feels compromised") licenses nothing.
-    let ok = clauses(request).iter().any(|c| {
+/// A destructive key: delete or backspace held with the command key (cmd+delete moves the
+/// selection to the Bin in Finder), or with ctrl+shift or shift alone (Windows: clear data,
+/// permanent delete). Plain delete, backspace and option+delete (a word) edit text and are not.
+fn is_delete_chord(chord: &str) -> bool {
+    let c = chord.to_lowercase().replace(' ', "");
+    let parts: Vec<&str> = c.split('+').collect();
+    let key = parts.last().copied().unwrap_or("");
+    if !matches!(key, "delete" | "backspace" | "forwarddelete" | "del") {
+        return false;
+    }
+    parts[..parts.len() - 1]
+        .iter()
+        .any(|m| matches!(*m, "cmd" | "command" | "meta" | "super" | "shift"))
+}
+
+/// A key that sends: enter with the command or control key (the plain enter has its own guard).
+fn is_send_chord(chord: &str) -> bool {
+    let c = chord.to_lowercase().replace(' ', "");
+    let parts: Vec<&str> = c.split('+').collect();
+    matches!(parts.last().copied(), Some("enter" | "return"))
+        && parts[..parts.len() - 1]
+            .iter()
+            .any(|m| matches!(*m, "cmd" | "command" | "ctrl" | "control"))
+}
+
+/// Verb stems of deleting something: delete, remove, erase, empty, discard, wipe, "get rid".
+const DELETE_STEMS: &[&str] = &[
+    "delet", "remov", "eras", "empty", "emptied", "discard", "wipe",
+];
+/// Verbs that move something to the Bin when "trash" or "bin" follows them.
+const MOVE_VERBS: &[&str] = &[
+    "move", "put", "send", "throw", "toss", "drag", "drop", "chuck",
+];
+/// What may stand right before a word that is then a verb ("please trash it", "and trash it").
+const BEFORE_VERB: &[&str] = &[
+    "please", "just", "to", "and", "then", "you", "i", "we", "can", "could", "would", "will",
+    "now", "also", "go", "ahead", "kindly", "uh", "um", "okay", "ok", "so",
+];
+
+/// Whether the clause asks for something to be deleted: a delete verb, or "trash"/"bin" used as a
+/// verb ("trash it") or as the place something is moved to ("move it to the trash"), never as the
+/// thing to open or close ("close trash", "open the bin").
+fn names_deletion(ws: &[String]) -> bool {
+    if ws
+        .iter()
+        .any(|w| DELETE_STEMS.iter().any(|s| w.starts_with(s)))
+    {
+        return true;
+    }
+    if ws.windows(2).any(|p| p[0] == "get" && p[1] == "rid") {
+        return true;
+    }
+    let moved = ws.iter().any(|w| MOVE_VERBS.contains(&w.as_str()));
+    ws.iter().enumerate().any(|(i, w)| {
+        matches!(w.as_str(), "trash" | "bin" | "trashed" | "binned")
+            && (moved
+                || i == 0
+                || ws
+                    .get(i.wrapping_sub(1))
+                    .is_some_and(|p| BEFORE_VERB.contains(&p.as_str())))
+    })
+}
+
+/// Whether any request clause of `text` satisfies `named`.
+fn asked(text: &str, named: &dyn Fn(&[String]) -> bool) -> bool {
+    clauses(text).iter().any(|c| {
         let ws = words_of(c);
-        hit(&ws, &stems) && is_request(&ws)
-    });
+        is_request(&ws) && named(&ws)
+    })
+}
+
+/// Why `call` is not licensed by `request` (the current utterance) or `previous` (the one right
+/// before it), or `None` when it is. A call this check does not look at is always licensed.
+pub(crate) fn unlicensed(
+    request: &str,
+    previous: Option<&str>,
+    call: &ToolCall,
+) -> Option<&'static str> {
+    let stems = licence_words(call)?;
+    let ok = if stems.is_empty() {
+        let f = |ws: &[String]| names_deletion(ws);
+        asked(request, &f) || previous.is_some_and(|p| asked(p, &f))
+    } else {
+        let stems: Vec<&str> = stems.iter().map(String::as_str).collect();
+        // A request clause that holds a word of the effect. A word of the effect inside a story
+        // ("when I play sound it feels compromised") licenses nothing.
+        let f = |ws: &[String]| hit(ws, &stems);
+        asked(request, &f) || previous.is_some_and(|p| asked(p, &f))
+    };
     (!ok).then_some("not asked for in this utterance")
 }
 
@@ -310,12 +295,16 @@ mod tests {
         call("audio_mute", json!({"muted": true}))
     }
 
+    fn key(chord: &str) -> ToolCall {
+        call("ui_key", json!({"chord": chord}))
+    }
+
     #[test]
     fn a_remark_about_audio_does_not_mute() {
         let ramble = "Uh also the audio stream uh while considering the uh input stream it's like uh when uh when I play um sound properly normally it it goes into my head. Sorry, it goes into my uh sound system directly and it it plays really well. But when uh the sound system and mic are open, the sound feels compromised. That is not what I would like.";
-        assert!(unlicensed(ramble, &mute()).is_some());
-        assert!(unlicensed("That is not what I would like.", &mute()).is_some());
-        assert!(unlicensed("The sound is a bit loud right now.", &mute()).is_some());
+        assert!(unlicensed(ramble, None, &mute()).is_some());
+        assert!(unlicensed("That is not what I would like.", None, &mute()).is_some());
+        assert!(unlicensed("The sound is a bit loud right now.", None, &mute()).is_some());
     }
 
     #[test]
@@ -328,57 +317,119 @@ mod tests {
             "Silence the speakers please",
             "I'd like to mute my Mac",
         ] {
-            assert!(unlicensed(t, &mute()).is_none(), "{t}");
+            assert!(unlicensed(t, None, &mute()).is_none(), "{t}");
         }
         let up = call("audio_change_volume", json!({"delta": 10}));
-        assert!(unlicensed("Turn the volume up a bit", &up).is_none());
-        assert!(unlicensed("make it louder", &up).is_none());
-        assert!(unlicensed("The volume was fine.", &up).is_some());
+        assert!(unlicensed("Turn the volume up a bit", None, &up).is_none());
+        assert!(unlicensed("make it louder", None, &up).is_none());
+        assert!(unlicensed("The volume was fine.", None, &up).is_some());
     }
 
     #[test]
-    fn keys_need_a_word_for_what_they_do() {
-        let copy = call("ui_key", json!({"chord": "cmd+c"}));
-        let bottom = call("ui_key", json!({"chord": "cmd+down"}));
+    fn the_previous_utterance_counts_when_this_one_only_continues_it() {
+        let up = call("audio_change_volume", json!({"delta": 10}));
+        // "more" alone names nothing; after a volume request it continues it
+        assert!(unlicensed("a bit more", None, &up).is_some());
+        assert!(unlicensed("a bit more", Some("turn the volume up"), &up).is_none());
+        // a previous remark licenses nothing
+        assert!(unlicensed("a bit more", Some("the volume was fine"), &up).is_some());
+        let shot = call("system_screenshot", json!({}));
+        assert!(unlicensed("do that again", Some("take a screenshot"), &shot).is_none());
+    }
+
+    #[test]
+    fn navigation_is_never_refused() {
+        // the user's own words from the demo, and others: a scroll, keys of navigation, typing
+        let scroll = call("ui_scroll", json!({"dy": 10}));
+        let down = key("cmd+down");
+        let back = key("backspace");
+        let tab = key("tab");
+        let esc = key("escape");
+        let type_ = call("ui_type", json!({"text": "hello"}));
         for t in [
+            "A scroll such that we just pass by two more posts.",
+            "Pre scroll down.",
+            "as in use backspace to completely delete it.",
+            "okay",
             "I'm out of here, will be back.",
             "could you please open uh Kaggle quick",
-            "close the Chat GPT tab",
-            "So I'll be kicking a close on that right now.",
         ] {
-            assert!(unlicensed(t, &copy).is_some(), "{t}");
-            assert!(unlicensed(t, &bottom).is_some(), "{t}");
+            for c in [&scroll, &down, &back, &tab, &esc, &type_] {
+                assert!(unlicensed(t, None, c).is_none(), "{t} {c:?}");
+            }
         }
-        assert!(unlicensed("copy that", &copy).is_none());
-        assert!(unlicensed("Please copy the selected text", &copy).is_none());
-        assert!(unlicensed("press command c", &copy).is_none());
-        assert!(unlicensed("scroll to the bottom", &bottom).is_none());
-        assert!(unlicensed("go all the way down", &bottom).is_none());
-        let undo = call("ui_key", json!({"chord": "cmd+z"}));
-        assert!(unlicensed("undo that", &undo).is_none());
-        let save = call("ui_key", json!({"chord": "cmd+s"}));
-        assert!(unlicensed("save this document", &save).is_none());
-        assert!(unlicensed("open the document", &save).is_some());
+        // also the keys of another app's editing
+        for chord in [
+            "cmd+c",
+            "cmd+v",
+            "cmd+z",
+            "cmd+s",
+            "alt+backspace",
+            "option+delete",
+        ] {
+            assert!(unlicensed("hello", None, &key(chord)).is_none(), "{chord}");
+        }
     }
 
     #[test]
-    fn scrolls_need_a_scroll_word() {
-        let s = call("ui_scroll", json!({"dy": 5}));
-        assert!(unlicensed("Okay, take a note of top three cafes in two notes.", &s).is_some());
-        assert!(unlicensed("scroll down a little", &s).is_none());
-        assert!(unlicensed("show me more of the page", &s).is_none());
-        assert!(unlicensed("page down", &s).is_none());
+    fn a_destructive_key_needs_a_delete_verb() {
+        for chord in [
+            "cmd+delete",
+            "cmd+shift+delete",
+            "cmd+option+delete",
+            "command+backspace",
+        ] {
+            let k = key(chord);
+            for t in [
+                "Please close trash",
+                "close the trash window",
+                "open trash",
+                "close Downloads",
+                "show me the bin",
+                "go to the trash",
+                "okay",
+            ] {
+                assert!(unlicensed(t, None, &k).is_some(), "{chord}: {t}");
+            }
+            for t in [
+                "delete that file",
+                "please remove the selected folder",
+                "empty the trash",
+                "trash it",
+                "move it to the trash",
+                "uh get rid of this document",
+                "erase the file",
+            ] {
+                assert!(unlicensed(t, None, &k).is_none(), "{chord}: {t}");
+            }
+            // the previous utterance names it ("do it" after "delete that file")
+            assert!(unlicensed("yes go ahead", Some("delete that file"), &k).is_none());
+        }
+        assert!(unlicensed("send it", None, &key("cmd+enter")).is_none());
+        assert!(unlicensed("open the trash", None, &key("cmd+enter")).is_some());
+        // windows chords
+        assert!(unlicensed("close the page", None, &key("shift+delete")).is_some());
+        assert!(unlicensed("delete the file", None, &key("shift+delete")).is_none());
     }
 
     #[test]
     fn a_toggle_must_be_named() {
         let wifi = call("system_toggle", json!({"name": "wifi", "state": "off"}));
-        assert!(unlicensed("turn off the wifi", &wifi).is_none());
-        assert!(unlicensed("Turn it off.", &wifi).is_some());
-        assert!(unlicensed("the wifi is slow today", &wifi).is_some());
+        assert!(unlicensed("turn off the wifi", None, &wifi).is_none());
+        assert!(unlicensed("Turn it off.", None, &wifi).is_some());
+        assert!(unlicensed("the wifi is slow today", None, &wifi).is_some());
         let bt = call("system_toggle", json!({"name": "bluetooth", "state": "on"}));
-        assert!(unlicensed("switch bluetooth on", &bt).is_none());
-        assert!(unlicensed("switch wifi on", &bt).is_some());
+        assert!(unlicensed("switch bluetooth on", None, &bt).is_none());
+        assert!(unlicensed("switch wifi on", None, &bt).is_some());
+    }
+
+    #[test]
+    fn a_screenshot_is_asked_for() {
+        let shot = call("system_screenshot", json!({}));
+        assert!(unlicensed("take a screenshot", None, &shot).is_none());
+        assert!(unlicensed("capture the screen please", None, &shot).is_none());
+        assert!(unlicensed("I was thinking about the screen", None, &shot).is_some());
+        assert!(unlicensed("okay thanks", None, &shot).is_some());
     }
 
     #[test]
@@ -387,9 +438,11 @@ mod tests {
             call("app_open", json!({"app": "Notes"})),
             call("ui_click", json!({"ref": "e1"})),
             call("browser_tab_close", json!({})),
+            call("window_close", json!({})),
+            call("ui_scroll", json!({"dy": 5})),
         ] {
             assert!(!is_checked(&c));
-            assert!(unlicensed("anything", &c).is_none());
+            assert!(unlicensed("anything", None, &c).is_none());
         }
     }
 }

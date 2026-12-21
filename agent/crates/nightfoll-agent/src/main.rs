@@ -122,15 +122,6 @@ enum Command {
         /// Parakeet model folder inside `models` (default: `[stt] parakeet_model`).
         #[arg(long)]
         stt_model: Option<String>,
-        /// Speech engine: `parakeet` (in process), `bark` (Bark 3.0 Pro on the loopback server
-        /// `[stt] bark_url`, default 127.0.0.1:8765) or `whisper` (whisper.cpp sidecar).
-        /// A missing sidecar falls back to Parakeet with a warning.
-        #[arg(long)]
-        stt: Option<String>,
-        /// Use this loopback STT server instead of the engine above (override), for example
-        /// `http://127.0.0.1:8765` (`evals/stt/bark_server.py`).
-        #[arg(long)]
-        stt_url: Option<String>,
         /// How readily a heard word is replaced by a vocabulary name: 0 off to 1 aggressive
         /// (default: `[stt] fuzziness`).
         #[arg(long)]
@@ -523,8 +514,6 @@ async fn dispatch(cli: &Cli, agent: &Agent) -> Result<i32> {
         Command::Listen {
             models,
             stt_model,
-            stt,
-            stt_url,
             fuzziness,
             save_audio,
             lexicon,
@@ -533,8 +522,6 @@ async fn dispatch(cli: &Cli, agent: &Agent) -> Result<i32> {
             let opts = voice::ListenOptions {
                 models: models.as_deref(),
                 stt_model: stt_model.as_deref(),
-                stt: stt.as_deref(),
-                stt_url: stt_url.as_deref(),
                 fuzziness: *fuzziness,
                 save_audio: *save_audio,
                 extra: lexicon,
@@ -556,14 +543,12 @@ mod voice {
 
     use super::print_report;
     use anyhow::{anyhow, Context, Result};
-    use nf_config::SttEngine;
     use nf_core_types::Transcript;
     use nf_vocab::{Corrector, CorrectorConfig, SharedVocab, Source};
     use nf_voice::audio::MicCapture;
-    use nf_voice::whisper::{WhisperBackend, WhisperConfig};
     use nf_voice::{Mode, ModelPaths, TranscriptSource, VoiceConfig, VoiceEngine};
     use nightfoll_agent::Agent;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -571,45 +556,10 @@ mod voice {
     pub struct ListenOptions<'a> {
         pub models: Option<&'a str>,
         pub stt_model: Option<&'a str>,
-        pub stt: Option<&'a str>,
-        pub stt_url: Option<&'a str>,
         pub fuzziness: Option<f64>,
         pub save_audio: bool,
         pub extra: &'a [String],
         pub wavs: &'a [PathBuf],
-    }
-
-    /// Where speech is turned into text.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum SttSource {
-        /// In-process Parakeet.
-        Parakeet,
-        /// A loopback server at this URL (Bark, or whatever `--stt-url` names).
-        Server(String),
-        /// The whisper.cpp sidecar.
-        Whisper,
-    }
-
-    /// The engine to use: `--stt-url` overrides everything, then `--stt`, then `[stt] engine`.
-    pub fn resolve_source(
-        flag: Option<&str>,
-        url: Option<&str>,
-        cfg_engine: SttEngine,
-        bark_url: &str,
-    ) -> Result<SttSource> {
-        if let Some(u) = url {
-            return Ok(SttSource::Server(u.to_string()));
-        }
-        let engine = match flag {
-            Some(f) => SttEngine::parse(f)
-                .ok_or_else(|| anyhow!("unknown --stt {f:?}: use parakeet, bark or whisper"))?,
-            None => cfg_engine,
-        };
-        Ok(match engine {
-            SttEngine::Parakeet => SttSource::Parakeet,
-            SttEngine::Bark => SttSource::Server(bark_url.to_string()),
-            SttEngine::Whisper => SttSource::Whisper,
-        })
     }
 
     fn expand_home(p: &str) -> PathBuf {
@@ -643,6 +593,14 @@ mod voice {
         }
     }
 
+    /// The line for a transcript in a script the configured language does not use.
+    pub fn unreadable_line(raw: &str) -> String {
+        format!(
+            "heard: \"{}\" (not in the configured language, so I did not act: please say it again)",
+            raw.trim()
+        )
+    }
+
     pub fn heard_line(raw: &str, text: &str, ms: u64) -> String {
         if !raw.is_empty() && raw.trim() != text {
             format!(
@@ -661,53 +619,6 @@ mod voice {
         ))
     }
 
-    fn build_engine(
-        cfg: VoiceConfig,
-        source: &SttSource,
-        explicit_url: bool,
-        stt: &nf_config::SttConfig,
-        stt_model: &str,
-        models: &Path,
-    ) -> Result<(VoiceEngine, String)> {
-        match source {
-            SttSource::Parakeet => parakeet(cfg, stt_model),
-            SttSource::Server(url) => match nf_voice::stt::HttpBackend::new(url) {
-                Ok(b) => Ok((
-                    VoiceEngine::with_backend(cfg, Arc::new(b)),
-                    format!("STT server {url}"),
-                )),
-                // A server named with --stt-url is an explicit request: fail loudly.
-                Err(e) if explicit_url => Err(anyhow!("cannot reach the STT server: {e}")),
-                Err(e) => {
-                    eprintln!("warning: {e}; using Parakeet instead");
-                    parakeet(cfg, stt_model)
-                }
-            },
-            SttSource::Whisper => {
-                let mut w = WhisperConfig::new(if stt.whisper_model.is_empty() {
-                    models.join("whisper").join("ggml-large-v3-turbo-q5_0.bin")
-                } else {
-                    stt.whisper_model_path()
-                });
-                w.server = stt.whisper_server.clone();
-                w.threads = stt.whisper_threads;
-                w.audio_ctx = stt.whisper_audio_ctx;
-                match WhisperBackend::start(w) {
-                    Ok(b) => Ok((
-                        VoiceEngine::with_backend(cfg, Arc::new(b)),
-                        "whisper.cpp large-v3-turbo".to_string(),
-                    )),
-                    Err(e) => {
-                        eprintln!(
-                            "warning: whisper is not available ({e}); using Parakeet instead"
-                        );
-                        parakeet(cfg, stt_model)
-                    }
-                }
-            }
-        }
-    }
-
     pub async fn listen(agent: &Agent, o: &ListenOptions<'_>, json: bool) -> Result<()> {
         let stt = agent.config().stt.clone();
         let models_dir = o.models.map_or_else(|| stt.models_path(), expand_home);
@@ -717,21 +628,15 @@ mod voice {
             .check()
             .map_err(|e| anyhow!("speech models not found: {e}"))?;
         let mut cfg = VoiceConfig::new(paths);
+        cfg.language = stt.language.clone();
         cfg.mode = Mode::Auto;
         cfg.partial_interval_ms = 0;
         if o.save_audio || stt.save_audio {
             cfg.save_audio_dir = Some(stt.audio_dir());
         }
         let saving = cfg.save_audio_dir.clone();
-        let source = resolve_source(o.stt, o.stt_url, stt.engine, &stt.bark_url)?;
-        let (engine, engine_name) = build_engine(
-            cfg,
-            &source,
-            o.stt_url.is_some(),
-            &stt,
-            &stt_model,
-            &models_dir,
-        )?;
+        // Parakeet is the only engine; another one comes back behind `nf_voice::stt::SttBackend`.
+        let (engine, engine_name) = parakeet(cfg, &stt_model)?;
 
         // The vocabulary of the moment: refreshed from the agent, read at each utterance.
         agent.refresh_vocab().await;
@@ -832,6 +737,11 @@ mod voice {
                 t = stream.next() => {
                     let Some(t) = t else { break };
                     let text = t.text.trim();
+                    if t.is_final && text.is_empty() && !t.raw_text.trim().is_empty() {
+                        // The recogniser answered in a script that cannot be read (see
+                        // `nf_voice::script`): nothing to act on, so ask for it again.
+                        eprintln!("{}", unreadable_line(&t.raw_text));
+                    }
                     if !t.is_final || text.is_empty() {
                         continue;
                     }
@@ -844,18 +754,14 @@ mod voice {
                     seq += 1;
                     let mut queue =
                         std::collections::VecDeque::from([(seq, request(&t))]);
-                    // What ran or runs in this turn, for "already satisfied" checks.
-                    let mut done: Vec<String> = Vec::new();
+                    // What ran in this turn and whether it succeeded, for the one "already
+                    // satisfied" skip.
+                    let mut done: Vec<nightfoll_agent::Ran> = Vec::new();
                     while let Some((n, req)) = queue.pop_front() {
-                        if let Some(why) = nightfoll_agent::drop_reason(
-                            &req.text,
-                            agent.has_standing_offer(),
-                            &done,
-                        ) {
+                        if let Some(why) = nightfoll_agent::drop_reason(&req.text, &done) {
                             eprintln!("skipped queued utterance #{n} \"{}\": {why}", req.text);
                             continue;
                         }
-                        done.push(req.text.clone());
                         let said = req.text.clone();
                         {
                             let fut = agent.handle(req);
@@ -884,6 +790,10 @@ mod voice {
                             };
                             eprintln!("result for utterance #{n} \"{said}\":");
                             print_report(&rep, json);
+                            done.push(nightfoll_agent::Ran {
+                                text: said.clone(),
+                                succeeded: rep.succeeded() && !rep.calls.is_empty(),
+                            });
                         }
                         // What the request did (a new window, another app) changes the next one.
                         publish(agent);
@@ -900,31 +810,12 @@ mod voice {
         use super::*;
 
         #[test]
-        fn engine_choice_order_is_url_then_flag_then_config() {
-            let bark = "http://127.0.0.1:8765";
-            let r = |f, u, e| resolve_source(f, u, e, bark).unwrap();
-            assert_eq!(r(None, None, SttEngine::Parakeet), SttSource::Parakeet);
-            assert_eq!(
-                r(Some("whisper"), None, SttEngine::Parakeet),
-                SttSource::Whisper
+        fn an_unreadable_script_asks_to_say_it_again() {
+            let l = unreadable_line("プレビューを開いて");
+            assert!(
+                l.contains("say it again") && l.contains("プレビュー"),
+                "{l}"
             );
-            assert_eq!(
-                r(Some("bark"), None, SttEngine::Parakeet),
-                SttSource::Server(bark.into())
-            );
-            assert_eq!(
-                r(None, None, SttEngine::Bark),
-                SttSource::Server(bark.into())
-            );
-            assert_eq!(
-                r(
-                    Some("parakeet"),
-                    Some("http://127.0.0.1:9"),
-                    SttEngine::Bark
-                ),
-                SttSource::Server("http://127.0.0.1:9".into())
-            );
-            assert!(resolve_source(Some("vosk"), None, SttEngine::Parakeet, bark).is_err());
         }
 
         #[test]

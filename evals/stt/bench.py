@@ -2,7 +2,7 @@
 """Run one STT engine over a test set and write a result json.
 
 Engines: moonshine-tiny|small|medium (streaming), parakeet (sherpa-onnx offline TDT int8).
-Whisper.cpp is driven by bench_whisper.py (server based).
+Parakeet is the only engine now; the Whisper and Bark scripts were removed (listen session 1).
 Latency = time from the last audio sample being handed over to the final transcript.
 Moonshine is fed 100 ms chunks (its internal 0.5 s update cadence runs on audio time,
 so earlier passes are already done at end of speech); offline engines decode after end

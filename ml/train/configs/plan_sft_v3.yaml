@@ -4,6 +4,9 @@
 # frames of docs/design/compose-send.md and the OS terms of ml/data/os_knowledge_v3.md. Rows of a source that is not built yet are left out by preflight (an empty file is written
 # and the run log says so); the mix then simply has fewer rows, so check `train examples` in the log against the plan.
 #  - V2 pointer rows were only 13 percent of its mix and pointer exact fell 5.7 points against W (p 0.09); newaction + pointer + negatives are 29 percent here.
+#  - phone_commands (planner v3 data, 1,574 phone requests incl. 187 eval rows, spec draft 0.4.0 tools) adds 2 percent to the Android share; it is left out with --no-android.
+#  - Android share (about 5 percent, plan flag --no-android drops it): rows of platform android with the 19-tool list of spec/proposals/tools.0.4.0-android.json (ui_swipe, device_nav,
+#    long press as ui_click hold_ms, app_open, ui_type, volume and media); macOS and Windows prompts are unchanged. Built by ml/data/mix/build_android_data.py.
 #  - the general text-answer share stays at 30 percent; the forgetting probe is a standing eval on the final adapter (chain_na_v3.sh), compared with arm 0, W and V2.
 #  - lr 5e-5 (continuation), LoRA rank 16 as V2 (needed for init_adapter).
 task: plan
@@ -17,6 +20,8 @@ data:
     demo_patterns: /workspace/train/input/planner_v3/demo_patterns.jsonl
     compose_send: /workspace/train/input/planner_v3/compose_send.jsonl
     os_terms: /workspace/train/input/planner_v3/os_terms.jsonl
+    android: /workspace/train/input/planner_android/android_train.jsonl
+    phone_commands: /workspace/train/input/planner_v3/phone_commands.jsonl
     nightfoll: /workspace/train/input/planner/nightfoll.jsonl
     pointer: /workspace/train/input/planner03/pointer.jsonl
     negatives: /workspace/train/input/planner03/negatives.jsonl
@@ -25,11 +30,11 @@ data:
     toolace: /workspace/train/input/planner/toolace.jsonl
     hermes: /workspace/train/input/planner/hermes.jsonl
     glaive: /workspace/train/input/planner/glaive.jsonl
-  weights: {general: 0.30, newaction: 0.20, demo_patterns: 0.08, compose_send: 0.07, os_terms: 0.07, nightfoll: 0.07, pointer: 0.05, context_block: 0.06, negatives: 0.04,
+  weights: {general: 0.25, newaction: 0.18, android: 0.05, phone_commands: 0.02, demo_patterns: 0.08, compose_send: 0.07, os_terms: 0.07, nightfoll: 0.07, pointer: 0.05, context_block: 0.06, negatives: 0.04,
             when2call: 0.03, toolace: 0.01, hermes: 0.01, glaive: 0.01}
   total: 7500
   max_val: 600
-  max_len: 6144
+  max_len: 7680             # the planner v3 rows (production system text, 5.5k chars) are about 7,000 tokens with the full 52-tool catalogue; 6144 dropped every one of those
   full_tools_prob: 0.2
   distractors: [6, 12]
   exclude_hashes_file: /workspace/train/work_plan03/cfg/exclude_all.txt
@@ -55,8 +60,9 @@ supervisor:
   enabled: true
   eval_every: 150
   eval_at_start: true
-  dev_n: 240
-  dev_sources: [nightfoll-templates, nightfoll-context, nightfoll-pointer, nightfoll-negatives, nightfoll-newaction]
+  dev_n: 300
+  # the selection set is the val rows of these sources (never the sealed, held-out, pointer or context eval sets); the three planner v3 sources join it when they are in the mix
+  dev_sources: [nightfoll-templates, nightfoll-context, nightfoll-pointer, nightfoll-negatives, nightfoll-newaction, nightfoll-android, demo_patterns, compose_send, os_terms]
   wrong_action_weight: 1.0
   patience: 3
   min_delta: 0.01

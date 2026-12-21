@@ -1,16 +1,18 @@
 # Grounder run ground_na_v3: the rest of the v2 mix plus the new-action grounding rows, one serial GPU run (box paths, Vast A100 layout under /workspace).
 # Plan and costs: the project notes. Data: ml/data/mix/build_na_ground_train.py (unseen v2 rows + build_newaction_mix.py rows) uploaded to /workspace/gdata_na.
-#  - warm start from the v2-new adapter (supervisor step 240 of ground_v2: ScreenSpot-v2 94.7, ScreenSpot-Pro 52.6 at 2 MP, dev slice 67.7), same rank 64, lr 4e-5
-#    (a continuation stays at or below 5e-5). The osatlas_macos-heavy dev slice lost 9.4 points in v2, which more macOS rows (AgentNet, OS-Atlas) are meant to repair.
+#  - warm start (coordinator decision, session 14) from the OLD v2 final adapter (work_ground/chosen_adapter: rank 32, alpha 64, same target modules; dev slice 77.1 at 2 MP,
+#    the best on macOS), NOT from v2-new (supervisor step 240, rank 64, dev 67.7, ScreenSpot-Pro 52.6 vs 49.4). The rank comes from the adapter (PeftModel.from_pretrained keeps
+#    it), so the lora block below only documents it. lr 4e-5 (a continuation stays at or below 5e-5). The unseen v2 rows add Windows, Linux, web and the new-action rows;
+#    the dev slice is the guard against repeating the v2-new loss of 9.4 points there, so the supervisor evaluates it at step 0 and keeps the best step by the mean of three held-out sets.
 #  - selection and early stopping use held-out sets of OUR distribution only: the 520-row dev slice, 120 rows of the v2 val set (split by screenshot group) and 150 rows of the
 #    new-action val set (split by screenshot unit and app). ScreenSpot-v2 and ScreenSpot-Pro are NOT in the metric any more (v2 chose its checkpoint on subsets of them), and
-#    UI-Vision and OSWorld-G are not touched at all until the final evals (chain_na_v3_ground.sh), where the new adapter and the v2-new adapter are scored once each.
+#    UI-Vision and OSWorld-G are not touched at all until the final evals (chain_na_v3.sh), where the new adapter, the old final and the untrained base are scored once each (v2-new optional).
 #  - new-action rows teach WHERE for the pointer tools: instruction prefixes "Start point of the drag: ", "End point of the drag: ", "Scroll area: ", "Hover target: "
 #    (docs/design/pointer-grounding.md); the answer format is the unchanged {"x": int, "y": int} in 0..1000.
 #  - 2 MP training and evaluation as in v2. Evaluations every 375 steps (16 samples a step) so they stay near 10 percent of the run.
 task: ground
 base_model: Hcompany/Holo-3.1-4B
-init_adapter: /workspace/train/work_ground_v2/runs/ground_v2/best_metric/adapter
+init_adapter: /workspace/train/work_ground/chosen_adapter
 output_dir: /workspace/train/work_ground_na/runs/ground_na_v3
 data:
   root: /workspace/gdata_na
@@ -24,7 +26,7 @@ data:
   scale_jitter: 0.3
   point_jitter: 0.0
   skip_log: /workspace/train/work_ground_na/skipped_over_length.tsv
-lora: {r: 64, alpha: 128, dropout: 0.05, train_merger: false}
+lora: {r: 32, alpha: 64, dropout: 0.05, train_merger: false}
 train:
   lr: 4.0e-5
   epochs: 1

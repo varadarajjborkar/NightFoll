@@ -1,52 +1,59 @@
-# Next grounder run (written after the v2 results of 2026-12-19): in-domain gains (macOS dev 0.767 to 0.883, GUIrilla 0.708 to 0.786) but no gain on
-# ScreenSpot-v2 (0.926 base, 0.925 final) and a loss on ScreenSpot-Pro (0.386 to 0.352, macOS 0.460 to 0.402, paired p 0.0002). Changes against ground_sft.yaml:
-#  - data: the v2 mix (ml/data/mix/ground_mix_v2.json, built by build_ground_mix.py): general, Windows and Linux sources added, leak-filtered against all eval hashes
-#  - lr 1e-4 to 5e-5 and about 40 percent fewer samples: the first run overfit the in-domain macOS distribution
-#  - ScreenSpot-v2 (300 rows) and a ScreenSpot-Pro subset (300 rows) are standing evals in the supervisor and part of the selection metric
-#  - max_pixels: the first run trained and evaluated at 1,003,520 px, so a 3840x2160 Pro screenshot is shrunk about 8x in area. Holo-3.1-4B's own processor
-#    default is longest_edge 16,777,216 (no pixel cap in its card). Before the run, score base and final on Pro at 1.0, 2.1 and 4.2 MP (eval_ground --max-pixels) to see
-#    which resolution the Pro loss comes from; the value below (2.07 MP, 1920x1080) is the default until that is known.
+# Grounder run ground_v2 (box config; paths are the Vast A100 layout). Written after the v2 results of 2026-12-19: in-domain gains (macOS dev 0.767 to 0.883,
+# GUIrilla 0.708 to 0.786) but no gain on ScreenSpot-v2 (0.926 base, 0.925 final) and a loss on ScreenSpot-Pro (0.386 to 0.352, macOS 0.460 to 0.402, paired p 0.0002).
+# Changes against ground_sft.yaml:
+#  - data: the v2 mix (ml/data/mix/ground_mix_v2.json): general, Windows and Linux sources added, leak-filtered against all eval hashes. A random subset made by
+#    ml/data/mix/subset_for_box.py (images are not all on the box). Cut for the paid-box budget: ScreenRef (research only, images on the laptop) and the AgentNet
+#    sources (39 GB of images on Kaggle) are left out, 4,500 rows instead of 18,000 (the box watchdog stops at 12:40 UTC, so the stage is capped at 80 min).
+#  - lr 1e-4 to 5e-5: the first run overfit the in-domain macOS distribution
+#  - ScreenSpot-v2 and a ScreenSpot-Pro subset are standing evals in the supervisor and part of the selection metric (n = 150 each here, to keep each evaluation near 3 minutes)
+#  - max_pixels 2,073,600 (1920x1080) for training and for the evals of the new adapter; the first run trained and evaluated at 1,003,520 px, so a 3840x2160 Pro screenshot was
+#    shrunk about 8x in area, and Holo-3.1-4B's own processor default is longest_edge 16,777,216.
+#  - no platform_weights: it dropped every `desktop` row (GroundCUA, IntentLoc) and the mix already carries the intended platform shares.
 task: ground
 base_model: Hcompany/Holo-3.1-4B
-output_dir: ~/nightfoll-data/runs/ground_sft_v2
+output_dir: /workspace/train/work_ground_v2/runs/ground_v2
 data:
-  root: ~/nightfoll-data/datasets/ground_v2
+  root: /workspace/gdata_v2
   train:
-    - ~/nightfoll-data/datasets/ground_v2/train.jsonl     # output of build_ground_mix.py (ground_mix_v2.json)
+    - /workspace/gdata_v2/train.jsonl
   val:
-    - ~/nightfoll-data/datasets/ground_v2/val.jsonl       # screenshot-group split made by the builder; never the old per-app 97-row split
-  max_val: 600
-  max_samples: 18000
+    - /workspace/gdata_v2/val.jsonl
+  max_val: 300
+  max_samples: 4500
   max_pixels: 2073600
   max_len: 4608
   scale_jitter: 0.3
   point_jitter: 0.0
-  platform_weights: {macos: 0.35, windows: 0.35, web: 0.1, linux: 0.1, android: 0.1}
+  skip_log: /workspace/train/work_ground_v2/skipped_over_length.tsv
 lora: {r: 64, alpha: 128, dropout: 0.05, train_merger: false}
 train:
   lr: 5.0e-5
   epochs: 1
   per_device_batch: 2
-  grad_accum: 16
+  grad_accum: 8
   warmup: 0.03
   scheduler: cosine
-  eval_steps: 100
-  save_steps: 100
+  eval_steps: 1000
+  save_steps: 80
+  logging_steps: 5
   dtype: bfloat16
   attn: sdpa
   workers: 4
-  max_runtime_s: 14400
+  max_runtime_s: 4800
   seed: 0
+  resume: true
+  load_best: false
+  gradient_checkpointing: true
 supervisor:
   enabled: true
-  eval_every: 100
+  eval_every: 80
   eval_at_start: true
-  dev_n: 300                  # 520-row dev slice (work_ground/dev_ground.jsonl) subset
+  dev_n: 150
   patience: 3
   min_delta: 0.01
   dev_weight: 1.0
-  extra_in_metric: true       # metric = mean(dev, ScreenSpot-v2, ScreenSpot-Pro subset): stop or select on them, not only on the in-domain dev slice
+  extra_in_metric: true
   extra_sets:
-    - {name: ssv2, data: /workspace/eval/ss_v2.jsonl, n: 300, weight: 1.0}
-    - {name: sspro, data: /workspace/eval/ss_pro.jsonl, n: 300, weight: 1.0}
-preflight: {params_b: 5.2, seq_len: 2200, min_free_disk_gb: 40, min_free_ram_gb: 6, require_cuda: true}
+    - {name: ssv2, data: /workspace/eval/ss_v2.jsonl, n: 150, weight: 1.0}
+    - {name: sspro, data: /workspace/eval/ss_pro.jsonl, n: 150, weight: 1.0}
+preflight: {params_b: 5.2, seq_len: 2800, min_free_disk_gb: 20, min_free_ram_gb: 6, require_cuda: true, vram_check: false}

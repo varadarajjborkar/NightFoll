@@ -50,3 +50,4 @@ node_modules/
 !agent/crates/nf-fastpath/data/
 ml/autoresearch/frozen/
 ml/autoresearch/work/
+infra/kaggle/kernels/nfdata_napack3/run.py
