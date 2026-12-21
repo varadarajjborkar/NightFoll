@@ -36,6 +36,8 @@ fn world() -> MockExecutor {
 
 async fn agent(mock: MockExecutor, planner: Option<&MockOpenAi>) -> Agent {
     let mut cfg = Config::default();
+    // These tests pin the per-chain check on a static mock machine; tasks have task_e2e.rs.
+    cfg.chains.tasks = false;
     cfg.telemetry.enabled = false;
     cfg.planner.host.timeout_ms = 3000;
     cfg.executor.call_timeout_ms = 3000;

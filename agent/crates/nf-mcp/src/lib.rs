@@ -20,7 +20,10 @@ mod error;
 mod validate;
 mod wire;
 
-pub use client::{CallOptions, ClientOptions, McpClient, ServerInfo};
+pub use client::{
+    CallOptions, Captioner, ClientOptions, McpClient, ServerInfo, CAPTION_META,
+    CAPTION_NOTIFICATION,
+};
 pub use connector::{Connection, Connector, FnConnector, ProcessConnector};
 pub use error::McpError;
 pub use validate::{validate_tool_list, ListedTool, ToolListReport};

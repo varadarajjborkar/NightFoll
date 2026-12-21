@@ -193,8 +193,18 @@ impl AppIndex {
         if let Some((_, canon)) = self.alias.get(&sq) {
             // A one-word alias is left as spoken (the executors resolve those);
             // a phrase ("whats up") is replaced by the app's own name.
+            // A one-word alias of an app that is installed under its own name uses that name
+            // when the spoken word is not an app on this machine ("notepad" is TextEdit on a Mac).
+            let installed_canon = self.installed.get(&squash(&key(canon))).cloned();
             let name = if spoken.split_whitespace().count() >= 2 {
                 canon.clone()
+            } else if let Some(own) = installed_canon.filter(|_| {
+                // a different name altogether ("notepad" for TextEdit), not a short form of the
+                // same one ("chrome" for Google Chrome), which the executors resolve themselves
+                let c = squash(&key(canon));
+                !c.contains(&sq) && !sq.contains(&c)
+            }) {
+                own
             } else {
                 spoken.to_string()
             };
@@ -433,6 +443,16 @@ mod tests {
             "Visual Studio Code",
             "Pages and Numbers",
         ])
+    }
+
+    #[test]
+    fn a_one_word_alias_uses_the_installed_app_it_stands_for() {
+        let idx = AppIndex::new(["TextEdit", "Safari"]);
+        // "notepad" is not an app on this machine; its alias, TextEdit, is
+        assert_eq!(idx.resolve("notepad", false).unwrap().name, "TextEdit");
+        // an app that is installed under the spoken name keeps it
+        let idx = AppIndex::new(["Notepad", "TextEdit"]);
+        assert_eq!(idx.resolve("notepad", false).unwrap().name, "notepad");
     }
 
     #[test]

@@ -7,7 +7,7 @@ pub const INPUT_ROUTES: [&str; 5] = ["auto", "ax", "pid", "hid", "legacy"];
 
 /// The agent cursor. Passed to the Mac executor as `NIGHTFOLL_AGENT_CURSOR`, `NIGHTFOLL_CURSOR_MS`,
 /// `NIGHTFOLL_CURSOR_IDLE_MS`, `NIGHTFOLL_INPUT_ROUTE`, `NIGHTFOLL_CURSOR_CHROMIUM_PID` and
-/// `NIGHTFOLL_CURSOR_BACKGROUND_PID`.
+/// `NIGHTFOLL_CURSOR_BACKGROUND_PID`, `NIGHTFOLL_CURSOR_CAPTION` and `NIGHTFOLL_CURSOR_CAPTION_CHARS`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CursorConfig {
@@ -26,7 +26,16 @@ pub struct CursorConfig {
     pub chromium_pid: bool,
     /// Send events to windows of an app that is not in front by the per-process post.
     pub background_pid: bool,
+    /// Show a short one-line caption under the cursor ("Opening YouTube", "Already on", "Which
+    /// tab?"). It is built from what the agent already knows, rides on the messages it already
+    /// sends and never costs a model call or a wait. Off: no caption is sent or drawn.
+    pub caption: bool,
+    /// Longest caption in characters (12 to 60). A longer one is cut at a word with an ellipsis.
+    pub caption_chars: u32,
 }
+
+/// Longest caption any executor draws, whatever the setting.
+pub const CAPTION_CHARS_MAX: u32 = 60;
 
 impl Default for CursorConfig {
     fn default() -> Self {
@@ -37,6 +46,8 @@ impl Default for CursorConfig {
             input_route: "auto".into(),
             chromium_pid: false,
             background_pid: false,
+            caption: true,
+            caption_chars: 32,
         }
     }
 }
@@ -76,6 +87,12 @@ impl CursorConfig {
         {
             self.background_pid = b;
         }
+        if let Some(b) = get("NIGHTFOLL_CURSOR_CAPTION").as_deref().and_then(flag) {
+            self.caption = b;
+        }
+        if let Some(n) = get("NIGHTFOLL_CURSOR_CAPTION_CHARS").and_then(|v| v.trim().parse().ok()) {
+            self.caption_chars = n;
+        }
     }
 
     /// Problems with the values, for `Config::validate`.
@@ -91,6 +108,11 @@ impl CursorConfig {
             errs.push(format!(
                 "cursor.input_route must be one of {}",
                 INPUT_ROUTES.join(", ")
+            ));
+        }
+        if !(12..=CAPTION_CHARS_MAX).contains(&self.caption_chars) {
+            errs.push(format!(
+                "cursor.caption_chars must be within 12..={CAPTION_CHARS_MAX}"
             ));
         }
         errs
@@ -111,6 +133,11 @@ impl CursorConfig {
             (
                 "NIGHTFOLL_CURSOR_BACKGROUND_PID".into(),
                 b(self.background_pid),
+            ),
+            ("NIGHTFOLL_CURSOR_CAPTION".into(), b(self.caption)),
+            (
+                "NIGHTFOLL_CURSOR_CAPTION_CHARS".into(),
+                self.caption_chars.to_string(),
             ),
         ]
     }
@@ -170,6 +197,33 @@ mod tests {
     }
 
     #[test]
+    fn caption_settings_default_read_and_validate() {
+        let c = Config::default().cursor;
+        assert!(c.caption);
+        assert_eq!(c.caption_chars, 32);
+        let c = Config::from_toml("[cursor]\ncaption = false\ncaption_chars = 24\n", "t").unwrap();
+        assert!(!c.cursor.caption);
+        assert_eq!(c.cursor.caption_chars, 24);
+        let mut c = Config::default();
+        c.apply_env(|k| match k {
+            "NIGHTFOLL_CURSOR_CAPTION" => Some("off".into()),
+            "NIGHTFOLL_CURSOR_CAPTION_CHARS" => Some("40".into()),
+            _ => None,
+        });
+        assert!(!c.cursor.caption);
+        assert_eq!(c.cursor.caption_chars, 40);
+        c.validate().unwrap();
+        c.cursor.caption_chars = 5;
+        assert!(c
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("caption_chars"));
+        c.cursor.caption_chars = 200;
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
     fn executor_env_carries_every_setting() {
         let env = CursorConfig::default().executor_env();
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
@@ -177,6 +231,8 @@ mod tests {
         assert_eq!(get("NIGHTFOLL_CURSOR_MS"), Some("160"));
         assert_eq!(get("NIGHTFOLL_INPUT_ROUTE"), Some("auto"));
         assert_eq!(get("NIGHTFOLL_CURSOR_CHROMIUM_PID"), Some("0"));
-        assert_eq!(env.len(), 6);
+        assert_eq!(get("NIGHTFOLL_CURSOR_CAPTION"), Some("1"));
+        assert_eq!(get("NIGHTFOLL_CURSOR_CAPTION_CHARS"), Some("32"));
+        assert_eq!(env.len(), 8);
     }
 }

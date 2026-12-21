@@ -394,3 +394,52 @@ async fn the_other_known_network_is_read_from_the_screen_and_clicked() {
         assert!(r.message.contains("OfficeWiFi"), "{}", r.message);
     }
 }
+
+#[tokio::test]
+async fn reload_a_named_tab_reloads_that_tab_and_never_opens_a_new_one() {
+    // Demo eval of 2026-12-21: "reload this X dot com tab" opened a new tab. The tab is found by
+    // its name among the open tabs, switched to if it is not the current one, then reloaded.
+    for (said, want_tab) in [
+        ("reload this X dot com tab", 3),
+        ("Could you please refresh the x.com page", 3),
+        ("reload the ComicVerse tab", 1),
+        ("refresh the YouTube tab in Comet", 0),
+    ] {
+        let m = comet();
+        m.with_state(|s| s.current_tab = 2);
+        let a = agent(m.clone()).await;
+        let r = say(&a, said).await;
+        let n = names(&m);
+        assert!(
+            !n.iter()
+                .any(|t| t == "browser_open_url" || t == "browser_tab_new"),
+            "{said}: {n:?}\n{}",
+            r.render()
+        );
+        if want_tab == 0 {
+            // "the YouTube tab" fits two tabs: a question, nothing reloaded.
+            assert_eq!(r.route, Route::Reply, "{said}: {n:?}");
+            assert!(!n.iter().any(|t| t == "browser_reload"), "{said}");
+            continue;
+        }
+        assert_eq!(
+            n.last().map(String::as_str),
+            Some("browser_reload"),
+            "{said}: {n:?}"
+        );
+        assert_eq!(
+            find(&m, "browser_tab_switch").unwrap()["index"],
+            want_tab,
+            "{said}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn reload_of_a_tab_nobody_has_asks_and_reloads_nothing() {
+    let m = comet();
+    let a = agent(m.clone()).await;
+    let r = say(&a, "reload the Zorblax tab").await;
+    assert_eq!(r.route, Route::Reply, "{}", r.render());
+    assert!(!names(&m).iter().any(|t| t == "browser_reload"));
+}

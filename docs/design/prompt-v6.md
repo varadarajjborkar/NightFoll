@@ -87,8 +87,18 @@ screen and no scope word names Settings).
 ## Structured output, STT names
 
 Invalid or unparseable tool calls are counted on every eval run; above 1 percent add a grammar or a
-stricter repair, else leave it. The visible labels of the front window (chat names, links, buttons)
-join the correction vocabulary for each utterance, so "Me Jet" can become a visible "MeJet".
+stricter repair, else leave it.
+
+The speech corrector reads the names on the screen (`nf_digest::screen_vocabulary`, built by
+`Agent::vocab_snapshot` and kept current by `refresh_vocab`): the lead of every row, link, button, tab
+and menu item of the front window, window and tab titles, what the last turns named, then running and
+installed apps and sites. Only a clear winner is written into the transcript ("Ryan Bains" and "R in
+Bains" become "Aaryan Bains", "my jet" becomes "MeJet"); an exact label is never rewritten; two names
+within 0.03 of each other leave the words as heard and the resolver asks. The log keeps both:
+`heard: "<raw>" (corrected: "<fixed>"; heard "Ryan Bains", read as "Aaryan Bains")`.
+
+Prompt v6 is the code default (`planner.prompt_version = 6`, order B). `NIGHTFOLL_PROMPT6=off` or
+`planner.prompt_version = 3` gives the old prompt and routes; the phone agent keeps prompt 3.
 
 ## Eval (`evals/prompt6/`)
 

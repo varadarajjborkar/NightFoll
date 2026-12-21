@@ -254,6 +254,7 @@ pub struct MockExecutor {
     metas: Arc<Mutex<Vec<Value>>>,
     hook: Arc<Mutex<Option<CallHook>>>,
     args_hook: Arc<Mutex<Option<ArgsHook>>>,
+    delegate: Arc<Mutex<Option<Delegate>>>,
     call_counter: Arc<AtomicUsize>,
     binding: Arc<Mutex<Binding>>,
 }
@@ -261,6 +262,10 @@ pub struct MockExecutor {
 /// Like [`CallHook`] but also sees the call's arguments, so a test can play an app: a click on
 /// a ref opens a menu, typing fills a box.
 pub type ArgsHook = Arc<dyn Fn(&str, &Value, &mut MockState) + Send + Sync>;
+
+/// Answers a tool call itself (a stateful world behind the mock): `Some(outcome)` takes the call,
+/// `None` leaves it to the mock's own state.
+pub type Delegate = Arc<dyn Fn(&str, &Value) -> Option<ToolOutcome> + Send + Sync>;
 
 /// Runs at the start of every tool call with the tool name, how many calls of that name came
 /// before it, and the mutable fake state. Tests use it to change the world "between" calls.
@@ -288,6 +293,7 @@ impl MockExecutor {
             metas: Arc::new(Mutex::new(Vec::new())),
             hook: Arc::new(Mutex::new(None)),
             args_hook: Arc::new(Mutex::new(None)),
+            delegate: Arc::new(Mutex::new(None)),
             call_counter: Arc::new(AtomicUsize::new(0)),
             binding: Arc::new(Mutex::new(Binding::default())),
         }
@@ -308,6 +314,11 @@ impl MockExecutor {
     /// Change the fake state directly (a test setting the stage).
     pub fn with_state(&self, f: impl FnOnce(&mut MockState)) {
         f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    /// Let a stateful world answer the tool calls it knows (see [`Delegate`]).
+    pub fn set_delegate(&self, d: Delegate) {
+        *self.delegate.lock().unwrap_or_else(|e| e.into_inner()) = Some(d);
     }
 
     /// Install a hook that sees the arguments of every tool call (see [`ArgsHook`]).
@@ -520,8 +531,16 @@ impl MockExecutor {
         } else {
             None
         };
+        let delegated = self
+            .delegate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .and_then(|d| d(&name, &args));
         let mut outcome = if let Some(r) = refusal.clone() {
             r
+        } else if let Some(o) = delegated {
+            o
         } else if self.cfg.dry_run && !self.is_read_only(&name) {
             ToolOutcome::success(format!("Dry run: would run {name}"))
         } else {

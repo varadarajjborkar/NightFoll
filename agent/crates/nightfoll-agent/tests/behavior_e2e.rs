@@ -40,6 +40,9 @@ async fn agent_with(mock: MockExecutor, planner: Option<&MockOpenAi>) -> Agent {
         cfg.planner.host.timeout_ms = 3000;
     }
     cfg.telemetry.enabled = false;
+    // These tests pin how a request is split and ordered on a static mock machine whose screen
+    // never changes; the verified task path has its own tests in task_e2e.rs.
+    cfg.chains.tasks = false;
     if planner.is_none() {
         cfg.planner.host.timeout_ms = 500;
     }

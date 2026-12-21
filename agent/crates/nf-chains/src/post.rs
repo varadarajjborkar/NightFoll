@@ -21,6 +21,9 @@ pub enum Post {
     WindowTitleHas(String),
     /// The page address contains this text.
     UrlHas(String),
+    /// Some element has a label or value that holds this text when only letters and digits are
+    /// compared (a speech engine's punctuation and a screen's differ).
+    ElementHasLoose(String),
     /// The page address contains this text when it can be read; when it cannot, a new tab is
     /// the evidence. A readable wrong address is a fail, whatever the tab count did.
     UrlOrNewTab(String),
@@ -38,6 +41,12 @@ pub enum Post {
     ChatHeaderIs(String),
     /// The focused text field holds exactly this text.
     FieldHolds(String),
+    /// What the focused text field gained is exactly this text (nothing before, nothing after;
+    /// case and a closing full stop aside). Typed content must be what was said, no more.
+    FieldAdds(String),
+    /// The app in front or the page address is one of these names: what an open step was told
+    /// to open, as said and as the machine calls it (the evidence must cite the goal's words).
+    Named(Vec<String>),
     /// The focused text field is empty.
     FieldEmpty,
     /// Some element has a label (or value) containing this text.
@@ -79,6 +88,29 @@ pub enum Post {
     },
     /// At least one of these holds.
     AnyOf(Vec<Post>),
+    /// The document in front is saved: no dialog is open, the title has no edited mark and does
+    /// not still say "untitled".
+    Saved,
+    /// The item that was clicked is what opened: the page address holds its address part, or the
+    /// title or a heading is exactly its name (a name that only starts with it is another item).
+    OpenedItem {
+        /// The name of the item.
+        lead: String,
+        /// The address part of its label, when it has one.
+        addr: String,
+    },
+    /// The app was running before and is not running now.
+    AppClosed(String),
+    /// The window that was in front is gone: fewer windows, or another title.
+    WindowClosed,
+    /// The open chat is headed by a name that matches what the user said (spoken, so the match
+    /// tolerates how names sound: "Ryan Bains" for "Aaryan Bains").
+    ChatHeaderLike(String),
+    /// A results list for this query is on screen: the query is in the title, the address or the
+    /// search field, and the list has at least two result rows.
+    ResultsFor(String),
+    /// Media is playing: a control labelled pause, or an element that says playing.
+    Playing,
 }
 
 /// Result of one check.
@@ -115,6 +147,21 @@ pub fn same_app(a: &str, b: &str) -> bool {
     !a.is_empty()
         && !b.is_empty()
         && (a == b || (a.len() >= 4 && b.contains(&a)) || (b.len() >= 4 && a.contains(&b)))
+}
+
+/// Sites that send a visitor to another address (the web, not an app: one line per brand move).
+const REDIRECTS: &[(&str, &str)] = &[("twitter.com", "x.com"), ("fb.com", "facebook.com")];
+
+/// Whether a page address is the site `want` names, redirects included.
+pub fn same_site_url(url: &str, want: &str) -> bool {
+    let (u, w) = (url.to_lowercase(), want.to_lowercase());
+    if u.contains(&w) {
+        return true;
+    }
+    REDIRECTS.iter().any(|(from, to)| {
+        (w.contains(from) && u.contains(&w.replace(from, to)))
+            || (w.contains(to) && u.contains(&w.replace(to, from)))
+    })
 }
 
 fn has_text(o: &Observation, needle: &str) -> Option<bool> {
@@ -181,6 +228,21 @@ pub fn check(post: &Post, before: &Observation, after: &Observation) -> Check {
             }
             Some(_) => Pass(format!("{app} is not running")),
         },
+        Post::OpenedItem { lead, addr } => check_opened(lead, addr, after),
+        Post::AppClosed(app) => match (&before.running, &after.running) {
+            (Some(b), Some(a)) => {
+                if !b.iter().any(|n| same_app(n, app)) {
+                    Fail(format!(
+                        "{app} was not running, so there was nothing to close"
+                    ))
+                } else if a.iter().any(|n| same_app(n, app)) {
+                    Fail(format!("{app} is still running"))
+                } else {
+                    Pass(format!("{app} was running and is closed"))
+                }
+            }
+            _ => Unknown("the running apps could not be read".into()),
+        },
         Post::WindowTitleHas(t) => match &after.window_title {
             None => Unknown("the window title could not be read".into()),
             Some(w) if w.to_lowercase().contains(&t.to_lowercase()) => {
@@ -188,9 +250,23 @@ pub fn check(post: &Post, before: &Observation, after: &Observation) -> Check {
             }
             Some(w) => Fail(format!("the window is \"{w}\", not \"{t}\"")),
         },
+        Post::ElementHasLoose(t) => match after.elements.as_ref() {
+            None => Unknown("the screen could not be read".into()),
+            Some(els) => {
+                let want: String = norm(t).chars().take(40).collect();
+                if els
+                    .iter()
+                    .any(|e| norm(&e.label).contains(&want) || norm(&e.value).contains(&want))
+                {
+                    Pass(format!("\"{}\" is on screen", t.trim()))
+                } else {
+                    Fail(format!("\"{}\" is not on screen", t.trim()))
+                }
+            }
+        },
         Post::UrlHas(t) => match &after.url {
             None => Unknown("the page address could not be read".into()),
-            Some(u) if u.to_lowercase().contains(&t.to_lowercase()) => Pass(format!("at {u}")),
+            Some(u) if same_site_url(u, t) => Pass(format!("at {u}")),
             Some(u) => Fail(format!("the page is {u}, not {t}")),
         },
         Post::UrlOrNewTab(t) => match &after.url {
@@ -236,8 +312,68 @@ pub fn check(post: &Post, before: &Observation, after: &Observation) -> Check {
             match after.focused_field() {
                 None if after.elements.is_none() => Unknown("the field could not be read".into()),
                 None => Fail("no text field has focus".into()),
-                Some(f) if f.value.contains(text.trim()) => Pass("the field holds the text".into()),
+                Some(f) if squash_ws(&f.value).contains(&squash_ws(text)) => {
+                    Pass("the field holds the text".into())
+                }
                 Some(f) => Fail(format!("the field holds \"{}\"", f.value)),
+            }
+        }
+        Post::FieldAdds(text) => {
+            if after.field_is_secret() {
+                return Unknown("the field is a password field".into());
+            }
+            match after.focused_field() {
+                None if after.elements.is_none() => Unknown("the field could not be read".into()),
+                None => Fail("no text field has focus".into()),
+                Some(f) => {
+                    let now = squash_ws(&f.value);
+                    let was = before
+                        .focused_field()
+                        .map(|x| squash_ws(&x.value))
+                        .unwrap_or_default();
+                    let added = if !was.is_empty() && now.starts_with(&was) {
+                        now[was.len()..].trim().to_string()
+                    } else {
+                        now.clone()
+                    };
+                    if same_text(&added, text) {
+                        Pass("the field holds exactly the text".into())
+                    } else {
+                        Fail(format!(
+                            "the field holds \"{added}\", which is not just \"{}\"",
+                            squash_ws(text)
+                        ))
+                    }
+                }
+            }
+        }
+        Post::Named(names) => {
+            if after.front_app.is_none() && after.url.is_none() {
+                return Unknown("the front app and the page could not be read".into());
+            }
+            let front = after.front_app.clone().unwrap_or_default();
+            let url = after.url.clone().unwrap_or_default();
+            let hit = names.iter().any(|n| {
+                let n = n.trim();
+                !n.is_empty()
+                    && (same_app(&front, n)
+                        || (!url.is_empty()
+                            && (same_site_url(
+                                &url,
+                                &format!("{}.com", n.trim_end_matches(".com")),
+                            ) || same_site_url(&url, n))))
+            });
+            if hit {
+                Pass(format!(
+                    "{} is what was asked for",
+                    if url.is_empty() { front } else { url }
+                ))
+            } else {
+                Fail(format!(
+                    "{} is in front, which is not \"{}\"",
+                    if front.is_empty() { url } else { front },
+                    names.first().cloned().unwrap_or_default()
+                ))
             }
         }
         Post::FieldEmpty => {
@@ -333,6 +469,39 @@ pub fn check(post: &Post, before: &Observation, after: &Observation) -> Check {
                 _ => Unknown(format!("{tool} could not be read")),
             }
         }
+        Post::Saved => check_saved(after),
+        Post::WindowClosed if after.is_blind() || after.front_app.is_none() => {
+            Unknown("the screen could not be read".into())
+        }
+        Post::WindowClosed => match (before.window_count, after.window_count) {
+            (Some(b), Some(a)) if a < b => Pass(format!("windows went from {b} to {a}")),
+            _ => match (&before.window_title, &after.window_title) {
+                (Some(b), Some(a)) if b != a => Pass(format!("the window is \"{a}\" now")),
+                (Some(_), None) => Pass("no window is left".into()),
+                (Some(b), Some(_)) => Fail(format!("the window \"{b}\" is still open")),
+                _ => Unknown("the windows could not be read".into()),
+            },
+        },
+        Post::ChatHeaderLike(spoken) => match after.chat_header() {
+            None => Unknown("the chat header could not be read".into()),
+            Some(h) if header_matches(spoken, &h) => Pass(format!("the chat is {h}")),
+            Some(h) => Fail(format!("the chat is {h}, not what was said")),
+        },
+        Post::ResultsFor(q) => check_results(q, after),
+        Post::Playing => match after.elements.as_ref() {
+            None => Unknown("the screen could not be read".into()),
+            Some(els) => {
+                let on = els.iter().any(|e| {
+                    let l = e.label.to_lowercase();
+                    l.starts_with("pause") || l == "playing" || e.value.to_lowercase() == "playing"
+                });
+                if on {
+                    Pass("a pause control shows, so it is playing".into())
+                } else {
+                    Fail("nothing shows that it is playing".into())
+                }
+            }
+        },
         Post::AnyOf(list) => {
             let rs: Vec<Check> = list.iter().map(|p| check(p, before, after)).collect();
             if let Some(p) = rs.iter().find(|r| r.passed()) {
@@ -347,6 +516,144 @@ pub fn check(post: &Post, before: &Observation, after: &Observation) -> Check {
             }
             Unknown("some facts could not be read".into())
         }
+    }
+}
+
+/// Whitespace collapsed to single spaces (a tree flattens line breaks).
+fn squash_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A text as compared for "is this what was said": words squashed, case folded, quotes and a
+/// closing full stop, comma or question mark left out.
+pub fn plain_text(s: &str) -> String {
+    squash_ws(s)
+        .to_lowercase()
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | '.' | ',' | ';' | '!' | '?' | '\u{201c}' | '\u{201d}' | '`'
+            ) || c.is_whitespace()
+        })
+        .to_string()
+}
+
+/// Whether two texts are the same words (see [`plain_text`]).
+pub fn same_text(a: &str, b: &str) -> bool {
+    plain_text(a) == plain_text(b)
+}
+
+/// Whether a window title carries the "edited" mark of an unsaved document.
+pub fn has_edit_mark(title: &str) -> bool {
+    let t = title.trim();
+    t.starts_with(['*', '\u{2022}', '\u{25cf}'])
+        || t.ends_with('*')
+        || t.to_lowercase().contains("edited")
+}
+
+fn check_opened(lead: &str, addr: &str, after: &Observation) -> Check {
+    use Check::{Fail, Pass, Unknown};
+    if after.is_blind() {
+        return Unknown("the screen could not be read".into());
+    }
+    let l = lead.trim().to_lowercase();
+    if !addr.trim().is_empty() {
+        if let Some(u) = &after.url {
+            if u.to_lowercase().contains(&addr.trim().to_lowercase()) {
+                return Pass(format!("the page is {u}"));
+            }
+        }
+    }
+    let delimited = |t: &str| {
+        let t = t.trim().to_lowercase();
+        t == l
+            || t.strip_prefix(&l).is_some_and(|r| {
+                r.starts_with([' ', '/', '|', '-', '\u{2014}'])
+                    && r.trim_start().starts_with(['/', '|', '-', '\u{2014}'])
+            })
+    };
+    if after.window_title.as_deref().is_some_and(delimited) {
+        return Pass(format!(
+            "the window is \"{}\"",
+            after.window_title.clone().unwrap_or_default()
+        ));
+    }
+    if let Some(els) = &after.elements {
+        if els
+            .iter()
+            .any(|e| e.role == "Heading" && e.label.trim().to_lowercase() == l)
+        {
+            return Pass(format!("the heading is \"{lead}\""));
+        }
+    }
+    Fail(format!("\"{lead}\" is not what opened"))
+}
+
+fn check_saved(after: &Observation) -> Check {
+    use Check::{Fail, Pass, Unknown};
+    match after.modals() {
+        Some(m) if !m.is_empty() => {
+            return Fail(format!("the dialog \"{}\" is still open", m[0].title))
+        }
+        None => return Unknown("the dialogs could not be read".into()),
+        Some(_) => {}
+    }
+    match &after.window_title {
+        None => Unknown("the window title could not be read".into()),
+        Some(t) if has_edit_mark(t) => {
+            Fail(format!("the title \"{t}\" still shows unsaved changes"))
+        }
+        Some(t) if t.to_lowercase().contains("untitled") && !t.contains('.') => {
+            Fail(format!("the document is still untitled (\"{t}\")"))
+        }
+        Some(t) => Pass(format!("saved: the title is \"{t}\" with no edited mark")),
+    }
+}
+
+/// Whether the header of a chat is the person the user named (by name or by sound, first or
+/// last name alone included).
+fn header_matches(spoken: &str, header: &str) -> bool {
+    same_name(spoken, header)
+        || crate::task::contacts::pick(spoken, &[header.to_string()]).is_some()
+}
+
+fn check_results(q: &str, after: &Observation) -> Check {
+    use Check::{Fail, Pass, Unknown};
+    let Some(els) = after.elements.as_ref() else {
+        return Unknown("the screen could not be read".into());
+    };
+    let words: Vec<String> = q
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 1)
+        .map(str::to_string)
+        .collect();
+    if words.is_empty() {
+        return Unknown("no query to look for".into());
+    }
+    let hay = format!(
+        "{} {} {}",
+        after.window_title.clone().unwrap_or_default(),
+        after.url.clone().unwrap_or_default(),
+        els.iter()
+            .filter(|e| e.is_text_input())
+            .map(|e| e.value.clone())
+            .collect::<Vec<_>>()
+            .join(" ")
+    )
+    .to_lowercase()
+    .replace(['+', '%'], " ");
+    let hits = words.iter().filter(|w| hay.contains(w.as_str())).count();
+    let rows = els
+        .iter()
+        .filter(|e| matches!(e.role.as_str(), "Link" | "Row" | "ListItem" | "Cell"))
+        .count();
+    if hits * 2 < words.len() {
+        Fail(format!("the page is not about \"{q}\""))
+    } else if rows < 2 {
+        Fail("no results list is on screen".into())
+    } else {
+        Pass(format!("results for \"{q}\" ({rows} rows)"))
     }
 }
 
@@ -534,6 +841,32 @@ mod tests {
             elements: Some(parse_tree(t)),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_field_must_gain_exactly_the_typed_text() {
+        let field = |v: &str| {
+            tree(&format!(
+                "e1 TextField \"Body\" =\"{v}\" @0,0,5,5 [focused]"
+            ))
+        };
+        let none = field("");
+        let want = Post::FieldAdds("renew the library card".into());
+        assert!(check(&want, &none, &field("renew the library card")).passed());
+        // case and a closing full stop are not a difference
+        assert!(check(&want, &none, &field("Renew the library card.")).passed());
+        // a pointing word left in, or a word dropped, is
+        assert!(matches!(
+            check(&want, &none, &field("this renew the library card")),
+            Check::Fail(_)
+        ));
+        assert!(matches!(
+            check(&want, &none, &field("renew the library")),
+            Check::Fail(_)
+        ));
+        // text that was there before does not count against it
+        let before = field("first line");
+        assert!(check(&want, &before, &field("first line renew the library card")).passed());
     }
 
     #[test]

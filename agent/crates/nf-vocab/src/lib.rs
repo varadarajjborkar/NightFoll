@@ -64,6 +64,13 @@ pub struct Term {
     pub aliases: Vec<String>,
     /// Where it came from.
     pub source: Source,
+    /// A word cut out of a longer name ("Bains" of "Aaryan Bains"): it may be corrected into
+    /// its name, but a spoken word that equals it does not protect the words around it.
+    pub part: bool,
+    /// Kind nouns the user may say after this name ("chat", "tab", "group"): what sort of thing
+    /// carries the label on screen. A short label ("Me", "Us", "Home") is found by the sound of
+    /// label and kind together ("my jet" for "Me chat").
+    pub kinds: Vec<String>,
 }
 
 impl Term {
@@ -147,6 +154,8 @@ pub fn site_terms() -> Vec<Term> {
         text: text.into(),
         aliases: aliases.iter().map(|s| s.to_string()).collect(),
         source: Source::Site,
+        part: false,
+        kinds: Vec::new(),
     };
     vec![
         t("YouTube Shorts", &["Shorts"]),
@@ -200,7 +209,35 @@ impl Vocabulary {
             text: text.trim().to_string(),
             aliases,
             source,
+            part: false,
+            kinds: Vec::new(),
         });
+    }
+
+    /// Add a word of a longer name (see [`Term::part`]). A name that is already known whole
+    /// keeps its own entry.
+    pub fn add_part(&mut self, text: &str, source: Source) {
+        let aliases = builtin_aliases(text.trim());
+        self.add_term(Term {
+            text: text.trim().to_string(),
+            aliases,
+            source,
+            part: true,
+            kinds: Vec::new(),
+        });
+    }
+
+    /// Say what kind of thing the name `text` labels ("chat", "tab"): the nouns a user may add
+    /// after it. A name that is not in the vocabulary is left alone.
+    pub fn add_kinds(&mut self, text: &str, kinds: &[&str]) {
+        let key = text.trim().to_lowercase();
+        if let Some(t) = self.terms.iter_mut().find(|t| t.text.to_lowercase() == key) {
+            for k in kinds {
+                if !t.kinds.iter().any(|x| x == k) {
+                    t.kinds.push((*k).to_string());
+                }
+            }
+        }
     }
 
     /// Add a name with explicit spoken aliases.
@@ -215,6 +252,8 @@ impl Vocabulary {
             text: text.trim().to_string(),
             aliases: a,
             source,
+            part: false,
+            kinds: Vec::new(),
         });
     }
 
@@ -234,6 +273,12 @@ impl Vocabulary {
         if let Some(old) = self.terms.iter_mut().find(|t| t.text.to_lowercase() == key) {
             if term.source < old.source {
                 old.source = term.source;
+            }
+            old.part &= term.part;
+            for k in term.kinds {
+                if !old.kinds.contains(&k) {
+                    old.kinds.push(k);
+                }
             }
             for a in term.aliases {
                 if !old.aliases.iter().any(|x| x.eq_ignore_ascii_case(&a)) {
@@ -265,7 +310,7 @@ impl Vocabulary {
                     for w in words {
                         let w = w.trim_matches(|c: char| !c.is_alphanumeric());
                         if w.chars().count() >= 4 && w.chars().all(|c| c.is_alphabetic()) {
-                            self.add(w, source);
+                            self.add_part(w, source);
                         }
                     }
                 }

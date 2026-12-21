@@ -16,6 +16,16 @@ type Reply = Result<Value, McpError>;
 type Pending = Arc<StdMutex<HashMap<u64, oneshot::Sender<Reply>>>>;
 type SharedWriter = Arc<Mutex<Box<dyn AsyncWrite + Send + Unpin>>>;
 
+/// `params._meta` key of the one-line caption the Mac executor shows under the agent cursor.
+pub const CAPTION_META: &str = "nightfoll/caption";
+
+/// Notification method of a caption that has no tool call to ride on (a short reply).
+pub const CAPTION_NOTIFICATION: &str = "notifications/nightfoll/caption";
+
+/// Writes the caption for a tool call from its name and arguments: pure, no I/O, `None` for a call
+/// that shows nothing (an observation).
+pub type Captioner = Arc<dyn Fn(&str, &Value) -> Option<String> + Send + Sync>;
+
 /// Behaviour of the client.
 #[derive(Debug, Clone)]
 pub struct ClientOptions {
@@ -167,6 +177,8 @@ pub struct McpClient {
     total_starts: AtomicU64,
     /// The `state_id` of the last observation this executor returned (spec 0.5.0).
     observed: StdMutex<Option<String>>,
+    /// Adds the cursor caption to the `_meta` of each `tools/call` (see [`McpClient::set_captioner`]).
+    captioner: StdMutex<Option<Captioner>>,
 }
 
 impl McpClient {
@@ -180,7 +192,41 @@ impl McpClient {
             starts: StdMutex::new(VecDeque::new()),
             total_starts: AtomicU64::new(0),
             observed: StdMutex::new(None),
+            captioner: StdMutex::new(None),
         }
+    }
+
+    /// Caption every later `tools/call` that the function names a caption for: the text rides in
+    /// `params._meta` of the call the agent sends anyway, so a caption costs no message, no wait
+    /// and no model call. A caption the caller put in `opts.meta` itself wins.
+    pub fn set_captioner(&self, f: Captioner) {
+        *lock(&self.captioner) = Some(f);
+    }
+
+    /// Fire-and-forget caption for a short reply that has no action to ride on: one notification
+    /// line, no id, no answer awaited. Does nothing when the executor is not connected (it never
+    /// starts one) or the text is empty. An executor that does not know the method ignores it.
+    pub async fn notify_caption(&self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let live = self.live.lock().await.clone();
+        if let Some(l) = live.filter(|l| l.is_alive()) {
+            let _ = l
+                .send_line(wire::notification(
+                    CAPTION_NOTIFICATION,
+                    json!({"text": text}),
+                ))
+                .await;
+        }
+    }
+
+    fn caption_for(&self, name: &str, args: &Value, meta: &Option<Value>) -> Option<String> {
+        if meta.as_ref().is_some_and(|m| m.get(CAPTION_META).is_some()) {
+            return None;
+        }
+        let f = lock(&self.captioner).clone()?;
+        f(name, args)
     }
 
     /// Connect (if needed), run the handshake and cache `tools/list`.
@@ -215,6 +261,7 @@ impl McpClient {
     ) -> Result<ToolOutcome, McpError> {
         let timeout = opts.timeout.unwrap_or(self.opts.call_timeout);
         let mut attempts_left = if opts.retry_after_crash { 2 } else { 1 };
+        let caption = self.caption_for(name, &arguments, &opts.meta);
         loop {
             attempts_left -= 1;
             let live = self.ensure().await?;
@@ -223,6 +270,9 @@ impl McpClient {
                 json!({"name": name, "arguments": bound.as_ref().unwrap_or(&arguments)});
             if let Some(m) = &opts.meta {
                 params["_meta"] = m.clone();
+            }
+            if let Some(c) = &caption {
+                params["_meta"][CAPTION_META] = Value::String(c.clone());
             }
             match live
                 .rpc("tools/call", params, timeout, opts.cancel.as_ref())

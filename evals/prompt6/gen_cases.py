@@ -163,7 +163,6 @@ def whatsapp_world():
     w.add("updates", "Button", "Updates", 20, 200, 60, 32)
     w.add("calls", "Button", "Calls", 20, 260, 60, 32)
     w.add("chat_me", "Row", "Me | Hey there | 9:12 AM", 100, 160, 300, 56)
-    w.add("chat_mejet", "Row", "MeJet | see you tomorrow | 8:40 AM", 100, 220, 300, 56)
     w.add("chat_ryan", "Row", "Aaryan Bains | okay sending now | 8:02 AM", 100, 280, 300, 56)
     w.add("chat_atharv", "Row", "Atharv Sarav | yes | Yesterday", 100, 340, 300, 56)
     w.add("chat_aryan", "Row", "Aryan Morkar | ok | Yesterday", 100, 400, 300, 56)
@@ -458,9 +457,9 @@ spec("cr-rp-under", "correction", "x_search",
 spec("mn-mejet", "misheard_name", "whatsapp",
      ["Uh okay, g select Me Jet. M I sorry M E Jet Mi Jet", "Click on my jet.", "open me jet",
       "open mi jet chat"],
-     act([click("chat_mejet")]), note="demo 180223 #2 #3")
+     act([click("chat_me")]), note="demo 180223 #2 #3; the user's own reading: the chat named Me")
 spec("mn-mechat", "misheard_name", "whatsapp", ["Uh, could you please open MeChat?", "open me chat"],
-     act_or_ask([click("chat_me")], [click("chat_mejet")]), note="demo 175831 #24")
+     act([click("chat_me")]), note="demo 175831 #24")
 spec("mn-dcx", "misheard_name", "leetcode",
      ["Uh uh could you please uh click on trade with D CX thingy?",
       "Uh could you please click on trade with D C X thingy on the right side.",
@@ -489,7 +488,9 @@ spec("pl-open-preview", "plain", "bare", ["open preview", "Uh open open preview.
 spec("pl-min-terminal", "plain", "bare", ["Okay, minimize the terminal.", "minimize the terminal"],
      act([{"tool": "window_minimize", "app": "*terminal*"}], [{"tool": "window_minimize"}]))
 spec("pl-reload-x", "plain", "x", ["reload this X dot com tab", "refresh this page", "reload the page"],
-     act([{"tool": "browser_reload"}], [{"tool": "browser_tab_switch", "match": "*x*"}, {"tool": "browser_reload"}]))
+     act([{"tool": "browser_reload"}], [{"tool": "browser_tab_switch", "match": "*x*"}, {"tool": "browser_reload"}],
+         # the agent resolves the tab name to its index (the X tab is the third) before it runs
+         [{"tool": "browser_tab_switch", "index": 3}, {"tool": "browser_reload"}]))
 spec("pl-scroll", "plain", "x", ["scroll down", "Please scroll down."],
      act([{"tool": "ui_scroll", "dy": "pos"}]))
 spec("pl-volume", "plain", "mail", ["turn the volume down by twenty percent", "lower the volume by 20%"],

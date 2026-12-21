@@ -201,7 +201,9 @@ async fn a_link_wins_over_an_app_that_is_not_running_and_running_wins_over_the_l
     say(&a, "open messages").await;
     assert_eq!(call(&m, "ui_click").unwrap(), json!({"ref": "e2"}));
     assert!(call(&m, "app_open").is_none());
-    // Messages running: focus it.
+    // Messages running: prompt v6 ranks the page in front above another window, so the link
+    // still wins (the ladder is conversation, front window, other windows, installed apps).
+    // The old precedence (a running app beats a link) stays under `legacy_running_app_beats_the_link`.
     let m = MockExecutor::from_state(state(
         read(MESSAGES_PAGE, "https://example.com/", false),
         &["Terminal", "Google Chrome", "Messages"],
@@ -209,13 +211,17 @@ async fn a_link_wins_over_an_app_that_is_not_running_and_running_wins_over_the_l
     ));
     let a = agent(m.clone(), None, None, |_| {}).await;
     say(&a, "open messages").await;
+    assert_eq!(call(&m, "ui_click").unwrap(), json!({"ref": "e2"}));
+    assert!(call(&m, "app_open").is_none(), "{:?}", names(&m));
+    // An explicit scope word names the app: it is launched or focused, never clicked.
+    let m = MockExecutor::from_state(state(
+        read(MESSAGES_PAGE, "https://example.com/", false),
+        &["Terminal", "Google Chrome", "Messages"],
+        &["Terminal", "Google Chrome", "Messages"],
+    ));
+    let a = agent(m.clone(), None, None, |_| {}).await;
+    say(&a, "open the messages app").await;
     assert!(call(&m, "ui_click").is_none(), "{:?}", names(&m));
-    assert_eq!(
-        call(&m, "app_open").unwrap()["app"]
-            .as_str()
-            .map(str::to_lowercase),
-        Some("messages".into())
-    );
     // The word "app" is a launch, never a click.
     let m = MockExecutor::from_state(state(
         read(MESSAGES_PAGE, "https://example.com/", false),
@@ -224,6 +230,25 @@ async fn a_link_wins_over_an_app_that_is_not_running_and_running_wins_over_the_l
     ));
     let a = agent(m.clone(), None, None, |_| {}).await;
     say(&a, "open the messages app").await;
+    assert!(call(&m, "ui_click").is_none(), "{:?}", names(&m));
+    assert_eq!(
+        call(&m, "app_open").unwrap()["app"]
+            .as_str()
+            .map(str::to_lowercase),
+        Some("messages".into())
+    );
+}
+
+/// Prompt 3 kept as it was: a running app beats a link of the same name on the page in front.
+#[tokio::test]
+async fn legacy_running_app_beats_the_link() {
+    let m = MockExecutor::from_state(state(
+        read(MESSAGES_PAGE, "https://example.com/", false),
+        &["Terminal", "Google Chrome", "Messages"],
+        &["Terminal", "Google Chrome", "Messages"],
+    ));
+    let a = agent(m.clone(), None, None, |c| c.planner.prompt_version = 3).await;
+    say(&a, "open messages").await;
     assert!(call(&m, "ui_click").is_none(), "{:?}", names(&m));
     assert_eq!(
         call(&m, "app_open").unwrap()["app"]

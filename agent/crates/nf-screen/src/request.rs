@@ -62,15 +62,14 @@ struct Tok {
 fn tokenize(text: &str) -> Vec<Tok> {
     let mut out = Vec::new();
     let mut i = 0;
-    let b = text.as_bytes();
-    while i < b.len() {
-        while i < b.len() && (b[i] as char).is_whitespace() {
-            i += 1;
-        }
+    // Walk whole characters: a byte cast to char reads the second byte of a
+    // no-break space (C2 A0) as whitespace and cuts the string inside it.
+    while i < text.len() {
+        let rest = &text[i..];
+        i += rest.len() - rest.trim_start().len();
         let s = i;
-        while i < b.len() && !(b[i] as char).is_whitespace() {
-            i += 1;
-        }
+        let rest = &text[i..];
+        i += rest.find(char::is_whitespace).unwrap_or(rest.len());
         if s == i {
             break;
         }
@@ -1615,5 +1614,25 @@ mod tests {
         ));
         assert!(!is_verbatim_span("I will be late", said));
         assert!(!is_verbatim_span("", said));
+    }
+
+    #[test]
+    fn multibyte_spaces_and_letters_never_split_a_word() {
+        // The planner and pasted text can carry no-break and thin spaces.
+        for said in [
+            "open Safari and search\u{a0}penguin",
+            "send Mia\u{a0}I'll be late",
+            "type caf\u{e9}\u{202f}au lait\u{a0}",
+            "\u{a0}\u{a0}\u{3042}\u{a0}\u{3044}",
+        ] {
+            let toks = tokenize(said);
+            assert!(!toks.is_empty(), "{said:?}");
+            for t in &toks {
+                assert!(said.is_char_boundary(t.start) && said.is_char_boundary(t.end));
+                assert!(!said[t.start..t.end].contains('\u{a0}'));
+            }
+            let _ = plan_request(said, None);
+        }
+        assert_eq!(tokenize("search\u{a0}penguin").len(), 2);
     }
 }

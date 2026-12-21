@@ -274,6 +274,24 @@ mod tests {
     }
 
     #[test]
+    fn the_cursor_caption_is_ignored_here_and_changes_nothing() {
+        // The Mac overlay draws a caption under the agent cursor; Windows has no agent cursor, so a
+        // caption in `_meta` or as a notification must be harmless and leave the result as it was.
+        let s = server();
+        assert!(s
+            .handle_line(r#"{"jsonrpc":"2.0","method":"notifications/nightfoll/caption","params":{"text":"Which tab?"}}"#)
+            .is_none());
+        let plain = call(&s, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"screen_capture","arguments":{}}}"#);
+        let with = call(&s, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"screen_capture","arguments":{},"_meta":{"nightfoll/caption":"Looking"}}}"#);
+        assert_eq!(plain["result"]["isError"], with["result"]["isError"]);
+        assert_eq!(plain["result"]["structuredContent"]["summary"], with["result"]["structuredContent"]["summary"]);
+        assert_eq!(
+            plain["result"]["structuredContent"]["args"],
+            with["result"]["structuredContent"]["args"]
+        );
+    }
+
+    #[test]
     fn tools_list_matches_spec_file_exactly() {
         let s = server();
         let r = call(&s, r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#);

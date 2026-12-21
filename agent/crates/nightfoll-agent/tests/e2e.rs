@@ -62,7 +62,13 @@ async fn compound_fast_path_runs_in_order() {
     let a = agent_with(mock.clone(), None, Answer::No).await;
     let r = say(&a, "open Notes and turn the volume up by 10").await;
     assert_eq!(r.route, Route::Fast);
-    let calls = mock.calls();
+    // Prompt v6 reads the page in front first (a control named "Notes" would win the ladder); the
+    // actions then run in the order spoken.
+    let calls: Vec<_> = mock
+        .calls()
+        .into_iter()
+        .filter(|c| c.name != "ui_tree")
+        .collect();
     assert_eq!(calls[0].name, "app_open");
     assert_eq!(calls[1].name, "audio_change_volume");
     assert_eq!(mock.state().volume, 60);

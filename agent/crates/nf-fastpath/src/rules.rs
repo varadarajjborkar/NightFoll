@@ -850,6 +850,35 @@ fn browser_slot(c: &Captures<'_>) -> Result<Option<String>, ()> {
     }
 }
 
+/// A spoken site name as written: "x dot com" is "x.com", "docs dot google dot com" is
+/// "docs.google.com"; words with no "dot" stay as they are.
+fn spoken_host(said: &str) -> String {
+    let words: Vec<&str> = said.split_whitespace().collect();
+    if !words.iter().any(|w| w.eq_ignore_ascii_case("dot")) {
+        return said.trim().to_string();
+    }
+    let mut out = String::new();
+    let mut i = 0;
+    while i < words.len() {
+        if words[i].eq_ignore_ascii_case("dot") && i + 1 < words.len() && !out.is_empty() {
+            out.push('.');
+            out.push_str(words[i + 1]);
+            i += 2;
+        } else {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(words[i]);
+            i += 1;
+        }
+    }
+    // An address is lower case ("X dot com" is x.com).
+    if out.contains('.') && !out.contains(' ') {
+        out = out.to_lowercase();
+    }
+    out
+}
+
 /// A tab tool call with the browser the user named, if any.
 fn tab_call(c: &Captures<'_>, tool: &str, mut args: Value) -> Built {
     match browser_slot(c) {
@@ -918,6 +947,44 @@ fn browser(r: &mut Vec<Rule>) {
     r.push(rule("tab.reload", 0, View::Numeric,
         r"(?:reload|refresh)(?: (?:this|the|current|that))?(?: (?:current|open))?(?: page| tab| website| site| webpage)?",
         |_, _| one("browser_reload", json!({}))));
+    // "reload this X dot com tab", "refresh the GitHub tab": the tab that is named, then a reload.
+    // The tab is chosen by name (the agent verifies it against the open tabs), never opened anew.
+    r.push(rule(
+        "tab.reload_named",
+        0,
+        View::Plain,
+        r"(?:reload|refresh)(?: (?:this|the|that|my))? (?P<t>[A-Za-z0-9 .]{1,40}?) (?:tab|page|site|website|webpage){BR}",
+        |c, _| {
+            const RESERVED: &[&str] = &[
+                "this", "that", "current", "my", "the", "a", "an", "one", "browser", "open",
+                "active", "new", "other", "another", "last", "first", "next", "previous", "all",
+                "every", "second", "third", "tab", "page", "same", "whole", "entire", "it",
+            ];
+            let said = c["t"].trim();
+            let words: Vec<String> = said.split_whitespace().map(str::to_lowercase).collect();
+            if words.is_empty()
+                || words.len() > 5
+                || words.iter().any(|w| {
+                    RESERVED.contains(&w.as_str()) || w.chars().any(|ch| ch.is_ascii_digit())
+                })
+            {
+                return Built::Skip;
+            }
+            let name = spoken_host(said);
+            let mut args = json!({ "match": name });
+            if let Ok(Some(b)) = browser_slot(c) {
+                args["browser"] = Value::String(b);
+            }
+            let mut reload = json!({});
+            if let Some(b) = args.get("browser").cloned() {
+                reload["browser"] = b;
+            }
+            Built::Calls(vec![
+                call("browser_tab_switch", args),
+                call("browser_reload", reload),
+            ])
+        },
+    ));
     r.push(rule("tab.switch_to_index", 0, View::Numeric,
         r"(?:go|switch|change|move|jump|navigate|flip)(?: (?:on|over|back))? to (?:the )?(?:(?:browser )?tab (?:number |no |num )?{N}|{N} (?:browser )?tab){BR}",
         tab_idx));

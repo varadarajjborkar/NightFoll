@@ -38,7 +38,7 @@ final class MockBackend: PointerBackend {
 /// A cursor renderer that records calls and draws nothing.
 final class RecordingCursor: CursorRenderer {
     enum Op: Equatable {
-        case glide(CGPoint, Int), follow(CGPoint), press(CGPoint), release(CGPoint), pulse(CGPoint), touch(Int), hide
+        case glide(CGPoint, Int), follow(CGPoint), press(CGPoint), release(CGPoint), pulse(CGPoint), touch(Int), hide, caption(String, CGPoint, Int)
     }
     private(set) var ops: [Op] = []
     private(set) var position: CGPoint?
@@ -49,6 +49,7 @@ final class RecordingCursor: CursorRenderer {
     func pulse(at p: CGPoint) { position = p; ops.append(.pulse(p)) }
     func touch(idleMs: Int) { ops.append(.touch(idleMs)) }
     func hide() { ops.append(.hide) }
+    func showCaption(_ text: String, at p: CGPoint, holdMs: Int) { if position == nil { position = p }; ops.append(.caption(text, p, holdMs)) }
 }
 
 func appWindow(pid: pid_t = 4242, toolkit: AppToolkit = .appkit, layer: Int = 0, front: Bool = true, owner: String = "Notes") -> PointerTargetWindow {

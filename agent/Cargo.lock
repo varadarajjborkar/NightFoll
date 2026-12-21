@@ -1455,6 +1455,7 @@ dependencies = [
  "nf-core-types",
  "nf-planner",
  "nf-screen",
+ "nf-vocab",
  "serde_json",
  "tokio",
 ]

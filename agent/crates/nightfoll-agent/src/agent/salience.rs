@@ -12,6 +12,7 @@
 //! `NIGHTFOLL_SALIENCE=name=value,...` overrides ranker weights (grid search).
 
 use super::*;
+use nf_attention::{parse_social, parse_step};
 use nf_digest::{
     focus_line, named_element, ordinal_among, ordinal_pick, parse_utterance, rank_elements,
     salience_decide, Digest, Verdict, Weights,
@@ -42,10 +43,15 @@ pub(crate) struct SalState {
 }
 
 impl SalState {
-    pub(crate) fn new(cfg: &Config) -> Self {
+    pub(crate) fn new(cfg: &Config, platform: Platform) -> Self {
         let env = std::env::var("NIGHTFOLL_PROMPT6").unwrap_or_default();
-        let on =
-            cfg.planner.prompt_version == 6 || matches!(env.as_str(), "A" | "B" | "a" | "b" | "1");
+        let forced_off = matches!(env.to_ascii_lowercase().as_str(), "off" | "0" | "3");
+        // The phone agent keeps its own prompt (windows, tabs and a screen read per request do not
+        // exist there); prompt v6 was built and measured on the desktop.
+        let on = !forced_off
+            && platform != Platform::Android
+            && (cfg.planner.prompt_version == 6
+                || matches!(env.as_str(), "A" | "B" | "a" | "b" | "1"));
         let off = |k: &str| std::env::var(k).is_ok_and(|v| v == "0");
         let b = env.eq_ignore_ascii_case("b")
             || (env.is_empty() && cfg.planner.prompt6_order.eq_ignore_ascii_case("b"));
@@ -76,7 +82,7 @@ impl SalState {
     }
 
     /// Labels the last three turns named or acted on.
-    fn named(&self) -> Vec<String> {
+    pub(super) fn named(&self) -> Vec<String> {
         let g = self.turns.lock().unwrap_or_else(|e| e.into_inner());
         g.iter()
             .filter_map(|t| {
@@ -134,6 +140,30 @@ impl Agent {
         if self.sal.is_scoped(&tr.text) {
             return SalOut::Pass;
         }
+        // "open the chat called me in WhatsApp" with another app in front: the target is in that
+        // app, not in the window in front. The deferred path brings the app up first.
+        if self.names_other_app(&tr.text) {
+            return SalOut::Pass;
+        }
+        // A like of the post in front is the like skill's: it reads the button's state first, so a
+        // second "like it" never unlikes.
+        if self.cfg.compose.enabled && nf_screen::parse_like(&tr.text).is_some() {
+            return SalOut::Pass;
+        }
+        // The attention skills (a short-video step, a like, "open comments") act and verify on
+        // their own; a plain click on a label of the same name would skip the check.
+        if self.att_on()
+            && (self.cfg.attention.social && parse_social(&tr.text).is_some()
+                || self.cfg.attention.short_video && parse_step(&tr.text).is_some())
+        {
+            return SalOut::Pass;
+        }
+        // "open the docs link in a new tab": the click carries a modifier the planner adds.
+        // "the other network on known networks": a relation, not a name; the label of the place
+        // it is in must not be taken for it. "any chat" names none in particular.
+        if u.opens_elsewhere || u.relational || u.indefinite {
+            return SalOut::Pass;
+        }
         if u.compound {
             return if strict {
                 SalOut::Pass
@@ -153,10 +183,7 @@ impl Agent {
         if fast.is_none() && strict && !matches!(u.verbs.first(), Some(nf_digest::Verb::Click)) {
             return SalOut::Pass;
         }
-        let Some(els) = self
-            .px_elements(cancel, rep, Some(Duration::from_millis(1500)))
-            .await
-        else {
+        let Some(els) = self.px_elements_req(cancel, rep, self.gate_reuse()).await else {
             return SalOut::Pass;
         };
         let w = &self.sal.weights;
@@ -229,6 +256,50 @@ impl Agent {
         SalOut::Click(ToolCall::new("ui_click", json!({ "ref": r })))
     }
 
+    /// A request of two actions whose first one changes what is on the screen (a new tab or
+    /// window, an app opened): the screen read now is stale for the second action.
+    pub(super) fn screen_goes_stale(&self, text: &str) -> bool {
+        if !self.sal.layout || self.platform == Platform::Android {
+            return false;
+        }
+        let u = parse_utterance(text);
+        if u.context_shift {
+            return true;
+        }
+        // "open Preview and scroll down": the first clause names an app, not a control.
+        u.compound
+            && matches!(u.verbs.first(), Some(nf_digest::Verb::Click))
+            && !u.words.is_empty()
+            && self
+                .fast
+                .resolver()
+                .apps()
+                .resolve(&u.words.join(" "), false)
+                .is_some()
+            && !u.screen_scope
+    }
+
+    /// The request ends with "in <app>" / "on <app>" and that app is not the one in front.
+    fn names_other_app(&self, text: &str) -> bool {
+        let apps = self.fast.resolver().apps().clone();
+        let Some(spoken) = super::chain::trailing_app(text, &apps) else {
+            return false;
+        };
+        let Some(hit) = apps.resolve(&spoken, false) else {
+            return false;
+        };
+        match self.context_snapshot().frontmost_app {
+            Some(front) => {
+                !(front.eq_ignore_ascii_case(&hit.name)
+                    || apps
+                        .names_for(&front)
+                        .iter()
+                        .any(|n| n.eq_ignore_ascii_case(&hit.name)))
+            }
+            None => true,
+        }
+    }
+
     /// The `[focus]` section and whether the screen answers the request (then the OS terms are
     /// left out and `settings_open` is not offered).
     pub(super) async fn sal_focus(
@@ -246,10 +317,11 @@ impl Agent {
         if u.compound {
             return (None, false);
         }
-        let Some(els) = self
-            .px_elements(cancel, rep, Some(Duration::from_millis(1500)))
-            .await
-        else {
+        // A request that is not about the screen gets no screen read (and no `[screen]` block).
+        if !self.screen_wanted(&tr.text) {
+            return (None, false);
+        }
+        let Some(els) = self.px_elements_req(cancel, rep, self.gate_reuse()).await else {
             return (None, false);
         };
         let w = &self.sal.weights;

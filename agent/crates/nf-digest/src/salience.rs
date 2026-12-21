@@ -149,6 +149,17 @@ pub struct Utterance {
     pub screen_scope: bool,
     /// Two different actions in one utterance ("open a new tab and search X").
     pub compound: bool,
+    /// The target is named but meant to open somewhere else ("the docs link in a new tab", "in the
+    /// background"): the click carries a modifier, so a plain click on the element is not it.
+    pub opens_elsewhere: bool,
+    /// The target is named by its relation to something else ("the other network", "the same
+    /// one", "the remaining option"): no label says that, so no label can match it by name.
+    pub relational: bool,
+    /// "any chat", "some random email", "whichever": any of them will do.
+    pub indefinite: bool,
+    /// Two actions, and the first one opens a new tab or window: what is on the screen now is gone
+    /// before the second action runs ("open a new tab and search for X").
+    pub context_shift: bool,
 }
 
 /// Names of settings panes on macOS and Windows (the OS components, not any app).
@@ -569,9 +580,19 @@ pub fn parse_utterance(text: &str) -> Utterance {
         let mut started = false;
         let mut seen_noun = false;
         let mut i = rest_from;
-        if verb != Verb::Bare && cl.get(i).is_some_and(|w| matches!(w.as_str(), "me" | "us")) {
+        // "show me notifications": me is the listener. "open me chat" names the chat "Me": when
+        // nothing but a kind noun follows, the word is the name.
+        if verb != Verb::Bare
+            && cl.get(i).is_some_and(|w| matches!(w.as_str(), "me" | "us"))
+            && cl[i + 1..].iter().any(|w| {
+                !NOUNS.contains(&w.as_str())
+                    && !STOP.contains(&w.as_str())
+                    && !FILLERS.contains(&w.as_str())
+            })
+        {
             i += 1;
         }
+        let mut labelled = false;
         if let Some(m) = cl.iter().rposition(|w| {
             matches!(
                 w.as_str(),
@@ -580,6 +601,7 @@ pub fn parse_utterance(text: &str) -> Utterance {
         }) {
             if m + 1 < cl.len() && m + 1 >= i {
                 i = m + 1;
+                labelled = true;
             }
         }
         while i < cl.len() {
@@ -597,9 +619,26 @@ pub fn parse_utterance(text: &str) -> Utterance {
                     w,
                     "on" | "at" | "in" | "under" | "inside" | "from" | "within" | "of"
                 )
-                && cl
+                && (cl
                     .get(i + 1)
                     .is_some_and(|n| matches!(n.as_str(), "the" | "my" | "this" | "that" | "a"))
+                    // "the other network on known networks": a place after a noun is a place.
+                    // ("of" is not a place: "the video of Speed reaching 1 million" names it.)
+                    || (w != "of"
+                        && (seen_noun
+                            || labelled
+                            || out.iter().any(|o| {
+                                NOUNS.contains(&o.as_str())
+                                    || matches!(
+                                        o.as_str(),
+                                        "other"
+                                            | "another"
+                                            | "next"
+                                            | "previous"
+                                            | "same"
+                                            | "remaining"
+                                    )
+                            }))))
             {
                 break;
             }
@@ -662,6 +701,37 @@ pub fn parse_utterance(text: &str) -> Utterance {
             spans.push((sp.join(" "), a));
         }
     }
+    let opens_elsewhere = [
+        " in a new tab ",
+        " in new tab ",
+        " in another tab ",
+        " in a new window ",
+        " in a private window ",
+        " in an incognito window ",
+        " in the background ",
+        " in a background tab ",
+    ]
+    .iter()
+    .any(|p| padded.contains(p));
+    let relational = tk.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "other" | "another" | "remaining" | "opposite" | "different"
+        )
+    });
+    let indefinite = tk.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "any" | "some" | "random" | "whichever" | "whatever" | "either"
+        )
+    });
+    let context_shift = clauses.len() > 1
+        && clauses.first().is_some_and(|c| {
+            c.windows(2).any(|p| {
+                matches!(p[0].as_str(), "new" | "another" | "fresh")
+                    && matches!(p[1].as_str(), "tab" | "tabs" | "window" | "windows")
+            })
+        });
     let first = verbs.first().copied();
     let compound = {
         let mut kinds = verbs.clone();
@@ -686,6 +756,10 @@ pub fn parse_utterance(text: &str) -> Utterance {
         os_scope,
         screen_scope,
         compound,
+        opens_elsewhere,
+        relational,
+        indefinite,
+        context_shift,
     }
 }
 
@@ -910,6 +984,11 @@ fn noun_roles(noun: Option<&str>) -> &'static [&'static str] {
 /// The element of `named` (a label the conversation named) in the list, for "his chat" and "that
 /// one" when the utterance names nothing itself. `noun` limits the roles.
 pub fn named_element(u: &Utterance, els: &[Element], named: &[String]) -> Option<Cand> {
+    // "the second one" picks among alike items, "any chat" picks none in particular, "the other
+    // one" is a relation: none of them points back at what was just named.
+    if u.ordinal.is_some() || u.relational || u.indefinite {
+        return None;
+    }
     if u.spans.iter().any(|(sp, _)| !NOUNS.contains(&sp.as_str())) {
         return None;
     }
@@ -1223,6 +1302,86 @@ mod tests {
                 Verdict::Act(c) => assert_eq!(c.label, "Aaryan Bains", "{said}"),
                 v => panic!("{said}: {v:?} {r:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn a_place_after_a_noun_is_not_the_name() {
+        for said in [
+            "select the other network on known networks",
+            "click the second contact in the sidebar",
+            "open the chat called Mum under favourites",
+        ] {
+            let u = parse_utterance(said);
+            assert!(
+                !u.words
+                    .iter()
+                    .any(|w| matches!(w.as_str(), "known" | "networks" | "sidebar" | "favourites")),
+                "{said}: {:?}",
+                u.words
+            );
+        }
+        // A name that has "in" inside it is still found when nothing before it is a noun.
+        let u = parse_utterance("click on Pizza in Pune");
+        assert!(u.words.iter().any(|w| w == "pune"), "{:?}", u.words);
+    }
+
+    #[test]
+    fn relations_indefinites_and_other_places_are_not_names() {
+        for said in [
+            "select the other network on known networks",
+            "pick the other tab",
+            "click on another profile",
+            "choose the remaining option",
+        ] {
+            assert!(parse_utterance(said).relational, "{said}");
+        }
+        for said in ["open any chat", "click some random email", "pick whichever"] {
+            assert!(parse_utterance(said).indefinite, "{said}");
+        }
+        for said in [
+            "open the docs link in a new tab",
+            "open the pricing page link in a new window",
+            "open that in the background",
+        ] {
+            assert!(parse_utterance(said).opens_elsewhere, "{said}");
+        }
+        let u = parse_utterance("click on Aaryan Bains");
+        assert!(!u.relational && !u.indefinite && !u.opens_elsewhere);
+    }
+
+    #[test]
+    fn the_second_one_is_not_the_last_named_element() {
+        let t = "e1 Window \"w\" @0,0,1,1\n e2 Button \"Varad\" @100,100,80,30\n e3 Button \"Guest\" @100,140,80,30";
+        let e = els(t);
+        let named = vec!["Varad".to_string()];
+        for said in ["the second one", "pick the other one", "open any one"] {
+            let u = parse_utterance(said);
+            assert!(named_element(&u, &e, &named).is_none(), "{said}");
+        }
+        // "his chat" with no ordinal still points at the named one.
+        let u = parse_utterance("click on that one");
+        assert_eq!(named_element(&u, &e, &named).unwrap().label, "Varad");
+    }
+
+    #[test]
+    fn a_new_tab_first_shifts_the_context_of_the_second_step() {
+        for said in [
+            "open a new tab and search for open router",
+            "Could you please open another new tab and search GitHub?",
+            "open a new window, then go to the settings page",
+            "make a new tab and look up the weather",
+        ] {
+            let u = parse_utterance(said);
+            assert!(u.context_shift, "{said}: {u:?}");
+        }
+        for said in [
+            "open a new tab",
+            "click on the search field and type hello",
+            "search for open router and then open the first result",
+            "click the new tab button",
+        ] {
+            assert!(!parse_utterance(said).context_shift, "{said}");
         }
     }
 }

@@ -30,6 +30,8 @@ struct PxInner {
     epoch: u64,
     /// The epoch when `elements` was read.
     elements_epoch: u64,
+    /// The request (trace id) that made the read in `elements`.
+    read_trace: String,
     /// The elements the planner saw in the last `[screen]` block (refs and labels; the frames
     /// stay here). Raw coordinates of a planner call are checked against these.
     shown: Vec<Element>,
@@ -63,21 +65,35 @@ impl Px {
         )
     }
 
-    /// Labels of the controls read by the newest `ui_tree`, when that read is younger than `max_age`.
-    pub(super) fn labels(&self, max_age: Duration) -> Vec<String> {
+    /// The elements of the newest read when it is still the screen: younger than `max_age`, or
+    /// (with the change stream on) older but with nothing reported and no action run since, up to
+    /// `stream_max_age`.
+    pub(super) fn current_elements(
+        &self,
+        max_age: Duration,
+        stream_max_age: Duration,
+    ) -> Vec<Element> {
         let g = self.lock();
-        if !g.elements_at.is_some_and(|t| t.elapsed() <= max_age) {
+        let Some(t) = g.elements_at else {
             return Vec::new();
+        };
+        let age = t.elapsed();
+        let clean = self.stream && g.elements_epoch == g.epoch;
+        if age <= max_age || (clean && age <= stream_max_age) {
+            g.elements.clone()
+        } else {
+            Vec::new()
         }
-        g.elements
-            .iter()
-            .flat_map(|e| [e.label.clone(), e.value.clone()])
-            .collect()
     }
 
     /// The elements the last `[screen]` block showed the planner.
     pub(super) fn last_elements(&self) -> Vec<Element> {
         self.lock().elements.clone()
+    }
+
+    /// Nothing of the screen was shown to the planner (a request whose first step changes it).
+    pub(super) fn clear_shown(&self) {
+        self.lock().shown.clear();
     }
 
     pub(super) fn shown(&self) -> Vec<Element> {
@@ -383,7 +399,10 @@ impl Agent {
         let held = {
             let g = self.px.lock();
             match g.elements_at {
-                Some(t) if reuse.is_some_and(|max| t.elapsed() <= max) => {
+                Some(t)
+                    if reuse.is_some_and(|max| t.elapsed() <= max)
+                        && g.elements_epoch == g.epoch =>
+                {
                     return Some(g.elements.clone())
                 }
                 Some(_) => true,
@@ -408,6 +427,7 @@ impl Agent {
             g.elements.clone_from(&els);
             g.elements_at = Some(Instant::now());
             g.elements_epoch = epoch0;
+            g.read_trace.clone_from(&rep.trace_id);
             drop(g);
             self.note_list(&els, epoch0);
             return Some(els);
@@ -435,9 +455,38 @@ impl Agent {
         g.elements.clone_from(&els);
         g.elements_at = Some(Instant::now());
         g.elements_epoch = epoch0;
+        g.read_trace.clone_from(&rep.trace_id);
         drop(g);
         self.note_list(&els, epoch0);
         Some(els)
+    }
+
+    /// The elements for a step of this request: the read this request already made when nothing
+    /// changed since (the gate, then the screen route, then a skill read the same tree), else a
+    /// read as `px_elements` does with `reuse`. With `[perception] tree_clean_ms = 0` the gate
+    /// still reads once per request, never from an earlier one.
+    pub(super) async fn px_elements_req(
+        &self,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        reuse: Option<Duration>,
+    ) -> Option<Vec<Element>> {
+        {
+            let g = self.px.lock();
+            if g.elements_at.is_some()
+                && g.read_trace == rep.trace_id
+                && g.elements_epoch == g.epoch
+            {
+                return Some(g.elements.clone());
+            }
+        }
+        self.px_elements(cancel, rep, reuse).await
+    }
+
+    /// How old a read of an earlier request may be to serve the precedence gate: the stream's
+    /// reuse window, or none when it is switched off (`tree_clean_ms = 0`).
+    pub(super) fn gate_reuse(&self) -> Option<Duration> {
+        (self.cfg.perception.tree_clean_ms > 0).then_some(Duration::from_millis(1500))
     }
 
     /// "open <name>" when a control with exactly that name is on the screen in front: the click
@@ -460,7 +509,7 @@ impl Agent {
         Some(ToolCall::new("ui_click", json!({ "ref": r })))
     }
 
-    fn screen_wanted(&self, request: &str) -> bool {
+    pub(super) fn screen_wanted(&self, request: &str) -> bool {
         let blocking = self.px.lock().state.blocking_surface().is_some();
         is_screen_request(request, blocking)
             || (blocking && request.split_whitespace().count() <= 6)
@@ -560,7 +609,7 @@ impl Agent {
         };
         let g = trace.stage("screen");
         self.px_poll(cancel, Some(rep)).await;
-        let els = self.px_elements(cancel, rep, None).await;
+        let els = self.px_elements_req(cancel, rep, None).await;
         g.finish();
         if contact && !els.as_deref().is_some_and(nf_screen::looks_like_list) {
             return ScreenRoute::Planner;

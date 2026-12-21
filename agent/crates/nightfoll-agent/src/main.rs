@@ -601,10 +601,15 @@ mod voice {
         )
     }
 
-    pub fn heard_line(raw: &str, text: &str, ms: u64) -> String {
+    pub fn heard_line(raw: &str, text: &str, ms: u64, changes: &[nf_vocab::Correction]) -> String {
         if !raw.is_empty() && raw.trim() != text {
+            // Which words were read as which name, so a wrong rewrite can be found in the log.
+            let why: String = changes
+                .iter()
+                .map(|c| format!("; heard \"{}\", read as \"{}\"", c.from, c.to))
+                .collect();
             format!(
-                "heard: \"{}\" (corrected: \"{text}\") (speech end to text {ms} ms)",
+                "heard: \"{}\" (corrected: \"{text}\"{why}) (speech end to text {ms} ms)",
                 raw.trim()
             )
         } else {
@@ -745,7 +750,7 @@ mod voice {
                     if !t.is_final || text.is_empty() {
                         continue;
                     }
-                    eprintln!("{}", heard_line(&t.raw_text, text, final_ms(&t)));
+                    eprintln!("{}", heard_line(&t.raw_text, text, final_ms(&t), &t.corrections));
                     // A question the agent asked is answered by the next thing said, so the
                     // loop keeps listening while a request waits; anything else said then is
                     // handled right after.
@@ -780,8 +785,14 @@ mod voice {
                                         if !t.is_final || said.is_empty() {
                                             continue;
                                         }
-                                        eprintln!("{}", heard_line(&t.raw_text, said, final_ms(&t)));
+                                        eprintln!("{}", heard_line(&t.raw_text, said, final_ms(&t), &t.corrections));
                                         if !confirm.hear(said) {
+                                            // A task in hand takes a stop, a correction or a new
+                                            // request (queued, with a line that says so).
+                                            if let Some(line) = agent.hear_during_task(said) {
+                                                eprintln!("{line}");
+                                                continue;
+                                            }
                                             seq += 1;
                                             queue.push_back((seq, request(&t)));
                                         }
@@ -790,6 +801,11 @@ mod voice {
                             };
                             eprintln!("result for utterance #{n} \"{said}\":");
                             print_report(&rep, json);
+                            // What was heard while a task ran runs now, one at a time, in order.
+                            for q in agent.take_queued() {
+                                seq += 1;
+                                queue.push_back((seq, Transcript::from_text(q)));
+                            }
                             done.push(nightfoll_agent::Ran {
                                 text: said.clone(),
                                 succeeded: rep.succeeded() && !rep.calls.is_empty(),
@@ -820,16 +836,22 @@ mod voice {
 
         #[test]
         fn heard_line_shows_the_correction_only_when_there_is_one() {
+            let change = nf_vocab::Correction {
+                from: "comment browser".into(),
+                to: "Comet browser".into(),
+                source: nf_vocab::Source::Running,
+                score: 0.9,
+            };
             assert_eq!(
-                heard_line("open the comment browser", "open the Comet browser", 300),
-                "heard: \"open the comment browser\" (corrected: \"open the Comet browser\") (speech end to text 300 ms)"
+                heard_line("open the comment browser", "open the Comet browser", 300, &[change]),
+                "heard: \"open the comment browser\" (corrected: \"open the Comet browser\"; heard \"comment browser\", read as \"Comet browser\") (speech end to text 300 ms)"
             );
             assert_eq!(
-                heard_line("open Safari", "open Safari", 120),
+                heard_line("open Safari", "open Safari", 120, &[]),
                 "heard: \"open Safari\" (speech end to text 120 ms)"
             );
             assert_eq!(
-                heard_line("", "hi", 5),
+                heard_line("", "hi", 5, &[]),
                 "heard: \"hi\" (speech end to text 5 ms)"
             );
         }

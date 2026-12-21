@@ -1,4 +1,4 @@
-//! A chain of two to four verified unit actions.
+//! A chain of two to eight verified unit actions.
 //!
 //! Each step runs through [`run_unit`], so its postconditions must pass before the next step
 //! starts. The first step that is blocked, unknown, handed back, declined or repeated stops the
@@ -8,8 +8,8 @@
 use crate::observe::ToolRunner;
 use crate::unit::{run_unit, Asker, Evidence, Outcome, RunCfg, UnitAction, UnitResult};
 
-/// Longest chain.
-pub const MAX_STEPS: usize = 4;
+/// Longest chain (the same budget as a task ledger).
+pub const MAX_STEPS: usize = crate::task::MAX_STEPS;
 
 /// Why a chain stopped early.
 #[derive(Debug, Clone, PartialEq)]
@@ -243,18 +243,14 @@ mod tests {
     }
 
     #[test]
-    fn five_steps_are_refused() {
+    fn nine_steps_are_refused() {
         let sim = Sim::new(Behavior::Works);
         let s = call("ui_scroll", json!({}));
-        let rep = run(
-            &sim,
-            vec![s.clone(), s.clone(), s.clone(), s.clone(), s],
-            true,
-        );
+        let rep = run(&sim, vec![s; 9], true);
         assert!(matches!(
             rep.end,
             End::Stopped {
-                why: Stop::BadLength(5),
+                why: Stop::BadLength(9),
                 ..
             }
         ));

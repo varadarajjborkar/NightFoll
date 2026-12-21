@@ -17,7 +17,7 @@ retry_backoff_ms = 250      # doubles per attempt, capped at 2 s
 health_timeout_ms = 3000
 soft_timeout_ms = 8000       # first attempt gives up here and is sent once more (0 = off)
 os_knowledge = true         # add the OS terms section (Dock, Trash, Start, shortcuts) to the system prompt
-# prompt_version = 6        # prompt v6: ranked context, screen first (docs/design/prompt-v6.md); or NIGHTFOLL_PROMPT6=B
+# prompt_version = 6        # the default: prompt v6, ranked context, screen first (docs/design/prompt-v6.md); 3 (or NIGHTFOLL_PROMPT6=off) is the old prompt and routes
 # prompt6_order = "B"       # v6 section order: "B" conversation, screen, focus, apps, os; "A" the reverse priority
 
 [grounder]
@@ -56,6 +56,8 @@ health_timeout_ms = 3000
 # input_route = "auto"      # auto | ax | pid | hid | legacy
 # chromium_pid = false      # try per-process events for Chrome and Electron apps (needs a live trial)
 # background_pid = false    # per-process events for apps that are not in front
+# caption = true            # one short line under the cursor: what it is doing or its short reply
+# caption_chars = 32        # longest caption, 12 to 60 (longer is cut at a word)
 
 # Single-model mode (model host config "single", only :8081 is up): point the
 # planner at the grounder instead.

@@ -80,6 +80,14 @@ async fn agent(
     .unwrap()
 }
 
+/// A click on an element of the screen in front, with no planner: prompt v6 answers a name that is
+/// on the screen at the precedence gate (route `Fast`, rule `salience:...`) where prompt 3 used the
+/// screen route (`Screen`). Same executor call, same ref.
+fn screen_click(r: &nightfoll_agent::RequestReport) -> bool {
+    r.route == Route::Screen
+        || (r.route == Route::Fast && r.rules.iter().any(|x| x.starts_with("salience:")))
+}
+
 async fn say(a: &Agent, text: &str) -> RequestReport {
     a.handle(Transcript::from_text(text)).await
 }
@@ -153,7 +161,7 @@ async fn the_profile_picker_after_open_chrome_is_seen_and_the_planner_asks_which
 
     // The follow-up names a profile: one accessibility click, no planner call.
     let r2 = say(&a, "pick the varad profile").await;
-    assert_eq!(r2.route, Route::Screen, "{}", r2.render());
+    assert!(screen_click(&r2), "{}", r2.render());
     assert_eq!(
         planner.requests().len(),
         1,
@@ -172,7 +180,7 @@ async fn the_profile_picker_after_open_chrome_is_seen_and_the_planner_asks_which
     );
     // And a bare reply works while the picker is still open.
     let r3 = say(&a, "the second one").await;
-    assert_eq!(r3.route, Route::Screen, "{}", r3.render());
+    assert!(screen_click(&r3), "{}", r3.render());
     let click = mock
         .calls()
         .into_iter()
@@ -187,7 +195,7 @@ async fn whatsapp_chat_rows_open_by_name_and_by_any() {
     let mock = MockExecutor::from_state(state("WhatsApp", Some(WHATSAPP), true));
     let a = agent(mock.clone(), None, None, |_| {}).await;
     let r = say(&a, "open the chat named me").await;
-    assert_eq!(r.route, Route::Screen, "{}", r.render());
+    assert!(screen_click(&r), "{}", r.render());
     let click = mock
         .calls()
         .into_iter()
@@ -200,7 +208,7 @@ async fn whatsapp_chat_rows_open_by_name_and_by_any() {
         "the row led by Me, not the one that mentions me"
     );
     let r = say(&a, "open any chat").await;
-    assert_eq!(r.route, Route::Screen);
+    assert!(screen_click(&r), "{}", r.render());
     let click = mock
         .calls()
         .into_iter()
@@ -209,7 +217,7 @@ async fn whatsapp_chat_rows_open_by_name_and_by_any() {
         .unwrap();
     assert_eq!(click.arguments, json!({"ref": "e3"}));
     let r = say(&a, "open some random chat").await;
-    assert_eq!(r.route, Route::Screen);
+    assert!(screen_click(&r), "{}", r.render());
     // No planner host was needed and no invented app was focused.
     assert!(!names(&mock).contains(&"app_focus".to_string()));
 }
@@ -302,8 +310,12 @@ async fn a_video_region_is_ignored_and_the_loop_stops_after_one_round() {
             }
         }
     }));
+    // This test is about the planner loop after a click on a playing video. Prompt v6 answers
+    // "hit play" with a Play button on the screen by the click at its precedence gate (no planner
+    // round at all), so the planner prompt is pinned to 3 here to keep the loop under test.
     let a = agent(mock.clone(), Some(&planner), None, |c| {
-        c.fastpath.enabled = false
+        c.fastpath.enabled = false;
+        c.planner.prompt_version = 3;
     })
     .await;
     let r = say(&a, "hit play on the thing").await;
@@ -567,7 +579,7 @@ async fn a_restarted_executor_stream_is_resynced() {
         p.push("window_opened", "Google Chrome", "Who's using Chrome?", 0.9);
     });
     let r = say(&a, "pick the varad profile").await;
-    assert_eq!(r.route, Route::Screen, "{}", r.render());
+    assert!(screen_click(&r), "{}", r.render());
 }
 
 #[allow(dead_code)]

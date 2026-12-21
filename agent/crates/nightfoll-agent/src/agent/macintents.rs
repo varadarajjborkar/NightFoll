@@ -598,7 +598,11 @@ impl Agent {
             .mcp
             .call_tool(
                 "browser_tab_list",
-                json!({"browser": browser}),
+                if browser.is_empty() {
+                    json!({})
+                } else {
+                    json!({"browser": browser})
+                },
                 Self::call_opts(cancel, 2500),
             )
             .await
@@ -610,7 +614,7 @@ impl Agent {
         m.apply_tabs(browser, &o);
         // The same read the context step makes: the memory learns which tab was selected before
         // this request switches it ("go back to the tab I had before").
-        if self.cfg.context.machine {
+        if self.cfg.context.machine && !browser.is_empty() {
             self.mlock().memory.observe(&m);
         }
         m.tabs.map(|t| t.tabs)

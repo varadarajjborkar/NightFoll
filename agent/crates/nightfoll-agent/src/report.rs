@@ -381,6 +381,8 @@ pub struct RequestReport {
     pub pointer: Vec<PointerResolution>,
     /// Attention view decisions; `None` when it did nothing for this request.
     pub attention: Option<AttentionInfo>,
+    /// The log block of a multi-step task: one line per step with its action, check and evidence.
+    pub task: Option<String>,
 }
 
 impl RequestReport {
@@ -408,6 +410,7 @@ impl RequestReport {
             skill: None,
             pointer: Vec::new(),
             attention: None,
+            task: None,
         }
     }
 
@@ -441,6 +444,11 @@ impl RequestReport {
             Route::Error => "error".to_string(),
         };
         out.push_str(&format!("route: {route}\n"));
+        if let Some(t) = &self.task {
+            for l in t.lines() {
+                out.push_str(&format!("  {l}\n"));
+            }
+        }
         for c in &self.calls {
             let status = match c.ok {
                 Some(true) => "ok",

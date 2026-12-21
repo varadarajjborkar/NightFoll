@@ -3,280 +3,23 @@
 //! the second step never sees what the first one did (demo v3: the chat was clicked while the
 //! terminal was still in front). A clear chain is split into its steps, each step runs as a
 //! request of its own on fresh screen state, and the chain stops at the first step that did not
-//! go through.
+//! go through. The rules that cut a request into steps are `nf_chains::task::split`.
 
 use super::*;
 use nf_fastpath::AppIndex;
-
-/// Most steps one request is split into; a longer one goes to the planner whole.
-const MAX_STEPS: usize = 4;
-
-/// Verbs a step starts with. A piece that does not start with one is not a step of its own.
-const COMMAND_VERBS: &[&str] = &[
-    "open", "close", "quit", "exit", "launch", "start", "minimize", "maximize", "hide", "show",
-    "switch", "focus", "bring", "click", "tap", "press", "hit", "select", "choose", "type",
-    "write", "send", "scroll", "search", "google", "play", "pause", "resume", "skip", "mute",
-    "unmute", "like", "unlike", "go", "move", "shift", "snap", "turn", "set", "increase",
-    "decrease", "raise", "lower", "reply", "text", "message", "call", "take", "read", "copy",
-    "paste", "find", "remove", "delete", "add", "create", "make", "enable", "disable", "toggle",
-    "lock", "restart", "navigate", "visit", "refresh", "reload", "zoom", "drag", "swipe", "say",
-    "tell", "ask", "remind", "save", "undo", "redo", "rename", "put", "change", "check", "look",
-    "scrolls", "dismiss", "accept", "allow", "deny", "react", "double", "right",
-];
-
-/// First verbs whose rest is text that may hold "and" or a comma: such a request is not split.
-const TEXT_VERBS: &[&str] = &[
-    "type", "write", "say", "tell", "search", "google", "ask", "remind", "text", "message",
-    "reply", "find", "look",
-];
-
-/// Words that may come before the verb of a step.
-const LEAD: &[&str] = &[
-    "could",
-    "you",
-    "please",
-    "can",
-    "would",
-    "will",
-    "uh",
-    "um",
-    "umm",
-    "also",
-    "and",
-    "then",
-    "now",
-    "okay",
-    "ok",
-    "just",
-    "kindly",
-    "hey",
-    "so",
-    "yo",
-    "well",
-    "i",
-    "want",
-    "to",
-    "need",
-    "wanna",
-    "like",
-    "mean",
-    "sorry",
-    "yeah",
-    "alright",
-    "anyway",
-    "anyways",
-    "next",
-    "after",
-    "that",
-    "afterwards",
-    "phir",
-    "fir",
-    "uske",
-    "baad",
-    "first",
-    "finally",
-    "lastly",
-];
 
 fn clean(w: &str) -> String {
     w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '&'))
         .to_lowercase()
 }
 
-/// The verb that opens a piece, or `None` when it is chatter or a fragment.
-fn lead_verb(piece: &str) -> Option<String> {
-    let ws: Vec<String> = piece.split_whitespace().map(clean).collect();
-    let mut i = 0;
-    // "like" and "right" and "go" are verbs and lead words: a verb wins when words follow it.
-    while i < ws.len() {
-        let w = ws[i].as_str();
-        if w.is_empty() {
-            i += 1;
-            continue;
-        }
-        // "this time please close ...", "one more time, close ...": a lead-in, not a step.
-        if matches!(w, "this" | "next" | "one") && ws.get(i + 1).is_some_and(|n| n == "time") {
-            i += 2;
-            continue;
-        }
-        if COMMAND_VERBS.contains(&w)
-            && !(LEAD.contains(&w) && i + 1 < ws.len() && is_lead_chain(&ws[i + 1..]))
-        {
-            return Some(w.to_string());
-        }
-        if LEAD.contains(&w) {
-            i += 1;
-            continue;
-        }
-        return None;
-    }
-    None
-}
-
-/// Whether every word is a lead word (so a verb-like lead word before them is only a lead).
-fn is_lead_chain(ws: &[String]) -> bool {
-    ws.iter()
-        .all(|w| w.is_empty() || LEAD.contains(&w.as_str()))
-}
-
-/// How many words a piece has once the lead words are gone.
-fn body_words(piece: &str) -> usize {
-    piece
-        .split_whitespace()
-        .map(clean)
-        .filter(|w| !w.is_empty())
-        .skip_while(|w| LEAD.contains(&w.as_str()) && !COMMAND_VERBS.contains(&w.as_str()))
-        .count()
-}
-
-/// Raw pieces of the text with the separator that came before each.
-fn pieces(text: &str) -> Vec<(String, String)> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let mut out: Vec<(String, String)> = Vec::new();
-    let mut cur: Vec<&str> = Vec::new();
-    let mut sep = String::new();
-    let flush = |cur: &mut Vec<&str>, sep: &mut String, out: &mut Vec<(String, String)>| {
-        if !cur.is_empty() {
-            out.push((std::mem::take(sep), cur.join(" ")));
-            cur.clear();
-        }
-    };
-    let mut i = 0;
-    while i < words.len() {
-        let w = words[i];
-        let c = clean(w);
-        let next = words.get(i + 1).map(|n| clean(n));
-        let next2 = words.get(i + 2).map(|n| clean(n));
-        // Connector words that end a piece (and are dropped).
-        let skip = match (c.as_str(), next.as_deref(), next2.as_deref()) {
-            ("and", Some("then"), _)
-            | ("and", Some("also"), _)
-            | ("and", Some("after"), Some("that")) => {
-                if next.as_deref() == Some("after") {
-                    3
-                } else {
-                    2
-                }
-            }
-            ("after", Some("that"), _) | ("uske", Some("baad"), _) => 2,
-            ("then" | "afterwards" | "phir" | "fir" | "and", _, _) => 1,
-            _ => 0,
-        };
-        if skip > 0 {
-            if !cur.is_empty() {
-                flush(&mut cur, &mut sep, &mut out);
-                sep = "and".to_string();
-            } else if sep.is_empty() || sep == "," || sep == "." {
-                sep = "and".to_string();
-            }
-            i += skip;
-            continue;
-        }
-        cur.push(w);
-        i += 1;
-        // Sentence and clause ends.
-        if w.ends_with(['.', '?', '!', ';', ',']) {
-            flush(&mut cur, &mut sep, &mut out);
-            sep = if w.ends_with(',') {
-                ",".into()
-            } else {
-                ".".into()
-            };
-        }
-    }
-    flush(&mut cur, &mut sep, &mut out);
-    out
-}
-
-/// The steps of a request that clearly holds several, or `None` for a single request.
+/// The steps of a request that clearly holds several, or `None` for a single request. The rules
+/// live in `nf_chains::task::split`, where the task evals use the same ones.
 pub(crate) fn split_chain(text: &str, apps: &AppIndex) -> Option<Vec<String>> {
-    if text.contains(['"', '\u{201c}']) {
-        return None;
-    }
-    // Keep "Pages and Numbers" in one piece.
-    let mut guarded = text.to_string();
-    for n in apps.names_with_and() {
-        if let Some(at) = guarded.to_lowercase().find(&n.to_lowercase()) {
-            let end = at + n.len();
-            if guarded.is_char_boundary(at) && guarded.is_char_boundary(end) {
-                let fixed = guarded[at..end]
-                    .replace(" and ", " & ")
-                    .replace(" And ", " & ");
-                guarded.replace_range(at..end, &fixed);
-            }
-        }
-    }
-    let mut steps: Vec<(String, bool)> = Vec::new(); // (text, has_verb)
-    let mut first_verb: Option<String> = None;
-    for (sep, piece) in pieces(&guarded) {
-        let verb = lead_verb(&piece);
-        let command = verb.is_some() && body_words(&piece) >= 2;
-        if command {
-            if first_verb.is_none() {
-                first_verb = verb;
-            }
-            steps.push((piece, true));
-        } else if let Some(last) = steps.last_mut() {
-            // A tail ("fish and chips", "thanks") belongs to the step before it.
-            let word = if sep == "and" { " and" } else { "" };
-            last.0 = format!("{}{} {}", last.0, word, piece);
-        } else if body_words(&piece) > 3 {
-            return None;
-        }
-        // chatter before the first command is dropped
-    }
-    let commands = steps.iter().filter(|s| s.1).count();
-    if !(2..=MAX_STEPS).contains(&commands) {
-        return None;
-    }
-    if first_verb
-        .as_deref()
-        .is_some_and(|v| TEXT_VERBS.contains(&v))
-    {
-        return None;
-    }
-    // A step that starts with a text verb takes the rest of the request: leave it whole.
-    Some(
-        steps
-            .into_iter()
-            .map(|(t, _)| {
-                t.replace(" & ", " and ")
-                    .trim()
-                    .trim_end_matches([',', ';'])
-                    .to_string()
-            })
-            .collect(),
-    )
+    nf_chains::task::split::split_steps(text, apps.names_with_and())
 }
 
-/// Whether a step after the first works on what the steps before it put on the screen (a click,
-/// a scroll, typing, a like). Steps that stand alone ("quit Slack", "close Notes") are left to
-/// the planner as one plan, which already stops at the first call that fails.
-pub(crate) fn needs_screen_state(steps: &[String]) -> bool {
-    steps.iter().skip(1).any(|s| {
-        nf_screen::is_screen_request(s, false)
-            || lead_verb(s).is_some_and(|v| {
-                matches!(
-                    v.as_str(),
-                    "scroll"
-                        | "like"
-                        | "unlike"
-                        | "type"
-                        | "send"
-                        | "reply"
-                        | "react"
-                        | "swipe"
-                        | "drag"
-                        | "click"
-                        | "tap"
-                        | "double"
-                        | "select"
-                        | "choose"
-                        | "hit"
-                )
-            })
-    })
-}
+pub(crate) use nf_chains::task::split::needs_screen_state;
 
 /// "try again", "retry", "do that again", "please try that once more": the request before.
 pub(crate) fn is_retry(text: &str) -> bool {
@@ -387,6 +130,7 @@ impl Agent {
         if let Some(r) = cancel_rule {
             rep.rules.insert(0, r);
         }
+        self.caption_reply(&rep).await;
         rep
     }
 
@@ -404,6 +148,7 @@ impl Agent {
             }
         }
         let rep = match self.chain_of(&tr) {
+            Some(steps) if self.runs_as_task(&tr.text) => self.handle_task(tr.clone(), steps).await,
             Some(steps) => self.handle_chain(tr.clone(), steps).await,
             None => self.handle_one(tr.clone()).await,
         };
@@ -432,11 +177,38 @@ impl Agent {
             };
             s.iter().any(history_bound) && !s.iter().all(history_bound)
         };
+        // Steps that work on what the steps before them left (a click, typing, a save, "it", a
+        // read) split; independent ones ("quit Slack and close Notes") stay one plan.
         let steps = split_chain(&tr.text, &apps).filter(|s| needs_screen_state(s) || mixed(s))?;
-        if matches!(
-            self.fast.decide(&tr.text, &self.context_snapshot()),
+        // "send hi after opening WhatsApp" is judged in the order it happens.
+        let ordered = Transcript {
+            text: nf_chains::task::split::order_clauses(&tr.text),
+            ..tr.clone()
+        };
+        // A compound the fast path takes whole ("open Chrome and play the video") runs as a
+        // task too, so each step is checked on screen; only the old chain path leaves it whole.
+        let whole = matches!(
+            self.fast.decide(&ordered.text, &self.context_snapshot()),
             Decision::Match(_)
-        ) || self.compose_plan(tr).is_some()
+        );
+        // (opens and searches the fast path knows how to chain stay whole: a step of those kinds
+        // has nothing on screen to judge that a step of the others does not)
+        let judged = steps.iter().any(|st| {
+            matches!(
+                nf_chains::task::classify(st),
+                nf_chains::task::Kind::Play(_)
+                    | nf_chains::task::Kind::Type(_)
+                    | nf_chains::task::Kind::TypeValue(_)
+                    | nf_chains::task::Kind::Save
+                    | nf_chains::task::Kind::Close(_)
+                    | nf_chains::task::Kind::Message(_)
+                    | nf_chains::task::Kind::Send
+                    | nf_chains::task::Kind::Read(_)
+                    | nf_chains::task::Kind::Select(_)
+            )
+        });
+        if (whole && !(judged && self.runs_as_task(&tr.text)))
+            || self.compose_plan(&ordered).is_some()
         {
             return None;
         }
@@ -569,7 +341,7 @@ impl Agent {
 }
 
 /// Fold the report of a later step into the report of the chain.
-fn absorb(into: &mut RequestReport, sub: RequestReport) {
+pub(super) fn absorb(into: &mut RequestReport, sub: RequestReport) {
     into.rules.extend(sub.rules);
     into.resolutions.extend(sub.resolutions);
     into.calls.extend(sub.calls);
@@ -657,7 +429,6 @@ mod tests {
             "open WhatsApp",
             "open Pages and Numbers",
             "type fish and chips",
-            "type hello and then send it",
             "search for cats and dogs",
             "open the Messages on Instagram page",
             "Uh sorry, uh could you please open the Messages on Instagram page?",
@@ -675,9 +446,15 @@ mod tests {
             split("open Notes and scroll down and thanks").unwrap(),
             ["open Notes", "scroll down and thanks"]
         );
+        // more than eight steps is not a task: the planner gets it whole
         assert_eq!(
-            split("open Notes then scroll down then close it then quit Terminal then open Safari"),
+            split("open Notes then scroll down then close it then quit Terminal then open Safari then scroll down then close it then quit Notes then open Safari"),
             None
+        );
+        // "type hello and then send it" is two steps now: type, then send what was typed
+        assert_eq!(
+            split("type hello and then send it").unwrap(),
+            ["type hello", "send it"]
         );
     }
 }

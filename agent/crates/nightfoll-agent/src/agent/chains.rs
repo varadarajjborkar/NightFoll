@@ -13,9 +13,9 @@ use nf_core_types::ToolOutcome;
 const SELECT_TTL: Duration = Duration::from_secs(90);
 
 /// Runs tools through the agent's MCP client.
-struct McpRunner<'a> {
-    mcp: &'a McpClient,
-    cancel: &'a CancelToken,
+pub(super) struct McpRunner<'a> {
+    pub(super) mcp: &'a McpClient,
+    pub(super) cancel: &'a CancelToken,
 }
 
 #[async_trait]

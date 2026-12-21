@@ -143,7 +143,8 @@ pub struct PlannerConfig {
     pub exclude_tools: Vec<String>,
     /// Max recent actions kept in the compact context.
     pub recent_actions: usize,
-    /// System prompt version (2, 3 or 4). 3 adds the web-search convention, the
+    /// System prompt version (2 to 6; the default is 6, `NIGHTFOLL_PROMPT6=off` or 3 gives the old
+    /// prompt). 3 adds the web-search convention, the
     /// ask-do-not-act rule and the `now:` line rule; 4 adds a paragraph about
     /// the machine lines of the context block; 2 is kept to repeat runs.
     pub prompt_version: u32,
@@ -170,7 +171,7 @@ impl Default for PlannerConfig {
             include_ui_tools: true,
             exclude_tools: Vec::new(),
             recent_actions: 5,
-            prompt_version: 3,
+            prompt_version: 6,
             os_knowledge: true,
             prompt6_order: "B".into(),
         }
@@ -843,6 +844,9 @@ pub struct ChainsConfig {
     pub search: bool,
     /// Wait after a step before reading the screen, in milliseconds.
     pub settle_ms: u64,
+    /// A request of two or more steps runs as a task: a ledger, every step checked on screen, one
+    /// replan, a stop and report where it fails. Single commands are not affected.
+    pub tasks: bool,
 }
 
 impl Default for ChainsConfig {
@@ -851,6 +855,7 @@ impl Default for ChainsConfig {
             verify: false,
             search: false,
             settle_ms: 300,
+            tasks: true,
         }
     }
 }
@@ -1629,6 +1634,17 @@ pub fn validate_chord(chord: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_v6_order_b_is_the_default() {
+        let c = Config::default();
+        assert_eq!(c.planner.prompt_version, 6);
+        assert_eq!(c.planner.prompt6_order, "B");
+        assert!(c.validate().is_ok());
+        let mut old = Config::default();
+        old.planner.prompt_version = 3;
+        assert!(old.validate().is_ok());
+    }
 
     #[test]
     fn stt_defaults_parse_and_override() {

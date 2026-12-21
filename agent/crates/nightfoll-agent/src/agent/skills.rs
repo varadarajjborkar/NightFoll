@@ -184,7 +184,7 @@ impl Agent {
 
     async fn skill_scene(&self, cancel: &CancelToken, rep: &mut RequestReport) -> Option<Scene> {
         self.px_poll(cancel, Some(rep)).await;
-        let els = self.px_elements(cancel, rep, None).await?;
+        let els = self.px_elements_req(cancel, rep, None).await?;
         let (mut app, title) = self.px.front();
         if app.is_empty() {
             // The cached front app first (a fresh read costs an executor call every step).
@@ -635,6 +635,7 @@ impl Agent {
         if !proceed {
             return Moved::Stop;
         }
+        self.caption_hint(&format!("Sending to {who}"));
         let call = match how {
             SendHow::Button(r) => ToolCall::new("ui_click", json!({ "ref": r })),
             SendHow::Enter => ToolCall::new("ui_key", json!({"chord": "enter"})),

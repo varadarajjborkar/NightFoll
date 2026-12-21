@@ -160,3 +160,58 @@ fn open_chrome_first_opens_chrome() {
         json!({"app": "Comet"})
     );
 }
+
+fn calls(text: &str) -> Option<Vec<(String, Value)>> {
+    let fp = FastPath::new(&FastPathConfig::default()).with_apps(AppIndex::new([
+        "Safari",
+        "Comet",
+        "Notes",
+        "Google Chrome",
+    ]));
+    match fp.decide(text, &ContextSnapshot::default()) {
+        Decision::Match(m) => Some(m.calls.into_iter().map(|c| (c.name, c.arguments)).collect()),
+        _ => None,
+    }
+}
+
+#[test]
+fn reloading_a_named_tab_switches_to_it_and_reloads_it() {
+    for (said, name) in [
+        ("reload this X dot com tab", "x.com"),
+        ("Could you please reload the GitHub tab", "GitHub"),
+        ("refresh my YouTube tab", "YouTube"),
+        ("reload the docs dot google dot com page", "docs.google.com"),
+        ("refresh the ChatGPT website", "ChatGPT"),
+        ("reload the Kaggle tab in Comet", "Kaggle"),
+    ] {
+        let c = calls(said).unwrap_or_else(|| panic!("no match: {said}"));
+        assert_eq!(c.len(), 2, "{said}: {c:?}");
+        assert_eq!(c[0].0, "browser_tab_switch", "{said}");
+        assert_eq!(c[0].1["match"], name, "{said}");
+        assert_eq!(c[1].0, "browser_reload", "{said}");
+        assert!(
+            !c.iter()
+                .any(|(n, _)| n == "browser_open_url" || n == "browser_tab_new"),
+            "{said}: a reload never opens a tab"
+        );
+    }
+    let c = calls("reload the Kaggle tab in Comet").unwrap();
+    assert_eq!(c[0].1["browser"], "Comet");
+    assert_eq!(c[1].1["browser"], "Comet");
+}
+
+#[test]
+fn reloading_the_current_page_stays_one_plain_reload() {
+    for said in [
+        "reload the page",
+        "refresh this tab",
+        "reload this page",
+        "refresh",
+        "reload the current tab",
+        "refresh this website",
+    ] {
+        let c = calls(said).unwrap_or_else(|| panic!("no match: {said}"));
+        assert_eq!(c.len(), 1, "{said}: {c:?}");
+        assert_eq!(c[0].0, "browser_reload", "{said}");
+    }
+}

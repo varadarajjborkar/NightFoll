@@ -9,7 +9,7 @@
 //! inside verbatim text ("type ...", "send ... saying ...") is left alone except for proper
 //! names (chat and contact terms).
 
-use nf_fuzzy::{levenshtein, similarity, skeleton, sound_key, Phrase};
+use nf_fuzzy::{levenshtein, name_key, phonetic_score, similarity, skeleton, sound_key, Phrase};
 
 use crate::{Source, Vocabulary};
 
@@ -27,6 +27,11 @@ pub struct CorrectorConfig {
     pub common_penalty: f64,
     /// Longest span in words.
     pub max_span: usize,
+    /// Two different names that fit the same words within this score of each other leave the
+    /// words alone: the resolver asks which one was meant.
+    pub margin: f64,
+    /// Score taken off a match against one word of a longer name ("Aaryan" of "Aaryan Bains").
+    pub part_penalty: f64,
 }
 
 impl Default for CorrectorConfig {
@@ -37,6 +42,8 @@ impl Default for CorrectorConfig {
             cue_bonus: 0.04,
             common_penalty: 0.10,
             max_span: 3,
+            margin: 0.03,
+            part_penalty: 0.05,
         }
     }
 }
@@ -68,6 +75,17 @@ pub struct Corrected {
     pub text: String,
     /// Replacements, in order of position.
     pub changes: Vec<Correction>,
+    /// Spans that two or more names fit about equally: left as heard.
+    pub ambiguous: Vec<Ambiguous>,
+}
+
+/// Words that more than one name fits about equally; the text keeps them as they were heard.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ambiguous {
+    /// The words as recognised.
+    pub from: String,
+    /// The names that fit, best first.
+    pub names: Vec<String>,
 }
 
 /// The corrector. Cheap to build; holds only its settings.
@@ -269,6 +287,13 @@ const STOP: &[&str] = &[
     "some", "any", "all", "one", "two",
 ];
 
+/// Words a sound-only match never starts or ends on: hesitations, joiners, articles and
+/// prepositions belong to the sentence, not to a name ("uh R in" is not a name, "R in Bains" is).
+const EDGE_BAD: &[&str] = &[
+    "uh", "um", "er", "ah", "hmm", "mm", "and", "or", "but", "so", "then", "the", "a", "an", "to",
+    "of", "on", "in", "at", "for", "with", "from", "by", "is", "it", "that", "this", "okay",
+];
+
 /// First words of a spoken "VS Code" that may overlap a protected app name.
 const VS_PARTICLES: &[&str] = &["vs", "versus", "vsc"];
 
@@ -417,8 +442,50 @@ struct Candidate {
     start: usize,
     len: usize,
     to: String,
+    /// Index of the term in the vocabulary (two forms of one term never compete).
+    term: usize,
     source: Source,
     score: f64,
+    /// Least lead over a different name that overlaps (a kind-noun reading needs a wide one).
+    margin: f64,
+}
+
+/// Words of a number or a preposition that sound like one: "two tab" is the second tab, not the
+/// label "To" and the kind "tab".
+const NUMBERISH: &[&str] = &[
+    "one", "won", "two", "to", "too", "three", "four", "for", "fore", "five", "six", "seven",
+    "eight", "ate", "nine", "ten", "first", "second", "third", "last", "next", "previous",
+];
+
+/// Words that make "<word> chat" a possession, not a label ("my chat").
+const POSSESSIVE: &[&str] = &["my", "your", "our", "his", "her", "their", "its"];
+
+/// A word as a listener hears it: vowels collapsed, and the pairs a recogniser swaps (j and ch,
+/// p and b, t and d, k and g, f and v, s and z) folded, so "jet" and "chat", "tap" and "tab" agree.
+fn heard(word: &str) -> String {
+    name_key(word)
+        .chars()
+        .map(|c| match c {
+            'c' | 's' | 'z' => 'j',
+            'p' => 'b',
+            't' => 'd',
+            'k' => 'g',
+            'f' => 'v',
+            c => c,
+        })
+        .collect()
+}
+
+/// Sources whose names are on the screen or in the talk: a closed set a sound match may use even
+/// where the words around the span look like speech ("my jet" for "MeJet").
+fn closed_set(s: Source) -> bool {
+    matches!(s, Source::Visible | Source::Chat)
+}
+
+/// A sound-key match of a spoken span against a name, as a base score. Spans and names may be
+/// split differently ("R in Bains", "Aaryan Bains").
+fn phonetic_base(spoken: &[String], name: &Phrase) -> Option<f64> {
+    phonetic_score(spoken, &name.words).map(|p| 0.55 + 0.45 * f64::from(p) / 100.0)
 }
 
 impl Corrector {
@@ -437,6 +504,7 @@ impl Corrector {
         let unchanged = || Corrected {
             text: text.to_string(),
             changes: Vec::new(),
+            ambiguous: Vec::new(),
         };
         if self.cfg.fuzziness <= 0.0 || vocab.is_empty() {
             return unchanged();
@@ -492,7 +560,12 @@ impl Corrector {
                         .map(|t| t.core.as_str())
                         .collect::<String>(),
                 );
-                if sq.len() >= 3 && known.iter().any(|k| k.contains(&sq)) {
+                if sq.len() >= 3
+                    && known
+                        .iter()
+                        .zip(vocab.terms())
+                        .any(|(k, t)| !t.part && k.contains(&sq))
+                {
                     protected.push((start, len));
                 }
             }
@@ -508,27 +581,26 @@ impl Corrector {
                 if span.iter().skip(1).any(|t| t.barrier_before) {
                     break;
                 }
-                if !VS_PARTICLES.contains(&tokens[start].core.as_str())
+                // Words that already spell a name are not matched against other names; only the
+                // label-and-kind reading below may use them ("to do" in "to do node").
+                let blocked = !VS_PARTICLES.contains(&tokens[start].core.as_str())
                     && protected
                         .iter()
-                        .any(|&(ps, pl)| start < ps + pl && ps < start + len)
-                {
-                    continue;
-                }
+                        .any(|&(ps, pl)| start < ps + pl && ps < start + len);
                 let in_verbatim = start >= verbatim_from;
                 let words: Vec<String> = span.iter().map(|t| t.core.clone()).collect();
                 let sp = Phrase::from_words(words.clone());
-                if sp.is_filler() || sp.has_loose_edge() {
-                    continue;
-                }
                 if len == 1
                     && (COMMAND.contains(&words[0].as_str()) || words[0].chars().count() < 4)
                 {
                     continue;
                 }
-                if len > 1 && words.iter().any(|w| STOP.contains(&w.as_str())) {
-                    continue;
-                }
+                // The usual guards: no filler, no loose edge, no function word inside. A span
+                // that fails them is still tried against the names on the screen by sound alone
+                // ("my jet" for "MeJet", "R in Bains" for "Aaryan Bains").
+                let plain_ok = !(sp.is_filler()
+                    || sp.has_loose_edge()
+                    || (len > 1 && words.iter().any(|w| STOP.contains(&w.as_str()))));
                 // A span whose every word is a command word is a command, not a name.
                 if words.iter().all(|w| COMMAND.contains(&w.as_str())) {
                     continue;
@@ -550,13 +622,78 @@ impl Corrector {
                 // "open ___", "___ browser". A span that already is the term was skipped above.
                 // Words of the short COMMON list (shots, comment ...) are the known sound-alikes of names and
                 // keep their penalty path instead.
-                if !cue
+                let speech = !cue
                     && words.iter().all(|w| is_common_word(w))
-                    && !words.iter().any(|w| COMMON.contains(&w.as_str()))
+                    && !words.iter().any(|w| COMMON.contains(&w.as_str()));
+                let squashed = squash(&words.concat());
+                // A short label said with the kind of thing it labels ("my jet" for the chat "Me":
+                // the label "Me" and the noun "chat"). Only after a cue word, and it has to win by
+                // a wide margin, since short labels sound like many things.
+                // The verb may sit before an article: "click on the to do node".
+                let kind_cue = cue
+                    || (start >= 2
+                        && matches!(before, Some("the" | "a" | "an" | "that" | "this"))
+                        && CUE_BEFORE.contains(&tokens[start - 2].core.as_str()));
+                if len >= 2
+                    && kind_cue
+                    && !in_verbatim
+                    && !NUMBERISH.contains(&words[len - 1].as_str())
                 {
+                    let (lead, kind_said) = (&words[..len - 1], &words[len - 1]);
+                    for (ti, term) in vocab.terms().iter().enumerate() {
+                        if term.kinds.is_empty() || !closed_set(term.source) {
+                            continue;
+                        }
+                        let label: Vec<String> = nf_fuzzy::words(&term.text);
+                        if label.len() != lead.len() || label.concat().chars().count() > 5 {
+                            continue;
+                        }
+                        // One short word that sounds like a number ("two tab", "for tab") is the
+                        // number; a label of several words ("To do") is not.
+                        if label.len() == 1
+                            && (NUMBERISH.contains(&label[0].as_str())
+                                || NUMBERISH.contains(&lead[0].as_str()))
+                        {
+                            continue;
+                        }
+                        // The label sounds the same and is at most one letter off ("my" for "Me",
+                        // not "send" for "Sound"): a short label is not guessed at.
+                        if !label
+                            .iter()
+                            .zip(lead)
+                            .all(|(l, w)| heard(l) == heard(w) && levenshtein(l, w) <= 1)
+                        {
+                            continue;
+                        }
+                        for kind in &term.kinds {
+                            if heard(kind) != heard(kind_said) {
+                                continue;
+                            }
+                            let exact =
+                                label.iter().zip(lead).all(|(l, w)| l == w) && kind == kind_said;
+                            let possessive = kind == kind_said
+                                && lead.len() == 1
+                                && POSSESSIVE.contains(&lead[0].as_str());
+                            if exact || possessive {
+                                continue;
+                            }
+                            // "open mi jet chat": the kind noun said twice is one.
+                            let twice = tokens.get(start + len).is_some_and(|t| t.core == *kind);
+                            cands.push(Candidate {
+                                start,
+                                len: len + usize::from(twice),
+                                to: format!("{} {kind}", term.text),
+                                term: ti,
+                                source: term.source,
+                                score: 0.90 + self.cfg.boosts[term.source.rank() as usize],
+                                margin: 0.10,
+                            });
+                        }
+                    }
+                }
+                if blocked || speech {
                     continue;
                 }
-                let squashed = squash(&words.concat());
                 for (fp, ti, form) in &forms {
                     if known[*ti].contains(&squashed) {
                         continue;
@@ -568,7 +705,21 @@ impl Corrector {
                     if fp.words == sp.words {
                         continue;
                     }
-                    let Some(base) = match_score(&sp, fp) else {
+                    let plain = if plain_ok { match_score(&sp, fp) } else { None };
+                    // By sound alone only for two or more spoken words against a name that is not
+                    // an ordinary English word ("my jet" for MeJet, never "meant on" for Month).
+                    let sound = if len >= 2
+                        && !EDGE_BAD.contains(&words[0].as_str())
+                        && !EDGE_BAD.contains(&words[len - 1].as_str())
+                        && closed_set(term.source)
+                        && !is_filler_run(&words)
+                        && !fp.words.iter().all(|w| is_common_word(w))
+                    {
+                        phonetic_base(&words, fp)
+                    } else {
+                        None
+                    };
+                    let Some(base) = plain.into_iter().chain(sound).reduce(f64::max) else {
                         continue;
                     };
                     // A short word is a short word: it needs near-identical sound, not a loose match.
@@ -576,6 +727,10 @@ impl Corrector {
                         continue;
                     }
                     let mut score = base + self.cfg.boosts[term.source.rank() as usize];
+                    // One word of a longer name is weaker evidence than the whole name.
+                    if term.part {
+                        score -= self.cfg.part_penalty;
+                    }
                     if cue {
                         score += self.cfg.cue_bonus;
                     }
@@ -587,8 +742,10 @@ impl Corrector {
                             start,
                             len,
                             to: (*form).to_string(),
+                            term: *ti,
                             source: term.source,
                             score,
+                            margin: 0.0,
                         });
                     }
                 }
@@ -605,14 +762,76 @@ impl Corrector {
         });
         let mut taken = vec![false; tokens.len()];
         let mut chosen: Vec<Candidate> = Vec::new();
-        for c in cands {
+        let mut ambiguous: Vec<Ambiguous> = Vec::new();
+        let overlap =
+            |a: &Candidate, b: &Candidate| a.start < b.start + b.len && b.start < a.start + a.len;
+        // `o` covers all of `c`'s words and more: it explains at least as much.
+        let contains = |o: &Candidate, c: &Candidate| {
+            o.start <= c.start
+                && o.start + o.len >= c.start + c.len
+                && o.len > c.len
+                && o.to.split_whitespace().count() > c.to.split_whitespace().count()
+        };
+        for (i, c) in cands.iter().enumerate() {
             if (c.start..c.start + c.len).any(|i| taken[i]) {
                 continue;
             }
+            // A longer span that fits nearly as well wins ("Ryan Bains" over "Ryan").
+            if cands
+                .iter()
+                .any(|o| contains(o, c) && o.score >= c.score - 0.10)
+            {
+                continue;
+            }
+            // Another name that fits these words about as well: leave them as heard.
+            let rivals: Vec<&Candidate> = cands
+                .iter()
+                .enumerate()
+                .filter(|(j, o)| {
+                    *j != i
+                        && o.term != c.term
+                        && overlap(c, o)
+                        && !contains(c, o)
+                        && !same_letters(&o.to, &c.to)
+                        // A word cut out of the winning name is the name, not a rival.
+                        && !(vocab.terms()[o.term].part
+                            && c.to.to_lowercase().contains(&o.to.to_lowercase()))
+                        && c.score - o.score < self.cfg.margin.max(c.margin).max(o.margin)
+                })
+                .map(|(_, o)| o)
+                .collect();
             for t in &mut taken[c.start..c.start + c.len] {
                 *t = true;
             }
-            chosen.push(c);
+            if !rivals.is_empty() {
+                let mut names = vec![c.to.clone()];
+                for r in rivals {
+                    if !names.iter().any(|n| same_letters(n, &r.to)) {
+                        names.push(r.to.clone());
+                    }
+                }
+                let from: Vec<&str> = tokens[c.start..c.start + c.len]
+                    .iter()
+                    .map(|t| t.raw.as_str())
+                    .collect();
+                ambiguous.push(Ambiguous {
+                    from: from
+                        .join(" ")
+                        .trim_matches(|ch: char| !ch.is_alphanumeric())
+                        .to_string(),
+                    names,
+                });
+                continue;
+            }
+            chosen.push(Candidate {
+                start: c.start,
+                len: c.len,
+                to: c.to.clone(),
+                term: c.term,
+                source: c.source,
+                score: c.score,
+                margin: c.margin,
+            });
         }
         chosen.sort_by_key(|c| c.start);
         let mut out: Vec<String> = Vec::new();
@@ -649,8 +868,27 @@ impl Corrector {
         Corrected {
             text: out.join(" "),
             changes,
+            ambiguous,
         }
     }
+}
+
+/// Whether two spoken forms are the same letters ("Whats App", "WhatsApp").
+fn same_letters(a: &str, b: &str) -> bool {
+    let sq = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    sq(a) == sq(b)
+}
+
+/// Whether every word is a function word, so a sound match would be speech, not a name.
+fn is_filler_run(words: &[String]) -> bool {
+    words
+        .iter()
+        .all(|w| STOP.contains(&w.as_str()) || COMMAND.contains(&w.as_str()))
 }
 
 #[cfg(test)]

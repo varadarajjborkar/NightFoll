@@ -150,6 +150,21 @@ pub struct UnitAction {
     pub say: String,
 }
 
+/// The words of a search-engine jump ("https://duckduckgo.com/?q=%5Canthropic", the backslash
+/// goes to the first result): the site that is meant, as said.
+pub fn jump_target(url: &str) -> Option<String> {
+    let (host, query) = url.split_once("://").map_or(url, |x| x.1).split_once('?')?;
+    if !host.contains("duckduckgo.") {
+        return None;
+    }
+    let q = query.split('&').find_map(|p| p.strip_prefix("q="))?;
+    let rest = q
+        .strip_prefix("%5C")
+        .or_else(|| q.strip_prefix("%5c"))
+        .or_else(|| q.strip_prefix('\\'))?;
+    Some(rest.replace('+', " "))
+}
+
 fn host_of(url: &str) -> String {
     let u = url.trim();
     let u = u.split("://").nth(1).unwrap_or(u);
@@ -319,9 +334,17 @@ impl UnitAction {
             }
             "browser_open_url" => {
                 let url = s("url").unwrap_or_default();
-                say = format!("open {}", host_of(&url));
                 want.tabs = true;
-                posts.push(Post::UrlOrNewTab(host_of(&url)));
+                if let Some(site) = jump_target(&url) {
+                    // a "first result" jump lands on a site the address does not name: the
+                    // page must have changed, and the step that asked judges where it landed
+                    say = format!("open {site}");
+                    posts.push(Post::ScreenChanged);
+                    expects_change = true;
+                } else {
+                    say = format!("open {}", host_of(&url));
+                    posts.push(Post::UrlOrNewTab(host_of(&url)));
+                }
             }
             "browser_tab_new" => {
                 say = "open a new tab".into();

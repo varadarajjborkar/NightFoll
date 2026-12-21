@@ -35,6 +35,8 @@ fn browser() -> MockExecutor {
 
 async fn agent(mock: MockExecutor, tweak: impl FnOnce(&mut Config)) -> Agent {
     let mut cfg = Config::default();
+    // These tests pin the per-chain check on a static mock machine; tasks have task_e2e.rs.
+    cfg.chains.tasks = false;
     cfg.telemetry.enabled = false;
     cfg.planner.host.timeout_ms = 3000;
     cfg.executor.call_timeout_ms = 3000;
@@ -119,8 +121,14 @@ async fn a_correction_that_names_what_should_have_happened_is_planned() {
 
 #[tokio::test]
 async fn search_then_select_asks_once_then_opens_the_winner() {
+    // The mock page stands for the results of the search the chain makes; prompt 3 does not look
+    // at the screen first, so this test pins it (the v6 case is the next test).
     let mock = browser();
-    let a = agent(mock.clone(), |c| c.chains.search = true).await;
+    let a = agent(mock.clone(), |c| {
+        c.chains.search = true;
+        c.planner.prompt_version = 3;
+    })
+    .await;
     let r = say(&a, "open the video of Speed reaching 1 million subscribers").await;
     assert_eq!(r.route, Route::Reply, "{}", r.render());
     assert_eq!(
@@ -152,6 +160,37 @@ async fn search_then_select_asks_once_then_opens_the_winner() {
         .expect("clicked the winner");
     assert_eq!(click.arguments["ref"], "e3", "{}", r.render());
     assert!(r.message.contains("Opened"), "{}", r.render());
+}
+
+#[tokio::test]
+async fn under_prompt_v6_a_video_already_on_the_screen_is_clicked_without_a_search() {
+    // Precedence: the front window beats the web. The title is on the page in front, so the
+    // click is the answer; the search chain is for a title that is not there (next test).
+    let mock = browser();
+    let a = agent(mock.clone(), |c| c.chains.search = true).await;
+    let r = say(&a, "open the video of Speed reaching 1 million subscribers").await;
+    let t = acted(&mock);
+    assert_eq!(t, ["ui_click"], "{t:?}\n{}", r.render());
+    let click = mock
+        .calls()
+        .into_iter()
+        .find(|c| c.name == "ui_click")
+        .unwrap();
+    assert_eq!(click.arguments["ref"], "e3", "{}", r.render());
+}
+
+#[tokio::test]
+async fn under_prompt_v6_a_video_that_is_not_on_the_screen_is_searched_for() {
+    let mock = browser();
+    let a = agent(mock.clone(), |c| c.chains.search = true).await;
+    let r = say(&a, "open the video of Quantum gravity for beginners").await;
+    assert!(
+        acted(&mock).iter().any(|n| n == "browser_open_url"),
+        "{:?}\n{}",
+        acted(&mock),
+        r.render()
+    );
+    assert!(!acted(&mock).iter().any(|n| n == "ui_click"));
 }
 
 #[tokio::test]

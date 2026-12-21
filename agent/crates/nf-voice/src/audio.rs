@@ -97,70 +97,184 @@ pub use mic::MicCapture;
 mod mic {
     use super::*;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    use std::sync::mpsc::Sender;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{sync_channel, Sender};
+    use std::sync::{Arc, Mutex};
+    use std::thread::JoinHandle;
+    use std::time::Duration;
 
-    /// Default-input-device capture that delivers 16 kHz mono f32 chunks to a channel.
-    /// Opening it needs microphone permission (TCC on macOS); nothing in the test suite
-    /// or the file-driven demo creates one.
+    /// How often the system default input is checked.
+    const POLL: Duration = Duration::from_millis(1000);
+
+    /// Capture from the system default input device, delivered as 16 kHz mono f32 chunks.
+    ///
+    /// The device follows the system: when the default input changes (headphones connected or
+    /// chosen in Sound settings) or the open device fails or disappears, the stream is reopened
+    /// on the current default within about a second. Opening it needs microphone permission (TCC
+    /// on macOS); nothing in the test suite or the file-driven demo creates one.
     pub struct MicCapture {
-        _stream: cpal::Stream,
-        /// Name of the input device in use.
+        /// Name of the input device in use when capture started.
         pub device_name: String,
+        current: Arc<Mutex<String>>,
+        stop: Arc<AtomicBool>,
+        worker: Option<JoinHandle<()>>,
     }
 
     impl MicCapture {
         /// Start capturing from the default input device, sending 16 kHz mono chunks to `tx`.
+        /// Fails only when no input device can be opened at start.
         pub fn start(tx: Sender<Vec<f32>>) -> Result<Self> {
-            let host = cpal::default_host();
+            let stop = Arc::new(AtomicBool::new(false));
+            let current = Arc::new(Mutex::new(String::new()));
+            let (ready_tx, ready_rx) = sync_channel::<Result<String>>(1);
+            let (stop2, current2) = (stop.clone(), current.clone());
+            // cpal streams are not Send on every platform, so one thread owns the stream for its
+            // whole life and rebuilds it there.
+            let worker = std::thread::Builder::new()
+                .name("nf-mic".into())
+                .spawn(move || supervise(tx, stop2, current2, ready_tx))
+                .map_err(|e| VoiceError::Audio(e.to_string()))?;
+            let device_name = ready_rx
+                .recv()
+                .map_err(|_| VoiceError::Audio("microphone thread ended before start".into()))??;
+            Ok(Self {
+                device_name,
+                current,
+                stop,
+                worker: Some(worker),
+            })
+        }
+
+        /// Name of the input device in use now (it changes when the system default changes).
+        pub fn current_device(&self) -> String {
+            self.current.lock().map(|g| g.clone()).unwrap_or_default()
+        }
+    }
+
+    impl Drop for MicCapture {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(w) = self.worker.take() {
+                let _ = w.join();
+            }
+        }
+    }
+
+    fn device_key(dev: &cpal::Device) -> String {
+        dev.id().map(|i| i.to_string()).unwrap_or_default()
+    }
+
+    fn supervise(
+        tx: Sender<Vec<f32>>,
+        stop: Arc<AtomicBool>,
+        current: Arc<Mutex<String>>,
+        ready: std::sync::mpsc::SyncSender<Result<String>>,
+    ) {
+        let host = cpal::default_host();
+        let failed = Arc::new(AtomicBool::new(false));
+        let open = |failed: &Arc<AtomicBool>| -> Result<(cpal::Stream, String)> {
             let dev = host
                 .default_input_device()
                 .ok_or_else(|| VoiceError::Audio("no default input device".into()))?;
-            let cfg = dev
-                .default_input_config()
-                .map_err(|e| VoiceError::Audio(e.to_string()))?;
-            let rate = cfg.sample_rate();
-            let channels = cfg.channels() as usize;
-            let mut rs = To16kMono::new(rate, channels)?;
-            let err_fn = |e: cpal::Error| tracing::warn!("input stream error: {e}");
-            let stream = match cfg.sample_format() {
-                cpal::SampleFormat::F32 => dev.build_input_stream(
-                    cfg.into(),
-                    move |data: &[f32], _: &_| {
-                        let out = rs.process(data);
-                        if !out.is_empty() {
-                            let _ = tx.send(out);
+            let key = device_key(&dev);
+            let stream = open_stream(&dev, tx.clone(), failed.clone())?;
+            Ok((stream, key))
+        };
+        let (mut stream, mut key) = match open(&failed) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = ready.send(Err(e));
+                return;
+            }
+        };
+        if let Ok(mut g) = current.lock() {
+            g.clone_from(&key);
+        }
+        let _ = ready.send(Ok(key.clone()));
+        while !stop.load(Ordering::SeqCst) {
+            std::thread::sleep(POLL);
+            let now = host.default_input_device().map(|d| device_key(&d));
+            let changed = now.as_deref().is_some_and(|k| k != key);
+            if !changed && !failed.load(Ordering::SeqCst) {
+                continue;
+            }
+            drop(stream);
+            failed.store(false, Ordering::SeqCst);
+            // Reopen on the current default; while none can be opened, keep trying each poll.
+            loop {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                match open(&failed) {
+                    Ok((s, k)) => {
+                        eprintln!("microphone: now listening on {k} (the system default input)");
+                        tracing::info!(device = %k, "microphone switched");
+                        stream = s;
+                        key = k;
+                        if let Ok(mut g) = current.lock() {
+                            g.clone_from(&key);
                         }
-                    },
-                    err_fn,
-                    None,
-                ),
-                cpal::SampleFormat::I16 => dev.build_input_stream(
-                    cfg.into(),
-                    move |data: &[i16], _: &_| {
-                        let f: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
-                        let out = rs.process(&f);
-                        if !out.is_empty() {
-                            let _ = tx.send(out);
-                        }
-                    },
-                    err_fn,
-                    None,
-                ),
-                other => {
-                    return Err(VoiceError::Audio(format!(
-                        "unsupported sample format {other}"
-                    )))
+                        break;
+                    }
+                    Err(e) => {
+                        tracing::warn!("cannot open the default input yet: {e}");
+                        std::thread::sleep(POLL);
+                    }
                 }
             }
-            .map_err(|e| VoiceError::Audio(e.to_string()))?;
-            stream
-                .play()
-                .map_err(|e| VoiceError::Audio(e.to_string()))?;
-            Ok(Self {
-                _stream: stream,
-                device_name: dev.id().map(|i| i.to_string()).unwrap_or_default(),
-            })
         }
+    }
+
+    fn open_stream(
+        dev: &cpal::Device,
+        tx: Sender<Vec<f32>>,
+        failed: Arc<AtomicBool>,
+    ) -> Result<cpal::Stream> {
+        let cfg = dev
+            .default_input_config()
+            .map_err(|e| VoiceError::Audio(e.to_string()))?;
+        let rate = cfg.sample_rate();
+        let channels = cfg.channels() as usize;
+        let mut rs = To16kMono::new(rate, channels)?;
+        let err_fn = move |e: cpal::Error| {
+            tracing::warn!("input stream error: {e}");
+            failed.store(true, Ordering::SeqCst);
+        };
+        let stream = match cfg.sample_format() {
+            cpal::SampleFormat::F32 => dev.build_input_stream(
+                cfg.into(),
+                move |data: &[f32], _: &_| {
+                    let out = rs.process(data);
+                    if !out.is_empty() {
+                        let _ = tx.send(out);
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            cpal::SampleFormat::I16 => dev.build_input_stream(
+                cfg.into(),
+                move |data: &[i16], _: &_| {
+                    let f: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
+                    let out = rs.process(&f);
+                    if !out.is_empty() {
+                        let _ = tx.send(out);
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            other => {
+                return Err(VoiceError::Audio(format!(
+                    "unsupported sample format {other}"
+                )))
+            }
+        }
+        .map_err(|e| VoiceError::Audio(e.to_string()))?;
+        stream
+            .play()
+            .map_err(|e| VoiceError::Audio(e.to_string()))?;
+        Ok(stream)
     }
 }
 

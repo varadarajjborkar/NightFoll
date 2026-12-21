@@ -98,6 +98,9 @@ final class OverlaySurface {
     let panel: OverlayPanel
     let displayBounds: CGRect  // global top-left points
     let cursorLayer = CALayer()
+    /// The caption label, a sublayer of the cursor so it glides and squeezes with it.
+    let captionLayer = CALayer()
+    private(set) var captionSize: CGSize = .zero
     let scale: CGFloat
 
     init(displayID: CGDirectDisplayID, screen: NSScreen, image: CGImage?) {
@@ -114,6 +117,35 @@ final class OverlaySurface {
         cursorLayer.anchorPoint = CGPoint(x: CursorArt.tip.x / CursorArt.size.width, y: 1 - CursorArt.tip.y / CursorArt.size.height)
         cursorLayer.opacity = 0
         view.layer?.addSublayer(cursorLayer)
+        captionLayer.anchorPoint = .zero
+        captionLayer.contentsScale = 2  // CaptionArt renders at 2 pixels per point
+        captionLayer.opacity = 0
+        cursorLayer.addSublayer(captionLayer)
+    }
+
+    /// Puts a rendered label under the cursor (or removes it with nil).
+    func setCaption(_ image: CGImage?, size: CGSize, animated: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        captionLayer.contents = image
+        captionSize = image == nil ? .zero : size
+        captionLayer.bounds = CGRect(origin: .zero, size: captionSize)
+        captionLayer.opacity = image == nil ? 0 : 1
+        placeCaption()
+        if animated, image != nil {
+            let a = CABasicAnimation(keyPath: "opacity")
+            a.fromValue = 0
+            a.toValue = 1
+            a.duration = 0.12
+            captionLayer.add(a, forKey: "captionIn")
+        }
+        CATransaction.commit()
+    }
+
+    /// Keeps the label on this display: below the pill, above the arrow near the bottom, pulled in at the sides.
+    func placeCaption() {
+        guard captionSize != .zero else { return }
+        captionLayer.position = CaptionPlacement.origin(tip: cursorLayer.position, label: captionSize, screen: displayBounds.size)
     }
 
     func contains(_ p: CGPoint) -> Bool { displayBounds.contains(p) }
@@ -132,6 +164,7 @@ final class CursorOverlay: CursorRenderer {
     private var surfaces: [OverlaySurface] = []
     private var visible = false
     private var fadeWork: DispatchWorkItem?
+    private var captionText: String?
     private var screenObserver: NSObjectProtocol?
 
     var position: CGPoint? { lock.lock(); defer { lock.unlock() }; return _position }
@@ -205,6 +238,7 @@ final class CursorOverlay: CursorRenderer {
             a.timingFunction = timing
             layer.add(a, forKey: "move")
             layer.position = s.local(to)
+            s.placeCaption()
             CATransaction.commit()
         }
         if !visible {
@@ -258,7 +292,11 @@ final class CursorOverlay: CursorRenderer {
         for s in surfaces {
             let layer = s.cursorLayer
             CATransaction.begin()
-            CATransaction.setCompletionBlock { [weak s] in s?.panel.orderOut(nil) }
+            CATransaction.setCompletionBlock { [weak self, weak s] in
+                s?.panel.orderOut(nil)
+                // a caption never outlives its cursor: the next show starts clean
+                if self?.visible == false { s?.setCaption(nil, size: .zero, animated: false); self?.captionText = nil }
+            }
             let a = CABasicAnimation(keyPath: "opacity")
             a.fromValue = layer.presentation()?.opacity ?? 1
             a.toValue = 0
@@ -309,11 +347,27 @@ final class CursorOverlay: CursorRenderer {
     }
 
     func touch(idleMs: Int) {
+        DispatchQueue.main.async { [self] in scheduleFade(idleMs) }
+    }
+
+    private func scheduleFade(_ idleMs: Int) {
+        fadeWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.fadeOut() }
+        fadeWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(idleMs), execute: w)
+    }
+
+    func showCaption(_ text: String, at p: CGPoint, holdMs: Int) {
+        let old = swapPosition(p)
         DispatchQueue.main.async { [self] in
-            fadeWork?.cancel()
-            let w = DispatchWorkItem { [weak self] in self?.fadeOut() }
-            fadeWork = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(idleMs), execute: w)
+            ensureSurfaces()
+            if captionText != text, let art = CaptionArt.image(text: text, scale: 2) {
+                captionText = text
+                for s in surfaces { s.setCaption(art.image, size: art.size, animated: true) }
+            }
+            // The cursor appears (or stays) where it is; the user's own pointer is never touched.
+            move(from: old ?? p, to: p, duration: 0.01, timing: CAMediaTimingFunction(name: .linear))
+            scheduleFade(holdMs)
         }
     }
 

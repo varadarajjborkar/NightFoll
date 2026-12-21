@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 nf-screen.workspace = true
+nf-vocab.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

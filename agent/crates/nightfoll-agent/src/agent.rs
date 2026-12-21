@@ -1,6 +1,7 @@
 mod appfix;
 mod attention;
 mod board;
+mod caption;
 mod chain;
 mod chains;
 mod dictation;
@@ -20,9 +21,11 @@ mod scrollfix;
 mod skills;
 mod stale;
 mod tabfix;
+mod task;
 mod tone;
 mod vocab;
 use attention::{AttState, AttnOpen};
+use caption::{CaptionConfirmer, Captions};
 use digest::DigestState;
 use history::HistoryState;
 use perception::{Px, ScreenRoute};
@@ -231,7 +234,9 @@ pub struct Agent {
     cfg: Config,
     platform: Platform,
     catalog: ToolCatalog,
-    mcp: McpClient,
+    mcp: Arc<McpClient>,
+    /// Writes the cursor captions; `None` with `cursor.caption` off or the agent cursor off.
+    captions: Option<Arc<Captions>>,
     fast: FastPath,
     planner: Planner,
     grounder: Grounder,
@@ -267,6 +272,8 @@ pub struct Agent {
     phone: PhoneHub,
     /// Chains layer: the standing "which one?" of a search.
     chains: chains::ChainState,
+    /// The multi-step task in hand: its prompt block, stop, corrections and queued requests.
+    task: task::TaskState,
     /// Prompt v6: ranker weights, switches and the last turns.
     sal: salience::SalState,
 }
@@ -334,6 +341,21 @@ impl Agent {
                 restart_window: Duration::from_secs(cfg.executor.restart_window_s),
             },
         );
+        // The cursor caption rides on the calls and the question the agent sends anyway.
+        let captions = (cfg.cursor.agent_cursor && cfg.cursor.caption)
+            .then(|| Arc::new(Captions::new(cfg.cursor.caption_chars as usize)));
+        if let Some(c) = &captions {
+            mcp.set_captioner(c.captioner());
+        }
+        let mcp = Arc::new(mcp);
+        let confirmer: Arc<dyn Confirmer> = match &captions {
+            Some(c) => Arc::new(CaptionConfirmer {
+                inner: opts.confirmer,
+                mcp: mcp.clone(),
+                caps: c.clone(),
+            }),
+            None => opts.confirmer,
+        };
         let info = mcp
             .start()
             .await
@@ -372,7 +394,7 @@ impl Agent {
             )
             .map_err(|e| anyhow!(e))?,
         );
-        let sal = salience::SalState::new(&cfg);
+        let sal = salience::SalState::new(&cfg, opts.platform);
         let planner = Planner::new(
             ChatClient::new(&cfg.planner)?,
             toolset,
@@ -438,16 +460,18 @@ impl Agent {
             ents: Mutex::new(nf_context::entities::Store::default()),
             phone: PhoneHub::new(&cfg),
             chains: chains::ChainState::default(),
+            task: task::TaskState::default(),
             sal,
             history: HistoryState::open(&cfg),
             cfg,
             platform: opts.platform,
             catalog,
             mcp,
+            captions,
             fast,
             planner,
             grounder,
-            confirmer: opts.confirmer,
+            confirmer,
             hub: CancelHub::new(),
             conformance,
         };
@@ -1833,7 +1857,15 @@ impl Agent {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
         };
-        let screen = self.px_block(&tr.text, cancel, rep, force_screen).await;
+        // "Open a new tab and search for X": the screen in front is gone after the first step, so
+        // the planner is not shown it (its ids and its search field belong to the old page).
+        let stale = prior.is_empty() && self.screen_goes_stale(&tr.text);
+        let screen = if stale {
+            self.px.clear_shown();
+            None
+        } else {
+            self.px_block(&tr.text, cancel, rep, force_screen).await
+        };
         // The digest replaces the `[screen]` block (same header, same elements, its own ids): with
         // both, the planner would read the screen twice. The read above still feeds the pointer
         // guard.
@@ -1872,13 +1904,26 @@ impl Agent {
             block
         };
         // Screen digest and tool retrieval (off unless NIGHTFOLL_DIGEST says otherwise).
-        let dg = self.digest_plan(tr, cancel, rep, prior, &snap).await;
+        let dg = if stale {
+            None
+        } else {
+            self.digest_plan(tr, cancel, rep, prior, &snap).await
+        };
+        let block = if stale {
+            let note = "note: the first step changes what is on the screen (a new tab or window, another app), so nothing now on the screen can be used by the later steps: no ids or refs from before it. Use a direct tool (browser_open_url, keys, app tools) for them.";
+            Some(match block {
+                Some(b) => format!("{b}\n{note}"),
+                None => note.to_string(),
+            })
+        } else {
+            block
+        };
         let block = match (block, dg.as_ref().and_then(|d| d.text.clone())) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
         };
         self.set_decided(&snap);
-        let (focus, screen_wins) = if prior.is_empty() {
+        let (focus, screen_wins) = if prior.is_empty() && !stale {
             self.sal_focus(tr, dg.as_ref().map(|d| &d.digest), cancel, rep)
                 .await
         } else {
@@ -1891,6 +1936,7 @@ impl Agent {
             c.context_block = block;
             c.focus = focus;
             c.conversation = self.sal_conversation();
+            c.task = self.task_block();
             c.hide_os = screen_wins;
             c.clone()
         };
@@ -2456,6 +2502,14 @@ impl Agent {
         rep: &mut RequestReport,
     ) -> Option<String> {
         let front = self.context_snapshot().frontmost_app;
+        // With no browser named or in front (the terminal the agent runs in is), the browser whose
+        // tabs the context step last read is the one the executor's default would act on.
+        let known = {
+            let g = self.mlock();
+            g.machine
+                .as_ref()
+                .and_then(|(m, _, _)| m.tabs.as_ref().map(|t| t.browser.clone()))
+        };
         for call in calls.iter_mut() {
             if !tabfix::names_a_tab(call) {
                 continue;
@@ -2463,6 +2517,9 @@ impl Agent {
             let Some(browser) = tabfix::browser_of(call)
                 .map(str::to_string)
                 .or_else(|| front.clone().filter(|f| context::browser(f)))
+                .or_else(|| known.clone())
+                // None named, none in front, none read before: the executor's front browser.
+                .or_else(|| Some(String::new()))
             else {
                 continue;
             };

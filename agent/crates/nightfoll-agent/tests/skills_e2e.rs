@@ -154,6 +154,14 @@ async fn agent(
     .unwrap()
 }
 
+/// A click on an element of the screen in front, with no planner: prompt v6 answers a name that is
+/// on the screen at the precedence gate (route `Fast`, rule `salience:...`) where prompt 3 used the
+/// screen route (`Screen`). Same executor call, same ref.
+fn screen_click(r: &nightfoll_agent::RequestReport) -> bool {
+    r.route == Route::Screen
+        || (r.route == Route::Fast && r.rules.iter().any(|x| x.starts_with("salience:")))
+}
+
 async fn say(a: &Agent, text: &str) -> RequestReport {
     a.handle(Transcript::from_text(text)).await
 }
@@ -447,9 +455,11 @@ async fn open_prefers_the_control_on_the_screen_to_launching_an_app() {
     // link, and "open updates" offered two apps while an Updates control was in front.
     let tree = "e1 Window \"Instagram\" @0,0,1200,800\n e2 Link \"Messages\" @10,100,100,30\n e3 Button \"Updates\" @10,140,100,30\n";
     let mock = reel_world(tree);
+    // The page stays as it is after the click (the world's like button flip is for the reel).
+    mock.set_args_hook(Arc::new(|_: &str, _: &Value, _: &mut MockState| {}));
     let a = agent(mock.clone(), None, Answer::No, |_| {}).await;
     let r = say(&a, "Could you please open Messages?").await;
-    assert_eq!(r.route, Route::Screen, "{}", r.render());
+    assert!(screen_click(&r), "{}", r.render());
     let names: Vec<_> = mock.calls().iter().map(|c| c.name.clone()).collect();
     assert!(!names.iter().any(|n| n == "app_open"), "{names:?}");
     assert_eq!(
@@ -461,7 +471,7 @@ async fn open_prefers_the_control_on_the_screen_to_launching_an_app() {
         serde_json::json!({"ref": "e2"})
     );
     let r = say(&a, "Um could you open updates?").await;
-    assert_eq!(r.route, Route::Screen, "{}", r.render());
+    assert!(screen_click(&r), "{}", r.render());
     assert_eq!(
         mock.calls()
             .iter()

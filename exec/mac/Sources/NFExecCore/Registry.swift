@@ -106,12 +106,20 @@ public final class ToolRegistry: @unchecked Sendable {
     /// MCP-shaped result for tools/call.
     public func call(_ params: CallTool.Parameters) async -> CallTool.Result {
         let allowSecure = params._meta?[SecureField.metaKey]?.boolValue ?? false
+        // The agent's one-line caption for this action, shown under the agent cursor. It rides on this
+        // message, is drawn on the main thread without waiting, and is ignored when absent.
+        if let text = params._meta?[CaptionText.metaKey]?.stringValue { AgentCursor.shared.caption(text) }
         let (value, images) = await run(name: params.name, arguments: params.arguments, allowSecure: allowSecure)
         var content: [Tool.Content] = [.text(text: jsonString(value), annotations: nil, _meta: nil)]
         for img in images {
             content.append(.image(data: img.data.base64EncodedString(), mimeType: img.mimeType, annotations: nil, _meta: nil))
         }
         let ok = value.objectValue?["ok"]?.boolValue ?? false
+        // "Wi-Fi was already on": the result already says nothing changed, so the caption can too.
+        if ok, params._meta?[CaptionText.metaKey] != nil,
+           let again = CaptionText.already(from: value.objectValue?["summary"]?.stringValue) {
+            AgentCursor.shared.caption(again)
+        }
         return CallTool.Result(content: content, structuredContent: Optional<Value>.some(value), isError: ok ? nil : true)
     }
 }
@@ -142,6 +150,10 @@ public enum ExecServer {
                 throw MCPError.invalidParams("Unknown tool: \(params.name)")
             }
             return await registry.call(params)
+        }
+        // A short reply with no action arrives as one notification nobody waits for.
+        await server.onNotification(CaptionNotification.self) { message in
+            AgentCursor.shared.caption(message.params.text)
         }
         try await server.start(transport: StdioTransport())
         await server.waitUntilCompleted()

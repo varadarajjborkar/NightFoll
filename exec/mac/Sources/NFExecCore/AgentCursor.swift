@@ -36,6 +36,10 @@ public struct CursorConfig: Equatable, Sendable {
     public var backgroundPid = false
     /// Freeze the physical mouse while a HID gesture runs (drags). Off by default.
     public var hidFreeze = false
+    /// Draw the short caption under the cursor (`NIGHTFOLL_CURSOR_CAPTION`). Off: captions are ignored.
+    public var caption = true
+    /// Longest caption in characters (`NIGHTFOLL_CURSOR_CAPTION_CHARS`, 12 to 60).
+    public var captionChars = 32
 
     public init() {}
 
@@ -55,6 +59,8 @@ public struct CursorConfig: Equatable, Sendable {
         if let b = flag(env["NIGHTFOLL_CURSOR_CHROMIUM_PID"]) { c.chromiumPid = b }
         if let b = flag(env["NIGHTFOLL_CURSOR_BACKGROUND_PID"]) { c.backgroundPid = b }
         if let b = flag(env["NIGHTFOLL_CURSOR_HID_FREEZE"]) { c.hidFreeze = b }
+        if let b = flag(env["NIGHTFOLL_CURSOR_CAPTION"]) { c.caption = b }
+        if let n = env["NIGHTFOLL_CURSOR_CAPTION_CHARS"].flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }) { c.captionChars = max(12, min(CaptionText.hardMax, n)) }
         return c
     }
 
@@ -81,6 +87,9 @@ protocol CursorRenderer: AnyObject {
     /// Starts the idle fade-out timer again with `idleMs`.
     func touch(idleMs: Int)
     func hide()
+    /// Shows `text` under the cursor at `p` (the cursor appears there if it is hidden) and keeps it for
+    /// about `holdMs`. Never waits and never moves the user's pointer.
+    func showCaption(_ text: String, at p: CGPoint, holdMs: Int)
 }
 
 /// The renderer used when no overlay is installed (library default, tests, dry runs).
@@ -93,6 +102,7 @@ final class NullCursorRenderer: CursorRenderer {
     func pulse(at p: CGPoint) { position = p }
     func touch(idleMs: Int) {}
     func hide() { position = nil }
+    func showCaption(_ text: String, at p: CGPoint, holdMs: Int) { if position == nil { position = p } }
 }
 
 /// Timing of the cursor's motion, pure so it is unit tested.
@@ -146,6 +156,18 @@ public final class AgentCursor: @unchecked Sendable {
         guard config.enabled else { return }
         approach(p)
         renderer.pulse(at: p)
+    }
+
+    /// Shows a caption under the cursor: the text the agent sent with an action or as a short reply.
+    /// Draws on the main thread and returns at once, so it adds nothing to the action's time. Without
+    /// the overlay (tests, dry runs) nothing is drawn.
+    func caption(_ raw: String?) {
+        let c = config
+        guard c.enabled, c.caption else { return }
+        let text = CaptionText.clip(raw, max: c.captionChars)
+        guard !text.isEmpty else { return }
+        let r = renderer
+        r.showCaption(text, at: r.position ?? Mouse.location(), holdMs: max(c.idleFadeMs, 2600))
     }
 
     /// Where the pointer of a gesture starts: the agent cursor when it has been shown, else the real pointer.

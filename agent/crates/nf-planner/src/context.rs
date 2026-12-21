@@ -136,6 +136,9 @@ pub struct PlanContext {
     pub conversation: Option<String>,
     /// Prompt v6: the screen answers the request, so the OS terms section is left out.
     pub hide_os: bool,
+    /// A multi-step task in progress: its goal, the done steps with one line of evidence each, the
+    /// step in hand (the `[task]` section, placed last so it sits next to the request).
+    pub task: Option<String>,
 }
 
 impl PlanContext {
@@ -150,6 +153,7 @@ impl PlanContext {
             focus: None,
             conversation: None,
             hide_os: false,
+            task: None,
         }
     }
 
@@ -320,6 +324,14 @@ pub fn build_user_message_v6(
             ),
         }
     }
+    if let Some(t) = ctx.task.as_deref().filter(|t| !t.trim().is_empty()) {
+        let lines: Vec<String> = t.lines().map(str::to_string).collect();
+        put(
+            "task",
+            "the task in progress: do only the step marked now",
+            &lines,
+        );
+    }
     let _ = write!(s, "[request]\n{}", transcript.trim());
     s
 }
@@ -354,6 +366,9 @@ pub fn build_user_message(ctx: &PlanContext, transcript: &str) -> String {
             );
         }
     }
+    if let Some(t) = ctx.task.as_deref().filter(|t| !t.trim().is_empty()) {
+        let _ = writeln!(s, "{}", t.trim_end());
+    }
     let _ = write!(s, "[request]\n{}", transcript.trim());
     s
 }
@@ -362,6 +377,24 @@ pub fn build_user_message(ctx: &PlanContext, transcript: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_task_in_progress_has_its_own_section_next_to_the_request() {
+        let mut ctx = PlanContext::new(Platform::MacOs);
+        ctx.conversation = Some("earlier: open Notes".into());
+        ctx.task = Some("task: \"open Notes, type hi\" (2 steps)\nnow 2 of 2: type hi".into());
+        let m = build_user_message_v6(&ctx, None, "type hi", Order6::Near);
+        let (task, req, conv) = (
+            m.find("[task]"),
+            m.find("[request]"),
+            m.find("[conversation]"),
+        );
+        assert!(task > conv && task < req, "{m}");
+        assert!(m.contains("now 2 of 2: type hi"));
+        // nothing else grows without a task
+        ctx.task = None;
+        assert!(!build_user_message_v6(&ctx, None, "type hi", Order6::Near).contains("[task]"));
+    }
 
     #[test]
     fn prompt_versions_are_selectable_and_v3_carries_the_new_rules() {
