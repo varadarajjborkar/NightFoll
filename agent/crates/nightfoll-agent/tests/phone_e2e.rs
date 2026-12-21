@@ -266,6 +266,19 @@ async fn a_like_on_a_playing_short_uses_the_screenshot_and_checks_it_worked() {
 }
 
 #[tokio::test]
+async fn a_like_on_a_short_whose_picture_moves_is_still_read_from_the_icon() {
+    // real phone 2026-12-21: the like registered, the background changed between the two
+    // screenshots, and the old rule said "cannot say". The heart turning red is enough.
+    let r = rig_with(FakePhone::playing_moving_short(), |_| {}).await;
+    r.grounder.push(like_point_reply());
+    let rep = say(&r, "on my phone like this short").await;
+    assert_eq!(rep.message, "Liked.", "{}", rep.render());
+    assert!(r.phone.state().liked);
+    assert_eq!(r.phone.state().taps.len(), 1, "one tap, never two");
+    assert_eq!(r.phone.state().captures, 2);
+}
+
+#[tokio::test]
 async fn a_like_abstains_when_the_grounder_is_down_or_points_at_the_status_bar() {
     let r = rig_with(FakePhone::playing_short(), |c| {
         c.grounder.host.base_url = "http://127.0.0.1:1".into();
@@ -504,4 +517,557 @@ async fn a_fast_swipe_and_a_home_press_in_a_banking_app_behave_as_listed() {
     assert!(did(&r, "keyevent"), "{}", rep.render());
     let rep = say(&r, "on my phone, swipe up").await;
     assert!(r.phone.state().swipes.is_empty(), "{}", rep.render());
+}
+
+// ---- tapping by name ---------------------------------------------------------------------
+
+fn point_reply(x: i64, y: i64) -> MockReply {
+    // the grounder answers in thousandths of the image on a 1080x2400 screen
+    MockReply::Text(json!({"x": x * 1000 / 1080, "y": y * 1000 / 2400}).to_string())
+}
+
+#[tokio::test]
+async fn tap_a_named_control_by_the_tree_with_no_model() {
+    let r = rig_with(FakePhone::on_chats(), |_| {}).await;
+    let rep = say(&r, "on my phone tap Settings").await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert_eq!(rep.message, "Tapped Settings.");
+    assert_eq!(r.phone.state().hit.as_deref(), Some("Settings"));
+    assert_eq!(r.phone.state().taps.len(), 1);
+    assert!(r.planner.requests().is_empty() && r.grounder.requests().is_empty());
+    let rep = say(&r, "tap the Subscribe button").await;
+    assert_eq!(rep.message, "Tapped Subscribe.", "{}", rep.render());
+    assert!(r.phone.state().subscribed);
+    // a control with no label is found by the words of its resource id
+    let rep = say(&r, "click the search bar").await;
+    assert_eq!(
+        r.phone.state().hit.as_deref(),
+        Some("Search"),
+        "{}",
+        rep.render()
+    );
+    // a chat by name, by "open the chat with" and by a possessive
+    let rep = say(&r, "open the chat with Priya").await;
+    assert_eq!(rep.message, "Opened Priya Nair.", "{}", rep.render());
+    assert_eq!(r.phone.state().hit.as_deref(), Some("Priya Nair"));
+    let rep = say(&r, "open the second chat").await;
+    assert_eq!(
+        r.phone.state().hit.as_deref(),
+        Some("Priya Nair"),
+        "{}",
+        rep.render()
+    );
+    assert!(r.planner.requests().is_empty() && r.grounder.requests().is_empty());
+}
+
+#[tokio::test]
+async fn two_matches_are_a_question_and_the_second_one_answers_it() {
+    let r = rig_with(FakePhone::on_chats(), |_| {}).await;
+    let rep = say(&r, "on my phone open the chat with Rahul").await;
+    assert_eq!(rep.route, Route::Reply, "{}", rep.render());
+    assert!(
+        rep.message.contains("Rahul Sharma") && rep.message.contains("Rahul Verma"),
+        "{}",
+        rep.message
+    );
+    assert!(
+        r.phone.state().taps.is_empty(),
+        "nothing is tapped on a guess"
+    );
+    let rep = say(&r, "the second one").await;
+    assert_eq!(
+        r.phone.state().hit.as_deref(),
+        Some("Rahul Verma"),
+        "{}",
+        rep.render()
+    );
+    assert!(r.planner.requests().is_empty() && r.grounder.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_name_the_tree_lacks_goes_to_the_screenshot_with_the_like_skills_checks() {
+    // a playing Short: the Subscribe pill is only in the screenshot
+    let r = rig_with(FakePhone::playing_short(), |_| {}).await;
+    r.grounder.push(point_reply(180, 2090));
+    let rep = say(&r, "on my phone tap Subscribe").await;
+    assert!(r.phone.state().subscribed, "{}", rep.render());
+    assert!(
+        rep.message.starts_with("Tapped where I found"),
+        "{}",
+        rep.message
+    );
+    assert_eq!(r.grounder.requests().len(), 1);
+    // the status bar is never tapped
+    let r = rig_with(FakePhone::playing_short(), |_| {}).await;
+    r.grounder.push(point_reply(500, 20));
+    let rep = say(&r, "on my phone tap Subscribe").await;
+    assert!(rep.message.contains("could not find"), "{}", rep.render());
+    assert!(r.phone.state().taps.is_empty());
+    // and neither is empty video
+    let r = rig_with(FakePhone::playing_short(), |_| {}).await;
+    r.grounder.push(point_reply(300, 700));
+    let rep = say(&r, "on my phone tap Subscribe").await;
+    assert!(
+        rep.message.contains("does not look like a button"),
+        "{}",
+        rep.render()
+    );
+    assert!(r.phone.state().taps.is_empty());
+}
+
+#[tokio::test]
+async fn an_app_front_that_plays_shorts_takes_the_screenshot_first() {
+    let phone = FakePhone::playing_short().focused(
+        "com.google.android.youtube",
+        "com.google.android.youtube.Main",
+    );
+    let r = rig_with(phone, |_| {}).await;
+    r.grounder.push(point_reply(180, 2090));
+    let rep = say(&r, "on my phone click subscribe").await;
+    assert!(r.phone.state().subscribed, "{}", rep.render());
+    assert!(
+        !did(&r, "uiautomator dump"),
+        "no slow tree read before the screenshot: {:?}",
+        r.phone.commands()
+    );
+}
+
+#[tokio::test]
+async fn open_with_no_such_name_on_the_screen_is_left_to_the_planner() {
+    let r = rig_with(FakePhone::on_chats(), |_| {}).await;
+    r.planner
+        .push(MockReply::Text("I do not know that chat.".into()));
+    let rep = say(&r, "on my phone open the chat with Zorro").await;
+    assert_eq!(r.planner.requests().len(), 1, "{}", rep.render());
+    assert!(
+        r.grounder.requests().is_empty(),
+        "open never guesses from pixels"
+    );
+    assert!(r.phone.state().taps.is_empty());
+}
+
+#[tokio::test]
+async fn a_named_tap_in_a_banking_app_asks_first() {
+    let phone = FakePhone::on_chats().focused("com.phonepe.app", "com.phonepe.app.MainActivity");
+    let r = rig_answering(phone, Answer::No, |_| {}).await;
+    let rep = say(&r, "on my phone tap Settings").await;
+    assert!(r.phone.state().taps.is_empty(), "{}", rep.render());
+    assert!(rep
+        .floor
+        .iter()
+        .any(|e| e.code == "floor.confirm.sensitive_surface"));
+    assert!(rep.message.contains("did not tap"), "{}", rep.message);
+}
+
+// ---- comments ----------------------------------------------------------------------------
+
+#[tokio::test]
+async fn open_the_comments_from_the_tree_and_close_them_with_back() {
+    let r = rig().await;
+    let rep = say(&r, "on my phone open the comments").await;
+    assert_eq!(rep.message, "Opened the comments.", "{}", rep.render());
+    assert!(r.phone.state().comments_open);
+    assert!(r.grounder.requests().is_empty() && r.planner.requests().is_empty());
+    let rep = say(&r, "open the comments").await;
+    assert_eq!(
+        rep.message,
+        "The comments are already open.",
+        "{}",
+        rep.render()
+    );
+    assert_eq!(r.phone.state().taps.len(), 1, "no second tap");
+    let rep = say(&r, "close the comments").await;
+    assert_eq!(rep.message, "Closed the comments.", "{}", rep.render());
+    assert!(!r.phone.state().comments_open);
+    assert_eq!(r.phone.state().back_presses, 1);
+    // back is only pressed when a sheet is there to close
+    let rep = say(&r, "close the comments").await;
+    assert_eq!(
+        rep.message,
+        "The comments are not open.",
+        "{}",
+        rep.render()
+    );
+    assert_eq!(r.phone.state().back_presses, 1);
+}
+
+#[tokio::test]
+async fn read_the_comments_opens_the_sheet_reads_and_scrolls_once_for_more() {
+    let r = rig().await;
+    let rep = say(&r, "on my phone read the comments").await;
+    let reply = rep.reply.clone().unwrap_or_default();
+    assert!(
+        reply.starts_with("The top 5 comments. 1. rahul_k says: This one made my whole week"),
+        "{reply}"
+    );
+    // the long one is whole (the tree line cuts it at 70 letters), the sponsored row and the
+    // pinned note are not comments
+    assert!(reply.contains("a very long list of snacks"), "{reply}");
+    assert!(
+        !reply.contains("Fast shoes") && !reply.contains("Pinned") && !reply.contains("Shop"),
+        "{reply}"
+    );
+    assert!(
+        reply.contains("5. arjun.s says: The music is perfect"),
+        "{reply}"
+    );
+    assert_eq!(rep.message, reply);
+    let s = r.phone.state();
+    assert_eq!(
+        s.video, 0,
+        "a swipe inside the sheet scrolls the sheet, not the feed"
+    );
+    assert_eq!(s.comments_page, 1);
+    assert_eq!(s.swipes.len(), 1);
+    assert!(r.planner.requests().is_empty() && r.grounder.requests().is_empty());
+}
+
+#[tokio::test]
+async fn read_the_top_comment_and_what_are_people_saying() {
+    let r = rig().await;
+    say(&r, "on my phone open the comments").await;
+    let rep = say(&r, "read the top comment").await;
+    assert_eq!(
+        rep.reply.as_deref(),
+        Some("The top comment. rahul_k says: This one made my whole week, the edit is unreal."),
+        "{}",
+        rep.render()
+    );
+    assert!(
+        r.phone.state().swipes.is_empty(),
+        "one comment needs no scroll"
+    );
+    let rep = say(&r, "read the top 2 comments").await;
+    let t = rep.reply.unwrap_or_default();
+    assert!(
+        t.starts_with("The top 2 comments. 1. rahul_k") && t.contains("2. priya.n"),
+        "{t}"
+    );
+    let rep = say(&r, "what are people saying").await;
+    assert!(
+        rep.reply
+            .as_deref()
+            .is_some_and(|t| t.starts_with("The top 5 comments.")),
+        "{}",
+        rep.render()
+    );
+}
+
+#[tokio::test]
+async fn comments_on_a_playing_short_use_the_screenshot_and_then_the_tree() {
+    let phone = FakePhone::playing_short().focused(
+        "com.google.android.youtube",
+        "com.google.android.youtube.Main",
+    );
+    let r = rig_with(phone, |_| {}).await;
+    r.grounder.push(point_reply(980, 1460));
+    let rep = say(&r, "on my phone open the comments").await;
+    assert_eq!(rep.message, "Opened the comments.", "{}", rep.render());
+    assert!(r.phone.state().comments_open);
+    let cmds = r.phone.commands();
+    let shot = cmds
+        .iter()
+        .position(|c| c.starts_with("screencap"))
+        .unwrap();
+    let dump = cmds
+        .iter()
+        .position(|c| c.contains("uiautomator dump"))
+        .unwrap();
+    assert!(
+        shot < dump,
+        "the screenshot goes first on a Short: {cmds:?}"
+    );
+    assert!(rep.skill.as_ref().is_some_and(|k| k.why == "vision"));
+    let rep = say(&r, "read the top comment").await;
+    assert!(
+        rep.reply.as_deref().is_some_and(|t| t.contains("rahul_k")),
+        "{}",
+        rep.render()
+    );
+    // a point on empty video is not tapped
+    let r = rig_with(
+        FakePhone::playing_short().focused("com.google.android.youtube", "x.Main"),
+        |_| {},
+    )
+    .await;
+    r.grounder.push(point_reply(300, 700));
+    let rep = say(&r, "on my phone open the comments").await;
+    assert!(
+        rep.message.contains("does not look like a button"),
+        "{}",
+        rep.render()
+    );
+    assert!(r.phone.state().taps.is_empty());
+}
+
+#[tokio::test]
+async fn opening_comments_in_a_social_app_is_not_a_send_and_asks_nothing() {
+    let phone = FakePhone::new().focused("com.instagram.android", "com.instagram.android.Main");
+    let r = rig_answering(phone, Answer::No, |_| {}).await;
+    let rep = say(&r, "on my phone open the comments").await;
+    assert!(r.phone.state().comments_open, "{}", rep.render());
+    assert!(rep.floor.is_empty(), "{}", rep.render());
+    // posting stays a planner matter and is never a comments request
+    r.planner
+        .push(MockReply::Text("I will not post that.".into()));
+    say(&r, "post a comment saying nice").await;
+    assert_eq!(r.planner.requests().len(), 1);
+}
+
+// ---- real YouTube trees (a Galaxy M13, anonymised) ---------------------------------------------
+
+#[tokio::test]
+async fn reading_with_the_real_sheet_open_taps_nothing() {
+    // The pinned comment's Reply icon is at (458,1133): on the real phone the sheet was not
+    // recognised, the grounder was asked for "the comments button" and that icon was tapped,
+    // which opened YouTube's Create channel page.
+    let r = rig_with(FakePhone::on_real_youtube(true, 0), |_| {}).await;
+    r.grounder.push(point_reply(458, 1133));
+    let rep = say(&r, "on my phone read the top 3 comments").await;
+    assert!(
+        r.phone.state().taps.is_empty(),
+        "no tap: {:?}\n{}",
+        r.phone.state().taps,
+        rep.render()
+    );
+    assert!(r.grounder.requests().is_empty(), "{}", rep.render());
+    assert!(
+        rep.message.contains("The comments are open"),
+        "{}",
+        rep.render()
+    );
+    // closing it is the back key, once
+    let rep = say(&r, "on my phone close the comments").await;
+    assert_eq!(rep.message, "Closed the comments.", "{}", rep.render());
+}
+
+#[tokio::test]
+async fn open_the_comments_waits_for_the_sheet_to_slide_in() {
+    // two tree reads after the tap still show the page without the sheet
+    let r = rig_with(FakePhone::on_real_youtube(false, 2), |_| {}).await;
+    r.grounder.push(point_reply(990, 1333));
+    let rep = say(&r, "on my phone open the comments").await;
+    assert_eq!(rep.message, "Opened the comments.", "{}", rep.render());
+    let taps = r.phone.state().taps;
+    assert!(
+        taps.len() == 1 && (taps[0].0 - 990).abs() <= 2 && (taps[0].1 - 1333).abs() <= 2,
+        "{taps:?}"
+    );
+}
+
+#[tokio::test]
+async fn open_the_comments_gives_up_after_a_few_looks_and_says_so() {
+    let r = rig_with(FakePhone::on_real_youtube(false, 50), |_| {}).await;
+    r.grounder.push(point_reply(990, 1333));
+    let rep = say(&r, "on my phone open the comments").await;
+    assert!(
+        rep.message.contains("cannot see a comments sheet"),
+        "{}",
+        rep.render()
+    );
+    assert_eq!(r.phone.state().taps.len(), 1, "one tap, never a retry tap");
+}
+
+#[tokio::test]
+async fn a_spot_on_another_control_is_never_tapped_to_open_the_comments() {
+    let r = rig_with(FakePhone::on_real_youtube(false, 0), |_| {}).await;
+    // the grounder points at the Pause video button
+    r.grounder.push(point_reply(540, 1100));
+    let rep = say(&r, "on my phone read the top 3 comments").await;
+    assert!(r.phone.state().taps.is_empty(), "{}", rep.render());
+    assert!(rep.message.contains("did not tap"), "{}", rep.render());
+}
+
+#[tokio::test]
+async fn open_the_comments_when_the_real_sheet_is_already_open_says_so() {
+    let r = rig_with(FakePhone::on_real_youtube(true, 0), |_| {}).await;
+    r.grounder.push(point_reply(458, 1133));
+    let rep = say(&r, "on my phone open the comments").await;
+    assert_eq!(rep.message, "Opened the comments.", "{}", rep.render());
+    assert!(r.phone.state().taps.is_empty(), "{}", rep.render());
+}
+
+// ---- a session whose only target is the phone needs no prefix ----------------------------
+
+#[tokio::test]
+async fn a_phone_default_session_needs_no_prefix_and_never_asks_for_one() {
+    let r = rig_with(FakePhone::on_chats(), |c| {
+        c.devices.default = "phone".into()
+    })
+    .await;
+    let mut said = Vec::new();
+    for t in [
+        "next short",
+        "open youtube",
+        "go home",
+        "tap Settings",
+        "open the chat with Rahul",
+    ] {
+        let rep = say(&r, t).await;
+        said.push(rep.message.clone());
+        said.push(rep.reply.clone().unwrap_or_default());
+        assert!(
+            rep.rules.contains(&"device.phone".to_string()),
+            "{t}: {}",
+            rep.render()
+        );
+    }
+    assert!(r.host.calls().is_empty(), "nothing ran on the host");
+    assert_eq!(r.phone.state().video, 1, "next short swiped");
+    for m in said {
+        assert!(!m.to_lowercase().contains("on my phone"), "{m}");
+    }
+}
+
+// ---- live demo findings: openers, counts, again, remarks ----------------------------------
+
+#[tokio::test]
+async fn counted_scrolls_run_as_that_many_swipes_and_again_repeats_the_last_one() {
+    let r = rig().await;
+    let rep = say(
+        &r,
+        "on my phone, Scroll three times down and four times up.",
+    )
+    .await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert_eq!(r.phone.state().swipes.len(), 7, "{}", rep.render());
+    assert!(r.planner.requests().is_empty());
+    // a trailing "again" is the same rule; a bare "again" repeats the last action
+    let rep = say(&r, "Scroll down again.").await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert_eq!(r.phone.state().swipes.len(), 8);
+    let rep = say(&r, "do it again").await;
+    assert!(
+        rep.rules.contains(&"phone.repeat".to_string()),
+        "{}",
+        rep.render()
+    );
+    assert_eq!(r.phone.state().swipes.len(), 9);
+    assert!(r.planner.requests().is_empty());
+    // a capped count says so
+    let rep = say(&r, "scroll down 30 times").await;
+    assert_eq!(r.phone.state().swipes.len(), 19);
+    assert!(rep.message.contains("stopped at 10"), "{}", rep.message);
+}
+
+#[tokio::test]
+async fn again_never_repeats_a_like_or_something_older_or_a_question() {
+    let r = rig().await;
+    say(&r, "on my phone like this reel").await;
+    let rep = say(&r, "again").await;
+    assert_eq!(rep.message, "I have nothing to repeat.", "{}", rep.render());
+    assert_eq!(r.phone.state().taps.len(), 1, "no second tap");
+    // nothing was done at all before it
+    let r = rig().await;
+    let rep = say(&r, "on my phone, one more").await;
+    assert_eq!(rep.message, "I have nothing to repeat.");
+    assert!(r.phone.state().swipes.is_empty());
+    // an action the floor asked about is not remembered
+    let phone = FakePhone::new().focused("com.phonepe.app", "com.phonepe.app.MainActivity");
+    let r = rig_answering(phone, Answer::Yes, |_| {}).await;
+    say(&r, "on my phone, swipe up").await;
+    assert_eq!(r.phone.state().swipes.len(), 1);
+    let rep = say(&r, "again").await;
+    assert_eq!(rep.message, "I have nothing to repeat.", "{}", rep.render());
+    assert_eq!(r.phone.state().swipes.len(), 1);
+}
+
+#[tokio::test]
+async fn demo_openers_do_not_send_a_like_to_the_planner() {
+    // "Uh basically click on like once more." ended in ui_tree and no tap in the live demo
+    let r = rig_with(FakePhone::playing_short(), |_| {}).await;
+    r.grounder.push(like_point_reply());
+    let rep = say(&r, "on my phone, Uh basically click on like once more.").await;
+    assert_eq!(rep.message, "Liked.", "{}", rep.render());
+    assert!(r.planner.requests().is_empty(), "{}", rep.render());
+    // "It's okay, uh unlike the video." and "Okay, this time scroll up."
+    let r = rig().await;
+    say(&r, "on my phone like this reel").await;
+    let rep = say(&r, "It's okay, uh unlike the video.").await;
+    assert_eq!(rep.message, "Removed the like.", "{}", rep.render());
+    let rep = say(&r, "Okay, this time scroll up.").await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert!(r.planner.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_remark_is_ignored_before_the_planner_can_chat_about_it() {
+    let r = rig().await;
+    say(&r, "on my phone go home").await;
+    // the exact remarks of the live demo, then two more
+    for t in [
+        "I know it won't, but anyways.",
+        "St I'm still waiting.",
+        "thanks",
+        "I think I want to know more about it",
+    ] {
+        let rep = say(&r, t).await;
+        assert_eq!(rep.route, Route::Ignored, "{t}: {}", rep.render());
+    }
+    assert!(r.planner.requests().is_empty());
+}
+
+#[tokio::test]
+async fn the_planner_never_answers_an_action_request_with_chat() {
+    let r = rig().await;
+    r.planner.push(MockReply::Text(
+        "Swiping is a gesture where you slide a finger across the screen.".into(),
+    ));
+    let rep = say(&r, "on my phone swipe the notification away").await;
+    assert!(
+        rep.message.starts_with("I did not do anything"),
+        "{}",
+        rep.render()
+    );
+    assert_eq!(rep.reply, None, "{}", rep.render());
+    assert!(acted(&r).is_empty(), "{:?}", acted(&r));
+    // a question back is allowed, and a request that is not an action word is untouched
+    r.planner
+        .push(MockReply::Text("Which app do you mean?".into()));
+    let rep = say(&r, "on my phone open the app").await;
+    assert_eq!(rep.message, "Which app do you mean?", "{}", rep.render());
+    r.planner
+        .push(MockReply::Text("It is a lovely video.".into()));
+    let rep = say(&r, "on my phone how is this video").await;
+    assert_eq!(rep.message, "It is a lovely video.", "{}", rep.render());
+}
+
+#[tokio::test]
+async fn a_gesture_phrase_for_a_like_reaches_the_screenshot_skill_not_the_planner() {
+    // near-empty tree (a playing Short), an app the short-video list does not know: the tree has
+    // no like button, so the screenshot and the grounder take over
+    for phrase in ["give this a thumbs up", "drop a like", "give it a heart"] {
+        let r = rig_with(FakePhone::playing_short(), |_| {}).await;
+        r.grounder.push(like_point_reply());
+        let rep = say(&r, &format!("on my phone {phrase}")).await;
+        assert_eq!(rep.message, "Liked.", "{phrase}: {}", rep.render());
+        assert!(r.planner.requests().is_empty(), "{phrase}");
+        assert!(r.phone.state().liked);
+    }
+}
+
+#[tokio::test]
+async fn a_long_ramble_of_commands_runs_as_fast_rules_in_order() {
+    let r = rig().await;
+    let rep = say(
+        &r,
+        "on my phone okay uh first scroll down twice, then scroll up once, after that press home, \
+         and finally go back and go back again please",
+    )
+    .await;
+    assert_eq!(rep.route, Route::Fast, "{}", rep.render());
+    assert!(r.planner.requests().is_empty(), "{}", rep.render());
+    let acts = acted(&r);
+    // three scrolls (swipes), home (3), back (4) twice
+    let keys: Vec<&String> = acts.iter().filter(|c| c.contains("keyevent")).collect();
+    assert_eq!(keys.len(), 3, "{acts:?}");
+    assert!(
+        keys[0].contains("keyevent 3") && keys[1].contains("keyevent 4"),
+        "{keys:?}"
+    );
+    assert_eq!(
+        acts.iter().filter(|c| c.contains("input swipe")).count(),
+        3,
+        "{acts:?}"
+    );
 }

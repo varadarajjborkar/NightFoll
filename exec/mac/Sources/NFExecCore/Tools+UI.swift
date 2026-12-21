@@ -190,6 +190,10 @@ extension ToolRegistry {
             }
             // A plain click may use the accessibility action; modifiers and holds need a real press.
             let plain = flags.isEmpty && holdMs == 0
+            // The accessibility action moves no pointer; a forced pid, hid or legacy route skips it.
+            let axAllowed = AgentCursor.shared.config.effectiveRoute.allowsAX
+            // A ref has always been pressed through accessibility; only a forced pid or hid route skips that.
+            let refAX = ![InputRoutePref.pid, .hid].contains(AgentCursor.shared.config.effectiveRoute)
             let note = PointerTarget.describe(args, count: count, button: button, holdMs: holdMs)
             if args.dry {
                 _ = try PointerTarget.resolve(args, label: "click")
@@ -205,19 +209,24 @@ extension ToolRegistry {
                     var names: CFArray?
                     AXUIElementCopyActionNames(el, &names)
                     let actions = (names as? [String]) ?? []
-                    if actions.contains(kAXPressAction as String), AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
-                        return ToolOutput("Clicked \(ref).", ["ref": .string(ref), "route": .string("AXPress")])
+                    let canPress = refAX && actions.contains(kAXPressAction as String)
+                    if canPress, let f = frame { AgentCursor.shared.showAction(at: CGPoint(x: f.midX, y: f.midY)) }
+                    if canPress, AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
+                        return ToolOutput("Clicked \(ref).", ["ref": .string(ref), "route": .string("AXPress"), "input_route": .string(InputRoute.ax.rawValue)])
                     }
                 }
-                if plain, button == "right" {
+                if plain, button == "right", refAX {
+                    if let f = frame { AgentCursor.shared.showAction(at: CGPoint(x: f.midX, y: f.midY)) }
                     if AXUIElementPerformAction(el, "AXShowMenu" as CFString) == .success {
-                        return ToolOutput("Opened the context menu of \(ref).", ["ref": .string(ref), "route": .string("AXShowMenu")])
+                        return ToolOutput("Opened the context menu of \(ref).", ["ref": .string(ref), "route": .string("AXShowMenu"), "input_route": .string(InputRoute.ax.rawValue)])
                     }
                 }
                 guard let f = frame, f.width > 0 else { throw ToolFailure(.failed, "element \(ref) is not on screen") }
                 let p = CGPoint(x: f.midX, y: f.midY)
-                try Mouse.click(at: p, button: button, count: count, flags: flags, holdMs: holdMs)
-                return ToolOutput("Clicked \(ref) at \(Int(p.x)),\(Int(p.y)).", ["ref": .string(ref), "route": .string("cgevent"), "x": .int(Int(p.x)), "y": .int(Int(p.y))])
+                let report = try Mouse.click(at: p, button: button, count: count, flags: flags, holdMs: holdMs)
+                var data: [String: Value] = ["ref": .string(ref), "route": .string("cgevent"), "x": .int(Int(p.x)), "y": .int(Int(p.y))]
+                data.merge(report.fields) { _, new in new }
+                return ToolOutput("Clicked \(ref) at \(Int(p.x)),\(Int(p.y)).", data)
             }
             guard let target = try PointerTarget.resolve(args, label: "click")?.point else {
                 throw ToolFailure(.failed, "ui_click needs a ref or both x and y")
@@ -225,9 +234,22 @@ extension ToolRegistry {
             // Near-miss snap onto an actionable control within 4 points (NIGHTFOLL_SNAP_PX=0 turns it off).
             let snap = AXSnap.snap(target)
             let at = snap.point
-            try Mouse.click(at: at, button: button, count: count, flags: flags, holdMs: holdMs)
-            var data: [String: Value] = ["x": .int(Int(at.x)), "y": .int(Int(at.y)), "route": .string("cgevent")]
+            var data: [String: Value] = ["x": .int(Int(at.x)), "y": .int(Int(at.y))]
             data.merge(snap.data(from: target)) { _, new in new }
+            // A pressable control under the point answers to AXPress: no pointer event at all.
+            if plain, button == "left", count == 1, axAllowed {
+                AgentCursor.shared.approach(at)
+                if let role = AXRoute.press(at: at) {
+                    AgentCursor.shared.renderer.pulse(at: at)
+                    data["route"] = .string("AXPress")
+                    data["ax_role"] = .string(role)
+                    data["input_route"] = .string(InputRoute.ax.rawValue)
+                    return ToolOutput("Clicked at \(Int(at.x)),\(Int(at.y)) (\(role)).", data)
+                }
+            }
+            let report = try Mouse.click(at: at, button: button, count: count, flags: flags, holdMs: holdMs)
+            data["route"] = .string("cgevent")
+            data.merge(report.fields) { _, new in new }
             return ToolOutput("Clicked at \(Int(at.x)),\(Int(at.y)).", data)
         }
 
@@ -238,8 +260,10 @@ extension ToolRegistry {
             let target = try PointerTarget.resolve(args, label: "move")
             if args.dry { return args.wouldDo("move the pointer to \(args.string("ref") ?? "a point")\(holdMs > 0 ? " and wait \(holdMs) ms" : "")", ["accessibility": .bool(AXIsProcessTrusted())]) }
             guard let p = target?.point else { throw ToolFailure(.failed, "ui_move needs a ref or both x and y") }
-            try Mouse.move(to: p, flags: flags, holdMs: holdMs)
-            return ToolOutput("Moved the pointer to \(Int(p.x)),\(Int(p.y))\(holdMs > 0 ? " and held \(holdMs) ms" : "").", ["x": .int(Int(p.x)), "y": .int(Int(p.y)), "hold_ms": .int(holdMs)])
+            let report = try Mouse.move(to: p, flags: flags, holdMs: holdMs)
+            var data: [String: Value] = ["x": .int(Int(p.x)), "y": .int(Int(p.y)), "hold_ms": .int(holdMs)]
+            data.merge(report.fields) { _, new in new }
+            return ToolOutput("Moved the pointer to \(Int(p.x)),\(Int(p.y))\(holdMs > 0 ? " and held \(holdMs) ms" : "").", data)
         }
 
         register("ui_drag") { args in
@@ -257,10 +281,11 @@ extension ToolRegistry {
                 return args.wouldDo("drag with the \(button) button from \(args.string("from_ref") ?? "a point") to \(args.string("to_ref") ?? "a point") over \(durationMs) ms\(path.isEmpty ? "" : " through \(path.count) waypoints")", ["accessibility": .bool(AXIsProcessTrusted())])
             }
             guard let a = from?.point, let b = to?.point else { throw ToolFailure(.failed, "could not resolve the drag start or end") }
-            try Mouse.drag(from: a, to: b, path: path, button: button, flags: flags, durationMs: durationMs, holdMs: holdMs)
-            return ToolOutput("Dragged from \(Int(a.x)),\(Int(a.y)) to \(Int(b.x)),\(Int(b.y)) and released the button.",
-                              ["from_x": .int(Int(a.x)), "from_y": .int(Int(a.y)), "to_x": .int(Int(b.x)), "to_y": .int(Int(b.y)),
-                               "waypoints": .int(path.count), "duration_ms": .int(durationMs)])
+            let report = try Mouse.drag(from: a, to: b, path: path, button: button, flags: flags, durationMs: durationMs, holdMs: holdMs)
+            var data: [String: Value] = ["from_x": .int(Int(a.x)), "from_y": .int(Int(a.y)), "to_x": .int(Int(b.x)), "to_y": .int(Int(b.y)),
+                                         "waypoints": .int(path.count), "duration_ms": .int(durationMs)]
+            data.merge(report.fields) { _, new in new }
+            return ToolOutput("Dragged from \(Int(a.x)),\(Int(a.y)) to \(Int(b.x)),\(Int(b.y)) and released the button.", data)
         }
 
         register("ui_type") { args in
@@ -306,8 +331,10 @@ extension ToolRegistry {
                 at = CGPoint(x: f.midX, y: f.midY)
                 inApp = " in \(w.app.name)"
             }
-            try Mouse.scroll(dx: dx, dy: dy, at: at)
-            return ToolOutput("Scrolled by \(dx),\(dy) pixels\(at.map { " at \(Int($0.x)),\(Int($0.y))" } ?? "")\(inApp).", ["dx": .int(dx), "dy": .int(dy)])
+            let report = try Mouse.scroll(dx: dx, dy: dy, at: at)
+            var data: [String: Value] = ["dx": .int(dx), "dy": .int(dy)]
+            data.merge(report.fields) { _, new in new }
+            return ToolOutput("Scrolled by \(dx),\(dy) pixels\(at.map { " at \(Int($0.x)),\(Int($0.y))" } ?? "")\(inApp).", data)
         }
 
         register("screen_capture") { args in
@@ -349,7 +376,7 @@ enum ScreenGrab {
             guard let d = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else {
                 throw ToolFailure(.notFound, "no display to capture")
             }
-            filter = SCContentFilter(display: d, excludingWindows: [])
+            filter = OverlayCapture.filter(display: d, content: content)
             region = CGRect(x: d.frame.minX, y: d.frame.minY, width: CGFloat(d.width), height: CGFloat(d.height))
         }
         let longest = max(region.width, region.height)

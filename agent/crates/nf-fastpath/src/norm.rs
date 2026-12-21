@@ -121,8 +121,28 @@ pub fn normalize(text: &str) -> String {
         )
     });
     unify_words(&mut words);
+    strip_reason(&mut words);
     strip_filler(&mut words);
     words.join(" ")
+}
+
+/// A reason tacked on after the request ("shift the terminal to the right because I can't see the
+/// main window", "turn it down so that I can sleep") says why, not what: dropped. At least three
+/// words must stay in front of it, so a request that merely contains the word is left alone.
+fn strip_reason(words: &mut Vec<String>) {
+    let at = (3..words.len()).find(|&i| {
+        let w = words[i].to_lowercase();
+        let next = words.get(i + 1).map(|n| n.to_lowercase());
+        matches!(w.as_str(), "because" | "cause" | "cuz" | "coz" | "since")
+            || (w == "so"
+                && matches!(
+                    next.as_deref(),
+                    Some("that" | "i" | "we" | "ill" | "id" | "it")
+                ))
+    });
+    if let Some(i) = at {
+        words.truncate(i);
+    }
 }
 
 fn unify_words(words: &mut Vec<String>) {
@@ -407,6 +427,15 @@ mod tests {
     #[test]
     fn keeps_content_words_and_dots_inside_names() {
         assert_eq!(normalize("open node.js."), "open node.js");
+        assert_eq!(
+            normalize("shift the terminal to the right because I can't see it"),
+            "shift the terminal to the right"
+        );
+        assert_eq!(
+            normalize("turn it down so that I can sleep"),
+            "turn it down"
+        );
+        assert_eq!(normalize("because I said so"), "because I said so");
         assert_eq!(normalize("open Wi-Fi settings"), "open wifi settings");
         assert_eq!(normalize("it's twenty-five"), "its twenty five");
     }

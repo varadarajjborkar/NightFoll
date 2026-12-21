@@ -116,29 +116,37 @@ enum Keyboard {
 enum Mouse {
     static func location() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
-    static func click(at p: CGPoint, button: String = "left", count: Int = 1, flags: CGEventFlags = [], holdMs: Int = 0) throws {
+    /// Clicks at `p`. The route (accessibility, per-process or HID with restore) is chosen by `InputSystem`.
+    @discardableResult
+    static func click(at p: CGPoint, button: String = "left", count: Int = 1, flags: CGEventFlags = [], holdMs: Int = 0) throws -> RouteReport {
         try Keyboard.requirePostAccess()
-        InputSystem.withSession { s in
+        return InputSystem.withPointerSession(firstPoint: p) { s in
             Gesture.click(s, at: p, button: MouseButton(name: button), count: count, flags: flags, holdMs: holdMs)
         }
     }
 
-    static func move(to p: CGPoint, flags: CGEventFlags = [], holdMs: Int = 0) throws {
+    @discardableResult
+    static func move(to p: CGPoint, flags: CGEventFlags = [], holdMs: Int = 0) throws -> RouteReport {
         try Keyboard.requirePostAccess()
-        let from = location()
-        InputSystem.withSession { s in Gesture.move(s, from: from, to: p, flags: flags, holdMs: holdMs) }
+        // With the agent cursor the glide has already brought the cursor to `p`: hovering needs no run-up.
+        let from = AgentCursor.shared.config.enabled ? p : location()
+        return InputSystem.withPointerSession(firstPoint: p) { s in Gesture.move(s, from: from, to: p, flags: flags, holdMs: holdMs) }
     }
 
-    static func drag(from: CGPoint, to: CGPoint, path: [CGPoint], button: String, flags: CGEventFlags, durationMs: Int, holdMs: Int) throws {
+    @discardableResult
+    static func drag(from: CGPoint, to: CGPoint, path: [CGPoint], button: String, flags: CGEventFlags, durationMs: Int, holdMs: Int) throws -> RouteReport {
         try Keyboard.requirePostAccess()
-        InputSystem.withSession { s in
+        return InputSystem.withPointerSession(firstPoint: from, long: true) { s in
             Gesture.drag(s, from: from, to: to, path: path, button: MouseButton(name: button), flags: flags, durationMs: durationMs, holdMs: holdMs)
         }
     }
 
     /// Scroll in pixels: positive dy scrolls content up (wheel down), like a trackpad swipe.
-    static func scroll(dx: Int, dy: Int, at p: CGPoint?) throws {
+    @discardableResult
+    static func scroll(dx: Int, dy: Int, at p: CGPoint?) throws -> RouteReport {
         try Keyboard.requirePostAccess()
-        InputSystem.withSession { s in Gesture.scroll(s, dx: dx, dy: dy, at: p) }
+        // A per-process wheel event needs a position; with no target it goes where the cursor (or pointer) is.
+        let q = p ?? (AgentCursor.shared.config.enabled ? AgentCursor.shared.startPoint() : nil)
+        return InputSystem.withPointerSession(firstPoint: q ?? location()) { s in Gesture.scroll(s, dx: dx, dy: dy, at: q) }
     }
 }

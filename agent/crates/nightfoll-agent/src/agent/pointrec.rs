@@ -30,6 +30,8 @@ pub(super) struct Rec<'a> {
     pub chosen: Option<(f64, f64)>,
     pub decision: &'a str,
     pub reason: &'a str,
+    /// The cascade step that resolved or (`ask`) gave up on the point, when the cascade ran.
+    pub step: Option<&'static str>,
     pub ground_ms: f64,
     pub verify_ms: f64,
     pub candidates: Vec<Value>,
@@ -85,6 +87,7 @@ pub(super) fn save(root: &Path, r: &Rec<'_>, ts: u64) {
         "chosen": pt(r.chosen),
         "decision": r.decision,
         "reason": r.reason,
+        "cascade": r.step,
         "ms": {"ground": r.ground_ms.round(), "verify": r.verify_ms.round()},
         "candidates": r.candidates,
         "truth": Value::Null,

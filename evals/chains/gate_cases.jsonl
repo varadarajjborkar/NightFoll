@@ -57,6 +57,11 @@
 {"text": "the second one", "label": "command"}
 {"text": "another one", "label": "command"}
 {"text": "the same again", "label": "command"}
+{"text": "Uh I just wanted uh Reddit, not subreddit Reddit. Mm-hmm.", "label": "command"}
+{"text": "You didn't search Reddit on Chrome.", "label": "command"}
+{"text": "It requires a double click.", "label": "command"}
+{"text": "you forgot to send it", "label": "command"}
+{"text": "I meant close the other tab", "label": "command"}
 {"text": "what time is it", "label": "question"}
 {"text": "how do I turn on dark mode", "label": "question"}
 {"text": "is Safari open?", "label": "question"}
@@ -101,3 +106,7 @@
 {"text": "you did that wrong", "label": "remark"}
 {"text": "good job", "label": "remark"}
 {"text": "that is not what I meant", "label": "remark"}
+{"text": "you didn't do that right", "label": "remark"}
+{"text": "you never listen", "label": "remark"}
+{"text": "I wanted that to work", "label": "remark"}
+{"text": "it requires a lot of memory", "label": "remark"}

@@ -226,7 +226,11 @@ impl FastPath {
                         self.clause(&plain, &one, ctx, &res, true)
                     }) {
                         Some(Clause::Match(h)) => Ok(vec![h]),
-                        _ => Err(first),
+                        // "I just wanted Reddit, not subreddit Reddit": what was wanted, opened.
+                        _ => match self.wanted_instead(text, ctx, &res) {
+                            Some(h) => Ok(vec![h]),
+                            None => Err(first),
+                        },
                     }
                 })
             }
@@ -248,6 +252,34 @@ impl FastPath {
                 })
             }
             Err(r) => Decision::Defer(r),
+        }
+    }
+
+    /// A correction that says what was wanted instead ("I just wanted Reddit, not subreddit
+    /// Reddit"): the thing wanted, opened. Only a site or an installed app counts, so "I wanted
+    /// the volume, not the brightness" is left to the planner.
+    fn wanted_instead(&self, text: &str, ctx: &FastContext, res: &Resolver) -> Option<Hit> {
+        static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let re = RE.get_or_init(|| {
+            regex::Regex::new(
+                r"(?i)^(?:no )?(?:i )?(?:just |only )?(?:wanted|meant|want|said) (?P<x>[a-z0-9][a-z0-9 .+#]{1,30}?) not (?:the )?[a-z0-9 .+#]+$",
+            )
+            .expect("wanted-instead pattern")
+        });
+        let plain = normalize(text);
+        let x = re.captures(&plain)?.name("x")?.as_str().trim().to_string();
+        let open = format!("open {x}");
+        match self.clause(&open, &open, ctx, res, true) {
+            Clause::Match(h)
+                if matches!(
+                    h.calls.as_slice(),
+                    [c] if c.name == "browser_open_url"
+                        || (c.name == "app_open" && self.resolver().apps().resolve(&x, false).is_some())
+                ) =>
+            {
+                Some(h)
+            }
+            _ => None,
         }
     }
 

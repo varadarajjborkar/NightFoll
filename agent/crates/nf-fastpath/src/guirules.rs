@@ -87,6 +87,22 @@ pub(crate) fn guirules(r: &mut Vec<Rule>) {
             one("menubar_click", json!({"item": id}))
         },
     ));
+    // The Notification Center has no icon of its own: macOS opens it from the clock at the right
+    // end of the menu bar. "notifications" alone stays the settings pane.
+    r.push(rule(
+        "gui.notification_center",
+        0,
+        View::Plain,
+        &format!(
+            r"{OPEN} (?:the |my )*(?:notification|notifications) (?:center|centre|panel|tray|widgets?|list)(?: panel| window| menu)?"
+        ),
+        |_, env| {
+            if env.platform != Platform::MacOs {
+                return Built::Skip;
+            }
+            one("menubar_click", json!({"item": "clock"}))
+        },
+    ));
     r.push(rule(
         "gui.extra_cue_first",
         0,

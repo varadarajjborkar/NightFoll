@@ -364,8 +364,14 @@ fn clip(s: &str, n: usize) -> String {
 
 /// Up to four distinct texts under a clickable container, joined with ` | ` (like the macOS
 /// aggregate label for rows).
-fn aggregate_label(n: &UiNode) -> Option<String> {
-    fn walk(n: &UiNode, depth: usize, parts: &mut Vec<String>, visited: &mut usize) {
+fn aggregate_label(n: &UiNode, part_clip: usize) -> Option<String> {
+    fn walk(
+        n: &UiNode,
+        depth: usize,
+        part_clip: usize,
+        parts: &mut Vec<String>,
+        visited: &mut usize,
+    ) {
         for c in &n.children {
             if parts.len() >= 4 || *visited >= 24 {
                 return;
@@ -376,18 +382,18 @@ fn aggregate_label(n: &UiNode) -> Option<String> {
             } else {
                 &c.desc
             };
-            let t = clip(t, 40);
+            let t = clip(t, part_clip);
             if !t.is_empty() && !parts.contains(&t) {
                 parts.push(t);
             }
             if depth < 3 {
-                walk(c, depth + 1, parts, visited);
+                walk(c, depth + 1, part_clip, parts, visited);
             }
         }
     }
     let mut parts = Vec::new();
     let mut visited = 0;
-    walk(n, 0, &mut parts, &mut visited);
+    walk(n, 0, part_clip, &mut parts, &mut visited);
     if parts.is_empty() {
         None
     } else {
@@ -416,6 +422,9 @@ pub struct Rendered {
     pub refs: Vec<RefEntry>,
     /// The package of the first real window (the foreground app).
     pub package: String,
+    /// The whole text of a label that was cut to fit the line (ref, text up to 400 letters). The
+    /// agent reads comments from it.
+    pub full: Vec<(String, String)>,
 }
 
 pub struct RenderOpts {
@@ -450,6 +459,9 @@ fn flags_of(n: &UiNode) -> String {
         format!(" [{}]", f.join(","))
     }
 }
+
+/// Hard stop for the walk over nested views, whatever `max_depth` says.
+const RAW_DEPTH_LIMIT: usize = 120;
 
 pub fn render(h: &Hierarchy, o: &RenderOpts) -> Rendered {
     let screen = if o.screen.0 > 0 && o.screen.1 > 0 {
@@ -496,13 +508,23 @@ pub fn render(h: &Hierarchy, o: &RenderOpts) -> Rendered {
             },
             70,
         );
+        let mut full = {
+            let src =
+                if !n.text.trim().is_empty() && role != "TextField" && role != "SecureTextField" {
+                    &n.text
+                } else {
+                    &n.desc
+                };
+            (src.trim().chars().count() > 70).then(|| clip(src, 400))
+        };
         let mut value = String::new();
         if role == "TextField" && !n.text.trim().is_empty() {
             value = clip(&n.text, 50);
         }
         if label.is_empty() && value.is_empty() && matches!(role, "Row" | "Button") && n.clickable {
-            if let Some(a) = aggregate_label(n) {
+            if let Some(a) = aggregate_label(n, 40) {
                 label = clip(&a, 70);
+                full = aggregate_label(n, 160).map(|f| clip(&f, 400));
             }
         }
         let show = !label.is_empty()
@@ -523,6 +545,9 @@ pub fn render(h: &Hierarchy, o: &RenderOpts) -> Rendered {
             line.push_str(&format!(" @{},{},{},{}", vis.l, vis.t, vis.w(), vis.h()));
             line.push_str(&flags_of(n));
             w.lines.push(line);
+            if let Some(f) = full.take().filter(|f| !f.is_empty()) {
+                w.out.full.push((rf.clone(), f));
+            }
             w.out.refs.push(RefEntry {
                 rf,
                 bounds: vis,
@@ -536,7 +561,9 @@ pub fn render(h: &Hierarchy, o: &RenderOpts) -> Rendered {
             w.out.count += 1;
             next_indent += 1;
         }
-        if depth >= w.o.max_depth {
+        // `max_depth` counts the nodes that make a line (their indent), not the layout wrappers
+        // in between: real apps (YouTube) nest 30 levels of unlabelled views around a button.
+        if next_indent >= w.o.max_depth || depth >= RAW_DEPTH_LIMIT {
             if !n.children.is_empty() {
                 w.out.truncated = true;
             }

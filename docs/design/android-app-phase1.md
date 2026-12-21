@@ -87,3 +87,9 @@ A `call` carries the same per-tool budget as `exec/android` (`tools::timeout_for
 | Samsung kills the foreground service | exemption walkthrough, reconnect with state, a clear "phone not reachable" from the relay |
 | Restricted settings block the service after `adb install` | try it on the phone in step 2 and write down what happens; the design doc lists this as unknown |
 | A tree that is blank because of Android 16 sensitive views is read as "nothing there" | `hello` reports the capability, `ui_tree` returns `nodes: 0` with a `note`, and the agent falls back to the screenshot |
+
+## Status of the Mac-to-phone bridge (added in android session 6)
+
+Android, macOS and Windows are three separate products. NightFoll for Android runs on the phone and controls only the phone; the Mac app never controls a phone in the product, and the user of the phone app is never told to say "on my phone".
+
+The adb bridge that exists today (`--target phone`, `PhoneHub`, "on my phone, ..." and the other spoken device prefixes in `nf_fastpath::split_device`) is a development and test harness until this app exists: it lets the agent core, the Android planner slice, the phone fast rules, the like, comments and tap-by-name skills and the protected-surface list be exercised from a Mac with a USB phone. A session whose default target is the phone (`[devices] default = "phone"`, which is what the app will run with) needs no prefix at all: plain "next short" or "open youtube" go to the phone, and no reply or help text mentions a prefix (test `a_phone_default_session_needs_no_prefix_and_never_asks_for_one`). No spoken mode switch is planned.

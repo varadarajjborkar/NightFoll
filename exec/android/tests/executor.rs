@@ -127,10 +127,19 @@ fn scroll_taps_and_holds_map_to_input_commands() {
     ok(&s, "ui_click", json!({"x": 100, "y": 200, "hold_ms": 800}));
     ok(&s, "ui_click", json!({"x": 100, "y": 200, "count": 2}));
     let cmds = p.commands();
+    // a small dy is a count of swipes: three of them, 800 pixels each
+    let swipes = cmds
+        .iter()
+        .filter(|c| *c == "input swipe 540 1600 540 800 450")
+        .count();
+    assert_eq!(swipes, 3, "{cmds:?}");
+    ok(&s, "ui_scroll", json!({"dy": -500}));
     assert!(
-        cmds.iter()
-            .any(|c| c == "input swipe 540 1389 540 1011 450"),
-        "{cmds:?}"
+        p.commands()
+            .iter()
+            .any(|c| c == "input swipe 540 950 540 1450 450"),
+        "{:?}",
+        p.commands()
     );
     assert!(cmds.iter().any(|c| c == "input swipe 100 200 100 200 800"));
     assert!(cmds
@@ -473,4 +482,57 @@ fn a_playing_short_has_no_like_button_in_the_tree_and_a_heart_in_the_picture() {
     assert!(nf_screen::parse_tree(tree).len() <= 6);
     ok(&s, "ui_click", json!({"x": 980, "y": 1240}));
     assert!(p.state().liked);
+}
+
+#[test]
+fn a_comments_sheet_is_in_the_tree_and_long_labels_come_whole_in_full() {
+    let (p, s) = phone();
+    ok(&s, "ui_click", json!({"x": 980, "y": 1460}));
+    let r = ok(&s, "ui_tree", json!({}));
+    assert!(p.state().comments_open);
+    let tree = r["tree"].as_str().unwrap();
+    for needle in [
+        "\"Comments\"",
+        "\"@rahul_k\"",
+        "\"Add a comment...\"",
+        "\"Sponsored\"",
+    ] {
+        assert!(tree.contains(needle), "{needle} in {tree}");
+    }
+    // the line is cut at 70 letters; `full` holds the whole text under the same ref
+    let els = nf_screen::parse_tree(tree);
+    let long = els
+        .iter()
+        .find(|e| e.label.starts_with("Which lake is this?"))
+        .expect("the long comment");
+    assert!(long.label.ends_with("..."), "{}", long.label);
+    let whole = r["full"][&long.r#ref].as_str().unwrap();
+    assert!(whole.ends_with("a very long list of snacks"), "{whole}");
+    // a short label is not repeated there
+    let short = els.iter().find(|e| e.label == "@rahul_k").unwrap();
+    assert!(r["full"].get(&short.r#ref).is_none());
+    // back closes the sheet; a swipe up inside it scrolls the sheet, not the feed
+    ok(&s, "ui_swipe", json!({"direction": "up"}));
+    assert_eq!((p.state().video, p.state().comments_page), (0, 1));
+    ok(&s, "device_nav", json!({"target": "back"}));
+    assert!(!p.state().comments_open);
+}
+
+#[test]
+fn the_chat_screen_names_its_controls() {
+    let p = Arc::new(FakePhone::on_chats());
+    let s = server_for(p.clone());
+    let r = ok(&s, "ui_tree", json!({}));
+    let tree = r["tree"].as_str().unwrap();
+    assert!(tree.contains("Button \"Settings\""), "{tree}");
+    assert!(
+        tree.contains("\"Rahul Sharma | hey bro, are you coming | 10:42\""),
+        "{tree}"
+    );
+    // an unlabeled field is found by its resource id
+    let ids = r["ids"].as_object().unwrap();
+    assert!(ids.values().any(|v| v == "search_bar"), "{ids:?}");
+    let rf = ref_of(tree, "Button", "Settings");
+    ok(&s, "ui_click", json!({"ref": rf}));
+    assert_eq!(p.state().hit.as_deref(), Some("Settings"));
 }

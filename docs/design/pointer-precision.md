@@ -96,6 +96,71 @@ pointer actions in the demo logs) skip both checks and should be more precise th
 number for clean targets); the threshold is tied to the served model and quantisation and must be recalibrated when it changes (`live_calibrate.py` then `offline_agree.py`); the
 choice was made on the same 426 rows the table reports, only the split-half rows are held out. A consistent wrong answer (both passes and a confident model) is still clicked.
 
+### 2b. Self-resolution before a question
+
+A question that the screen, the conversation or the model can answer is a defect: the user asked once already. Since this section, a point that fails the checks of 2a (low
+confidence, passes that disagree, no point at all) is no longer a question. It goes through a mandatory cascade, cheapest step first, and only a step whose own evidence is
+unique and confident resolves it; otherwise the next step runs, and the last step is a question that names what was found.
+
+Where it is enforced: `Agent::locate` is the only door to the grounder (`vision_click` for the screen route, `click_target`, the skills route and the perception route, and
+`resolve_screen_refs` for planner `screen:` refs and for planner coordinates, which `vet_planner_points` turns into refs). `locate` calls `Agent::rescue` on every miss except the
+one that no evidence can answer (the window is on another display). A source test (`no_route_reaches_the_grounder_except_through_locate`) fails if any other file calls the
+grounder, and `tests/pointer_cascade_e2e.rs` drives the planner ref, screen target and guessed-coordinate routes through it with the mock executor. `[pointer] cascade = false`
+restores the old behaviour (ask at once).
+
+| step | evidence | resolves when | click point |
+|---|---|---|---|
+| `ax` | the elements of the attended window: label, role words, sound-alikes (`label_fit` at least 60) | exactly one enabled element fits (or exactly one has the exact label) and a grounder point lies within 12 percent of the region diagonal of it | element centre |
+| `text` | static text of the window that carries the description | exactly one text fits, a clickable element holds it, a grounder point is near it | the holder's centre |
+| `context` | `nf_context` entities store: person, last clicked element, app, the list in view (`Store::names`), plus the front app and window title | two or more elements fit and the names of the conversation match exactly one | element centre |
+| `eliminate` | the same candidates, minus disabled, off the capture, covered by a sheet, menu, dialog or popover that does not contain them | exactly one is left | element centre |
+| `vote` | zoomed crops (`[pointer] vote_scales`, 0.5, 0.33, 0.22 of each side) around the first-pass point, and around the second-pass point when there is one; the passes themselves count | at least `vote_min` (3) passes within `agree` of each other and more than half of all, and an enabled element that fits holds the voted point (`cascade::by_vote`) | element centre |
+| ask | what was found | always last | none |
+
+Order differs from the first sketch only in that elimination runs before the vote (it costs no model call). Each resolved point logs its step: `rep.pointer[..].check` is
+`cascade:ax`, `cascade:text`, `cascade:context`, `cascade:eliminate` or `cascade:vote`, the debug record has a `cascade` field (`ask` when nothing resolved), and `nf_pointer`
+logs `step`.
+
+Risky requests (`nf_screen::is_risky`: send, delete, pay and the rest) are still asked even when the cascade resolved the target: the question names what was found ("For "the Send
+button" I found the "Send" button at the bottom right. This one cannot be undone, so tell me yes by naming it."). A point the original rule accepted is clicked as before.
+
+The question that remains is specific, never an open "where?": it names up to three candidates (the elements that fit, then the nearest element to each point the grounder gave, else
+"the spot I found at the top left"), each with its role and where it is in nine cells of the capture, and says "do you mean A or B?". The choices are kept in the entity store
+(`set_list`), so "the second one" answers it.
+
+Measured offline (`evals/pointing/cascade_eval.py`, 426 clean GUIrilla test rows, the live passes of 2a, GUIrilla accessibility trees; the cascade is the product's own code,
+run through `cargo run --example cascade_eval`; the vote uses 123 rows x 2 to 5 extra live passes against the laptop host, `vote_calibrate.py`). The baseline is the live rule:
+clicked when confidence at least 0.62 and the passes agree within 0.05, or when an element under the first point fits the description.
+
+| description | rule | clicks | precision | false-click rate | ask rate |
+|---|---|---|---|---|---|
+| task (the GUIrilla goal, "Upload a video file") | confident and agreeing only | 303 | 0.964 | 0.026 | 0.289 |
+| | plus an element under the point (what 2a shipped) | 322 | 0.950 | 0.038 | 0.244 |
+| | plus the cascade | 322 | 0.950 | 0.038 | 0.244 |
+| name ("click on" the element's own name, 202 rows) | confident and agreeing only | 167 | 0.982 | 0.015 | 0.173 |
+| | plus an element under the point | 192 | 0.979 | 0.020 | 0.050 |
+| | plus the cascade | 194 | 0.979 | 0.020 | 0.040 |
+
+Reading, without softening it:
+- On goal-style instructions the cascade resolves nothing at the safe settings, because the instruction rarely contains the label (the tree has "OK", the user said "dismiss the error
+  message"). Of the 104 rows still asked, 67 (65 percent) have the right element among the choices the new question names.
+- On requests that name the thing, as voice requests do ("click on WhatsApp", "the Save button"), the asked share goes from 0.173 to 0.040 and false clicks stay at 0.020. Most of that
+  drop (0.173 to 0.050) is the AX confirmation that 2a already had; the cascade adds the unique-label step (2 of 10 asked rows, both right). The 8 left are labels the matcher treats as no
+  topic ("Where:", "Button", "...").
+- The vote does not resolve on its own. Where the grounder was unsure, crops that agree with each other are right 79 percent of the time (89 of 123 asked rows agree, 70 right; with
+  the crops' own confidence at least 0.5, 85 percent), so voting alone would raise false clicks from 0.038 to 0.085. It resolves only with an element that fits holding the point; on
+  goal-style instructions no element fits at 60, so it stays silent (with a fit of 40 it resolved 13 of the 104 at 0.92 and added one false click). The vote needs the description to
+  be a name; that is the case it is kept for.
+- Steps 3 and 4 (context, elimination) have no ground truth in GUIrilla (one screenshot, no conversation); they are proven by unit tests (two people with the same first name, a
+  disabled twin, a twin under a sheet) and by the e2e tests, not by a rate.
+- Not measured: how often live requests name the thing and how many of the 29 percent asks of 2a fall in each class; the demo records (`[pointer] record`) are the set for that. False
+  clicks of the 2a baseline on goal-style rows (0.038) come from the element-under-the-point confirmation, which moves a click to an element whose label fits an instruction;
+  tightening it is a separate change.
+
+Cost: steps 1 to 4 are pure and take microseconds. The vote costs `len(vote_scales)` grounder passes around the first point (the half-size one is the second pass when that ran) and the
+same around the second point: 3 extra calls (about 6 s on the laptop host) after a low-confidence point, 5 after disagreeing passes. It runs only after steps 1 to 4 fell through, and
+only for a point that lies inside the capture. Set `vote = false` to drop it.
+
 ### Prompt
 
 The system prompt line "take an element ref from ui_tree when there is one, else screen coordinates" invites guesses. It is left unchanged by default because the planner was

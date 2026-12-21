@@ -78,6 +78,13 @@ impl Element {
         ROLES.contains(&self.role.as_str())
     }
 
+    /// Whether the role is one a click is aimed at, whether or not the element is enabled now.
+    pub fn is_clickable_kind(&self) -> bool {
+        let mut e = self.clone();
+        e.enabled = true;
+        e.is_actionable()
+    }
+
     /// Whether this role takes typed text.
     pub fn is_text_input(&self) -> bool {
         matches!(

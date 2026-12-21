@@ -11,15 +11,21 @@
 //! `ui_tree` and `window_list` on every request, which on a phone costs seconds. The phone
 //! pipeline is: fast rules, the like skill, then the planner, with one bounded replan.
 
+mod comments;
 mod like;
+mod tap;
 
 use super::*;
 use nf_core_types::DeviceTarget;
 use nf_fastpath::{split_device, PhoneDecision, PhoneRules, PhoneStep};
+use std::collections::HashMap;
 
 /// The question the grounder is asked for a like button.
 const LIKE_TARGET: &str =
     "the like button (a heart or a thumbs up icon) of the Short, Reel or video in view";
+
+/// How long after a fast phone action "again" still repeats it.
+const REPEAT_WINDOW: Duration = Duration::from_secs(120);
 
 /// Apps that play a feed of short videos: a like there is likely on a playing video, whose
 /// buttons are not in the accessibility tree.
@@ -34,6 +40,16 @@ const SHORT_VIDEO_APPS: &[&str] = &[
     "chingari",
 ];
 
+/// One read of the phone's accessibility tree: the elements, the resource ids of the controls
+/// that have one, the whole text of labels the tree line cut short, and the screen size.
+#[derive(Clone, Default)]
+pub(super) struct Seen {
+    pub els: Vec<nf_screen::Element>,
+    pub ids: HashMap<String, String>,
+    pub full: HashMap<String, String>,
+    pub screen: (i64, i64),
+}
+
 /// Phone-side state of an [`Agent`].
 pub(super) struct PhoneHub {
     /// The executor to start the phone agent with (tests inject one); the default is built from
@@ -43,7 +59,9 @@ pub(super) struct PhoneHub {
     agent: tokio::sync::Mutex<Option<Arc<Agent>>>,
     rules: PhoneRules,
     /// The last `ui_tree` text and when it was read.
-    tree: Mutex<Option<(Instant, String)>>,
+    tree: Mutex<Option<(Instant, Seen)>>,
+    /// The last fast phone action that can be repeated ("again"), and when it ran.
+    last: Mutex<Option<(Instant, ToolCall)>>,
     /// When a request last named the phone (for `sticky_s`).
     last_named: Mutex<Option<Instant>>,
 }
@@ -55,6 +73,7 @@ impl PhoneHub {
             agent: tokio::sync::Mutex::new(None),
             rules: PhoneRules::new(cfg.devices.phone.volume_step, cfg.fastpath.enabled),
             tree: Mutex::new(None),
+            last: Mutex::new(None),
             last_named: Mutex::new(None),
         }
     }
@@ -135,6 +154,27 @@ fn phone_config(host: &Config) -> Config {
     f.input_yield.enabled = false;
     f.emergency_abort.enabled = false;
     c
+}
+
+/// The action word a request starts with (after fillers), when it is one the phone's fast rules
+/// know: such a request is an action, not a chat.
+fn action_verb(text: &str) -> Option<String> {
+    const VERBS: &[&str] = &[
+        "scroll", "swipe", "tap", "click", "press", "touch", "open", "launch", "close", "go",
+        "back", "home", "next", "previous", "skip", "play", "pause", "mute", "unmute", "volume",
+        "turn", "switch", "lower", "raise", "increase", "decrease", "like", "unlike", "rewind",
+        "select", "choose", "pick", "hit", "start",
+    ];
+    const LEAD: &[&str] = &[
+        "ok", "okay", "so", "uh", "um", "please", "alright", "now", "hey", "just", "then", "and",
+        "can", "could", "you", "would", "kindly", "yeah",
+    ];
+    let lower = text.to_lowercase();
+    let word = lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .find(|w| !LEAD.contains(w))?;
+    VERBS.contains(&word).then(|| word.to_string())
 }
 
 fn is_short_video_app(front: Option<&str>) -> bool {
@@ -293,6 +333,38 @@ impl Agent {
             rep.route = Route::Ignored;
             return;
         }
+        // "again", "one more": the last repeatable action, if it just ran and nothing asked
+        // about it; whatever else is said now forgets it
+        let prev = self
+            .phone
+            .last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if self.phone.rules.is_repeat(&tr.text) {
+            match prev.filter(|(at, _)| at.elapsed() <= REPEAT_WINDOW) {
+                Some((_, call)) => {
+                    rep.rules.push("phone.repeat".into());
+                    rep.route = Route::Fast;
+                    self.run_phone_steps(
+                        vec![PhoneStep::Call(call)],
+                        tr,
+                        trace,
+                        cancel,
+                        rep,
+                        started,
+                    )
+                    .await;
+                    self.keep_for_repeat(rep);
+                }
+                None => {
+                    rep.route = Route::Reply;
+                    rep.message = "I have nothing to repeat.".into();
+                    rep.reply = Some(rep.message.clone());
+                }
+            }
+            return;
+        }
         let mut decision = {
             let g = trace.stage("fastpath");
             let front = self.context_snapshot().frontmost_app;
@@ -328,11 +400,87 @@ impl Agent {
         if let PhoneDecision::Match { steps, rules } = decision {
             rep.rules.extend(rules.iter().map(|r| r.to_string()));
             rep.route = Route::Fast;
+            let capped = rules.iter().any(|r| r.ends_with(".capped"));
             self.run_phone_steps(steps, tr, trace, cancel, rep, started)
+                .await;
+            if capped {
+                rep.message = format!("{} I stopped at 10.", rep.message.trim());
+            }
+            self.keep_for_repeat(rep);
+            return;
+        }
+        // Comments of a Short, Reel or video, and a tap on something named on the screen.
+        if let Some(action) = nf_screen::parse_comments(&tr.text) {
+            self.phone_comments(action, trace, cancel, rep, started)
                 .await;
             return;
         }
+        if let Some(t) = nf_screen::parse_phone_tap(&tr.text) {
+            if self
+                .phone_tap_name(&t, tr, trace, cancel, rep, started)
+                .await
+            {
+                return;
+            }
+        }
+        // A remark ("I know it won't, but anyways") is not a request: the same gate as the Mac,
+        // before the planner can answer it with chat.
+        if self.gate_remark(tr, rep) {
+            return;
+        }
         self.phone_plan(tr, trace, cancel, rep, started).await;
+    }
+
+    /// Run calls in plans of at most five (the floor refuses a plan of more than six calls; a
+    /// counted scroll is up to ten). Stops at the first plan that was refused or did not run.
+    async fn run_calls_in_plans(
+        &self,
+        calls: Vec<ToolCall>,
+        tr: &Transcript,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> Vec<PriorStep> {
+        let mut out = Vec::new();
+        for chunk in calls.chunks(5) {
+            let steps = self
+                .authorize_and_run(chunk.to_vec(), &tr.text, false, trace, cancel, rep, started)
+                .await;
+            let stop = steps.len() < chunk.len()
+                || steps.iter().any(|s| !s.outcome.ok)
+                || matches!(rep.route, Route::Cancelled | Route::Refused);
+            out.extend(steps);
+            if stop {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Remember the last call of a fast request for "again": only a plain move, a scroll, a
+    /// volume step, a track skip or a back press, only when every call worked and the floor said
+    /// nothing (a question or a refusal is never repeated).
+    fn keep_for_repeat(&self, rep: &RequestReport) {
+        const REPEATABLE: &[&str] = &[
+            "ui_swipe",
+            "ui_scroll",
+            "audio_change_volume",
+            "media_next",
+            "media_previous",
+        ];
+        let ok = rep.floor.is_empty()
+            && rep.route == Route::Fast
+            && !rep.calls.is_empty()
+            && rep.calls.iter().all(|c| c.ok == Some(true));
+        let last = rep.calls.last().filter(|c| {
+            REPEATABLE.contains(&c.tool.as_str())
+                || (c.tool == "device_nav" && c.args["target"] == "back")
+        });
+        if let (true, Some(c)) = (ok, last) {
+            *self.phone.last.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((Instant::now(), ToolCall::new(&c.tool, c.args.clone())));
+        }
     }
 
     async fn phone_plan(
@@ -386,7 +534,19 @@ impl Agent {
                 self.remember(&tr.text, &steps);
                 self.finish_message(rep);
             }
-            Ok(None) => {}
+            Ok(None) => {
+                // A request that starts with an action word is never answered with chat: a small
+                // planner sometimes explains scrolling instead of scrolling. A question back
+                // ("which app?") is fine.
+                if rep.route == Route::Reply && !rep.message.contains('?') {
+                    if let Some(verb) = action_verb(&tr.text) {
+                        rep.message = format!(
+                            "I did not do anything: I could not turn \"{verb}\" into a phone action. Please say it another way."
+                        );
+                        rep.reply = None;
+                    }
+                }
+            }
             Err(msg) => {
                 rep.route = Route::Error;
                 rep.message = msg;
@@ -414,10 +574,8 @@ impl Agent {
                     if !pending.is_empty() {
                         let batch = std::mem::take(&mut pending);
                         done.extend(
-                            self.authorize_and_run(
-                                batch, &tr.text, false, trace, cancel, rep, started,
-                            )
-                            .await,
+                            self.run_calls_in_plans(batch, tr, trace, cancel, rep, started)
+                                .await,
                         );
                         self.phone.forget_tree();
                         if matches!(rep.route, Route::Cancelled | Route::Refused) {
@@ -434,7 +592,7 @@ impl Agent {
         }
         if !pending.is_empty() {
             done.extend(
-                self.authorize_and_run(pending, &tr.text, false, trace, cancel, rep, started)
+                self.run_calls_in_plans(pending, tr, trace, cancel, rep, started)
                     .await,
             );
             self.phone.forget_tree();
@@ -484,11 +642,7 @@ impl Agent {
 
     // ---- ui_tree with a short cache -------------------------------------------------------
 
-    async fn phone_tree(
-        &self,
-        trace: &Trace,
-        cancel: &CancelToken,
-    ) -> Option<Vec<nf_screen::Element>> {
+    async fn phone_seen(&self, trace: &Trace, cancel: &CancelToken) -> Option<Seen> {
         let max_age = Duration::from_millis(self.cfg.devices.phone.tree_cache_ms);
         let cached = self
             .phone
@@ -498,25 +652,49 @@ impl Agent {
             .as_ref()
             .filter(|(at, _)| at.elapsed() <= max_age)
             .map(|(_, t)| t.clone());
-        let text = match cached {
-            Some(t) => t,
-            None => {
-                let g = trace.stage("ui_tree");
-                let o = self
-                    .mcp
-                    .call_tool("ui_tree", json!({}), Self::call_opts(cancel, 20_000))
-                    .await;
-                g.finish();
-                let t = match o {
-                    Ok(o) if o.ok => o.data["tree"].as_str().unwrap_or("").to_string(),
-                    _ => return None,
-                };
-                *self.phone.tree.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some((Instant::now(), t.clone()));
-                t
-            }
+        if let Some(t) = cached {
+            return Some(t);
+        }
+        let g = trace.stage("ui_tree");
+        let o = self
+            .mcp
+            .call_tool("ui_tree", json!({}), Self::call_opts(cancel, 20_000))
+            .await;
+        g.finish();
+        let o = match o {
+            Ok(o) if o.ok => o,
+            _ => return None,
         };
-        Some(nf_screen::parse_tree(&text))
+        let strings = |k: &str| -> HashMap<String, String> {
+            o.data[k]
+                .as_object()
+                .map(|m| {
+                    m.iter()
+                        .filter_map(|(r, v)| v.as_str().map(|s| (r.clone(), s.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let seen = Seen {
+            els: nf_screen::parse_tree(o.data["tree"].as_str().unwrap_or("")),
+            ids: strings("ids"),
+            full: strings("full"),
+            screen: (
+                o.data["screen"]["width"].as_i64().unwrap_or(0),
+                o.data["screen"]["height"].as_i64().unwrap_or(0),
+            ),
+        };
+        *self.phone.tree.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((Instant::now(), seen.clone()));
+        Some(seen)
+    }
+
+    async fn phone_tree(
+        &self,
+        trace: &Trace,
+        cancel: &CancelToken,
+    ) -> Option<Vec<nf_screen::Element>> {
+        self.phone_seen(trace, cancel).await.map(|s| s.els)
     }
 
     // ---- likes ----------------------------------------------------------------------------
@@ -639,11 +817,19 @@ impl Agent {
         }
         let side = probe_side(w);
         let ink_a = frame.ink(p.x, p.y, side);
+        if let Ok(dir) = std::env::var("NIGHTFOLL_DEBUG_SHOTS") {
+            let _ = std::fs::write(format!("{dir}/like_a.png"), &shot.bytes);
+            eprintln!(
+                "like before: size {w}x{h} point {:.0},{:.0} side {side} {ink_a:?}",
+                p.x, p.y
+            );
+        }
         match (before(ink_a), want_on) {
             (Before::NoIcon, _) => {
                 return "What I found does not look like a button, so I did not tap.".into()
             }
             (Before::Liked, true) => return "It is already liked, so I left it.".into(),
+            (Before::LikelyLiked, true) => return "It looks already liked, so I left it.".into(),
             (Before::Unknown, false) => {
                 return "I cannot tell from the screen whether it is liked, so I left it.".into()
             }
@@ -657,29 +843,43 @@ impl Agent {
         if !steps.iter().all(|s| s.outcome.ok) {
             return "I could not tap the like button.".into();
         }
-        // The animation takes a moment; the video keeps playing under it.
-        if !Self::nap(Duration::from_millis(700), cancel).await {
-            return "Stopped.".into();
+        // The animation takes a moment and the video keeps playing under it: look, and when the
+        // icon has not settled yet look once more (never a second tap).
+        let mut verdict = After::Unchanged;
+        for look in 0..2 {
+            let wait = if look == 0 { 700 } else { 1200 };
+            if !Self::nap(Duration::from_millis(wait), cancel).await {
+                return "Stopped.".into();
+            }
+            let shot_b = match self.capture_shot(trace, cancel).await {
+                Ok(s) => s,
+                Err(_) => {
+                    return "Tapped the like button. I could not take a second look to confirm it."
+                        .into()
+                }
+            };
+            let frame_b = match Frame::decode(&shot_b.bytes) {
+                Ok(f) if f.size() == (w, h) => f,
+                _ => {
+                    return "Tapped the like button. I could not take a second look to confirm it."
+                        .into()
+                }
+            };
+            let ink_b = frame_b.ink(p.x, p.y, side);
+            // plain video away from the buttons, to tell a like from a cut or a scroll
+            let cx = f64::from(w) * CONTROL_X;
+            let control = Some((frame.ink(cx, p.y, side), frame_b.ink(cx, p.y, side)));
+            if let Ok(dir) = std::env::var("NIGHTFOLL_DEBUG_SHOTS") {
+                // developer aid: keep the frames and the readings for calibration
+                let _ = std::fs::write(format!("{dir}/like_b{look}.png"), &shot_b.bytes);
+                eprintln!("like look {look}: size {w}x{h} point {:.0},{:.0} side {side} a {ink_a:?} b {ink_b:?} control {control:?}", p.x, p.y);
+            }
+            verdict = after(ink_a, ink_b, control, want_on, min);
+            if !matches!(verdict, After::Unchanged) || cancel.is_cancelled() {
+                break;
+            }
         }
-        let shot_b = match self.capture_shot(trace, cancel).await {
-            Ok(s) => s,
-            Err(_) => {
-                return "Tapped the like button. I could not take a second look to confirm it."
-                    .into()
-            }
-        };
-        let frame_b = match Frame::decode(&shot_b.bytes) {
-            Ok(f) if f.size() == (w, h) => f,
-            _ => {
-                return "Tapped the like button. I could not take a second look to confirm it."
-                    .into()
-            }
-        };
-        let ink_b = frame_b.ink(p.x, p.y, side);
-        // plain video away from the buttons, to tell a like from a cut or a scroll
-        let cx = f64::from(w) * CONTROL_X;
-        let control = Some((frame.ink(cx, p.y, side), frame_b.ink(cx, p.y, side)));
-        match after(ink_a, ink_b, control, want_on, min) {
+        match verdict {
             After::Confirmed if want_on => "Liked.".into(),
             After::Confirmed => "Removed the like.".into(),
             After::Unchanged => {

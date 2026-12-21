@@ -209,6 +209,13 @@ pub fn crop_window(width: u32, height: u32, c: Point, frac: f32, min_px: u32) ->
     Window { x0, y0, x1, y1 }
 }
 
+fn inside_window(p: Point, win: Window) -> bool {
+    p.x >= f64::from(win.x0)
+        && p.x <= f64::from(win.x1)
+        && p.y >= f64::from(win.y0)
+        && p.y <= f64::from(win.y1)
+}
+
 /// Map a `[0, 1000]` point of an image that shows `win` back to full-image pixels.
 pub fn map_back(p: (f64, f64), win: Window) -> Point {
     Point {
@@ -341,14 +348,51 @@ impl Grounder {
         })
     }
 
+    /// Re-ground `instruction` on crops of each image side around a point, one model call per
+    /// `(centre, fraction)` pair in order: the votes of the pointer cascade. A pass that fails
+    /// is skipped; the points are in full-image pixels.
+    pub async fn vote_encoded(
+        &self,
+        bytes: &[u8],
+        instruction: &str,
+        crops: &[(Point, f32)],
+    ) -> Result<Vec<Point>, GrounderError> {
+        let img =
+            image::load_from_memory(bytes).map_err(|e| GrounderError::Image(e.to_string()))?;
+        if img.dimensions().0 == 0 || img.dimensions().1 == 0 {
+            return Err(GrounderError::EmptyImage);
+        }
+        let mut out = Vec::new();
+        for (c, f) in crops {
+            match self.crop_pass(&img, instruction, *c, *f).await {
+                // an answer outside the crop it was shown is not a point on that crop
+                Ok((p, win)) if inside_window(p, win) => out.push(p),
+                Ok(_) => tracing::debug!("vote pass answered outside its crop"),
+                Err(e) => tracing::debug!(error = %e, "vote pass failed"),
+            }
+        }
+        Ok(out)
+    }
+
     async fn zoom_pass(
         &self,
         img: &DynamicImage,
         instruction: &str,
         first: Point,
     ) -> Result<(Point, Window), GrounderError> {
+        self.crop_pass(img, instruction, first, self.zoom.fraction)
+            .await
+    }
+
+    async fn crop_pass(
+        &self,
+        img: &DynamicImage,
+        instruction: &str,
+        first: Point,
+        fraction: f32,
+    ) -> Result<(Point, Window), GrounderError> {
         let (w, h) = img.dimensions();
-        let win = crop_window(w, h, first, self.zoom.fraction, self.zoom.min_crop_px);
+        let win = crop_window(w, h, first, fraction, self.zoom.min_crop_px);
         let (cw, ch) = fill_pixels(win.width(), win.height(), MAX_PIXELS);
         let crop = img
             .crop_imm(win.x0, win.y0, win.width(), win.height())

@@ -321,6 +321,16 @@ impl Agent {
         rep.skill = Some(info);
         let mut carried: Option<Draft> = None;
         let mut said: Vec<String> = Vec::new();
+        // "In the chat add that ..." names no one and sends nothing: when the window cannot be
+        // read, the words still go into whatever field has the focus (never to the planner,
+        // which answers a request to type into a chat as a request to send).
+        let blind_text = match plan.steps.as_slice() {
+            [Skill::Compose {
+                text,
+                to: nf_screen::Who::Current,
+            }] if why == "add_frame" => Some(text.clone()),
+            _ => None,
+        };
         for (si, skill) in plan.steps.into_iter().enumerate() {
             let expect = match &skill {
                 Skill::Send { .. } => carried.clone().or_else(|| self.drafts.recent(ttl)),
@@ -350,6 +360,18 @@ impl Agent {
                 let scene = self.skill_scene(cancel, rep).await;
                 g.finish();
                 let Some(scene) = scene else {
+                    if let (Some(text), 0, 1) = (&blind_text, si, moves) {
+                        let call = ToolCall::new("ui_type", json!({ "text": text }));
+                        return match self.skill_call(call, tr, trace, cancel, rep, started).await {
+                            Moved::Result(r) => {
+                                if r.ok {
+                                    rep.message = "Typed it. I did not send it.".into();
+                                }
+                                true
+                            }
+                            Moved::Stop => true,
+                        };
+                    }
                     if si == 0 && moves == 1 {
                         rep.route = old_route;
                         rep.message = old_message;

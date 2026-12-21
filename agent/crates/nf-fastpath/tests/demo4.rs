@@ -45,3 +45,21 @@ fn typing_stops_before_a_trailing_aside() {
         Some(("ui_type".into(), json!({"text": "hey how are you"})))
     );
 }
+
+#[test]
+fn a_correction_that_says_what_was_wanted_opens_it() {
+    let (tool, args) =
+        run("Uh I just wanted uh Reddit, not subreddit Reddit. Mm-hmm.").expect("deferred");
+    assert_eq!(tool, "browser_open_url");
+    assert!(
+        args["url"].as_str().unwrap_or("").contains("reddit.com"),
+        "{args}"
+    );
+    // An app that is installed is opened; anything else is the planner's.
+    let (tool, args) = run("I meant Safari, not Chrome").expect("deferred");
+    assert_eq!(
+        (tool.as_str(), &args["app"]),
+        ("app_open", &json!("Safari"))
+    );
+    assert_eq!(run("I wanted the volume, not the brightness"), None);
+}

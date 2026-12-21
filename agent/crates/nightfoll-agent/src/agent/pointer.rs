@@ -10,8 +10,8 @@
 use super::*;
 use crate::report::PointerResolution;
 use nf_screen::{
-    centre, check_grounded, describe as describe_request, describe_area, is_vague, label_fit,
-    match_target, off_capture, parse_target, vet_point, Check, Element, Pick, Vet,
+    cascade, centre, check_grounded, describe as describe_request, describe_area, is_vague,
+    label_fit, match_target, off_capture, parse_target, vet_point, Check, Element, Pick, Vet,
 };
 use serde_json::Value;
 
@@ -383,6 +383,11 @@ struct Trail {
     verify_ms: f64,
     image_px: (u32, u32),
     conf: Option<f64>,
+    second_px: Option<(f64, f64)>,
+    /// A question that no evidence can answer (the window is on another display).
+    no_rescue: bool,
+    /// The cascade step that resolved the point.
+    step: Option<&'static str>,
 }
 
 fn unsure(desc: &str) -> String {
@@ -455,6 +460,10 @@ impl Agent {
     ) -> Result<Located, Miss> {
         let mut trail = Trail::default();
         let res = self.locate_inner(shot, trace, q, els, &mut trail).await;
+        let res = match res {
+            Err(miss) => self.rescue(shot, trace, q, els, &mut trail, miss).await,
+            ok => ok,
+        };
         if self.cfg.pointer.record {
             self.record_pointing(shot, trace, q, els, &trail, &res);
         }
@@ -473,6 +482,7 @@ impl Agent {
         if let Some(region) = shot.region() {
             if !els.is_empty() && off_capture(els, region) {
                 trail.reason = "the attended window is on another display".into();
+                trail.no_rescue = true;
                 return Err(Miss::Unsure(
                     "That window is on another display than the one I can see. Can you bring it to the main screen?".into(),
                 ));
@@ -547,6 +557,7 @@ impl Agent {
         trail.verify_ms = out.verify_ms;
         trail.distance = Some(v.distance);
         trail.second_screen = Some(shot.to_screen(v.second));
+        trail.second_px = Some((v.second.x, v.second.y));
         out.distance = Some(v.distance);
         if !v.agree {
             trail.reason = format!(
@@ -558,6 +569,191 @@ impl Agent {
         out.check = "zoom";
         trail.chosen = Some(out.screen);
         Ok(out)
+    }
+
+    /// What the machine holds that can tell which of several things the user meant: the people,
+    /// element, app and list the conversation just dealt with, and the front app and window.
+    fn cascade_names(&self) -> Vec<String> {
+        let mut v = self
+            .ents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .names(unix_now());
+        let (app, title) = self.px.front();
+        v.extend([app, title].into_iter().filter(|s| !s.is_empty()));
+        v
+    }
+
+    /// The mandatory self-resolution cascade (`docs/design/pointer-precision.md` section 2b).
+    /// Every pointer route reaches here through [`Agent::locate`] when a point was not confident
+    /// (or no point came out): the evidence of the window, its text, the conversation and
+    /// elimination are tried, then a vote of zoomed passes, and only when all fail is the user
+    /// asked, with a question that names what was found. A step resolves only on its own unique
+    /// evidence; a risky action (`is_risky`) is still confirmed after it resolved.
+    async fn rescue(
+        &self,
+        shot: &Shot,
+        trace: &Trace,
+        q: &Query<'_>,
+        els: &[Element],
+        trail: &mut Trail,
+        miss: Miss,
+    ) -> Result<Located, Miss> {
+        let pc = &self.cfg.pointer;
+        if !pc.cascade || trail.no_rescue || q.desc.trim().is_empty() {
+            return Err(miss);
+        }
+        let started = Instant::now();
+        let base_reason = trail.reason.clone();
+        let points: Vec<(f64, f64)> = [trail.first_screen, trail.second_screen]
+            .into_iter()
+            .flatten()
+            .collect();
+        let names = self.cascade_names();
+        let ev = cascade::Evidence {
+            desc: q.desc,
+            els,
+            region: shot.region(),
+            points: &points,
+            ctx: &names,
+            rules: cascade::Rules::default(),
+        };
+        let mut hit: Option<(cascade::Step, (f64, f64), String, String)> =
+            cascade::resolve(&ev).map(|h| (h.step, h.point, h.label, h.role));
+        if hit.is_none() {
+            hit = self.vote(shot, trace, q, &ev, trail).await;
+        }
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        let Some((step, point, label, role)) = hit else {
+            let a = cascade::ask(&ev);
+            tracing::info!(target: "nf_pointer", step = "ask", choices = a.choices.len(), "cascade found nothing to click");
+            trail.step = Some("ask");
+            trail.reason = format!("{base_reason}; cascade: nothing resolved, asked");
+            self.remember_choices(&a);
+            return Err(if a.choices.is_empty() && matches!(miss, Miss::Failed(_)) {
+                miss
+            } else {
+                Miss::Unsure(a.question)
+            });
+        };
+        tracing::info!(target: "nf_pointer", step = step.name(), ms, "cascade resolved the point");
+        trail.step = Some(step.name());
+        if nf_screen::is_risky(q.request) {
+            trail.reason = format!(
+                "{base_reason}; cascade {} resolved, risky: asked",
+                step.name()
+            );
+            let at = cascade::position(point, shot.region());
+            let what = if label.is_empty() {
+                "a place".to_string()
+            } else {
+                format!("the \"{label}\" {}", role.to_lowercase())
+            };
+            return Err(Miss::Unsure(format!(
+                "For \"{}\" I found {what} {at}. This one cannot be undone, so tell me yes by naming it.",
+                q.desc
+            )));
+        }
+        trail.reason = format!("{base_reason}; cascade {} resolved", step.name());
+        trail.chosen = Some(point);
+        let px = shot.to_px(point);
+        let first = trail
+            .first_px
+            .map_or(px, |(x, y)| nf_grounder::Point { x, y });
+        Ok(Located {
+            grounded: Grounded {
+                point: px,
+                first,
+                window: None,
+                passes: 0,
+                zoom_used: false,
+                elapsed: started.elapsed(),
+                confidence: trail.conf,
+            },
+            screen: point,
+            check: match step {
+                cascade::Step::Ax => "cascade:ax",
+                cascade::Step::Text => "cascade:text",
+                cascade::Step::Context => "cascade:context",
+                cascade::Step::Eliminate => "cascade:eliminate",
+                cascade::Step::Vote => "cascade:vote",
+            },
+            distance: trail.distance,
+            verify_ms: trail.verify_ms + ms,
+        })
+    }
+
+    /// Step 5: re-ground on zoomed crops at several scales around the first-pass point (and the
+    /// second-pass point when there is one); the first and second pass count as votes. The
+    /// largest group within `agree` of the image diagonal that holds `vote_min` passes and more
+    /// than half of all of them is the point, and an element that fits must hold it
+    /// (`cascade::by_vote`). The model calls are the only cost of the cascade.
+    async fn vote(
+        &self,
+        shot: &Shot,
+        trace: &Trace,
+        q: &Query<'_>,
+        ev: &cascade::Evidence<'_>,
+        trail: &mut Trail,
+    ) -> Option<(cascade::Step, (f64, f64), String, String)> {
+        let pc = &self.cfg.pointer;
+        let first = trail.first_px?;
+        let (w, h) = trail.image_px;
+        if !(0.0..=f64::from(w)).contains(&first.0) || !(0.0..=f64::from(h)).contains(&first.1) {
+            return None;
+        }
+        if !pc.vote || pc.vote_scales.is_empty() {
+            return None;
+        }
+        let at = |p: (f64, f64)| nf_grounder::Point { x: p.0, y: p.1 };
+        // the second pass already is the crop of the zoom size around the first point
+        let zoom = self.grounder.zoom().fraction;
+        let mut crops: Vec<(nf_grounder::Point, f32)> = pc
+            .vote_scales
+            .iter()
+            .filter(|f| trail.second_px.is_none() || (**f - zoom).abs() > 1e-3)
+            .map(|f| (at(first), *f))
+            .collect();
+        let mut votes = vec![first];
+        if let Some(s) = trail.second_px {
+            votes.push(s);
+            crops.extend(pc.vote_scales.iter().map(|f| (at(s), *f)));
+        }
+        let g = trace.stage("grounder");
+        let more = self
+            .grounder
+            .vote_encoded(&shot.bytes, q.instruction, &crops)
+            .await;
+        g.finish();
+        votes.extend(more.ok()?.into_iter().map(|p| (p.x, p.y)));
+        let diag = f64::from(trail.image_px.0).hypot(f64::from(trail.image_px.1));
+        let (c, n) = cascade::vote(&votes, f64::from(pc.agree) * diag, pc.vote_min as usize)?;
+        tracing::info!(target: "nf_pointer", votes = votes.len(), agreeing = n, "vote");
+        let p = shot.to_screen(nf_grounder::Point { x: c.0, y: c.1 });
+        // agreeing passes alone are right about four times in five where the grounder was
+        // unsure: an element that fits the description must hold the voted point
+        let h = cascade::by_vote(ev, p)?;
+        Some((h.step, h.point, h.label, h.role))
+    }
+
+    /// Keep the choices of a question so "the second one" answers it (elements only: a place
+    /// with no element has no name to repeat).
+    fn remember_choices(&self, a: &cascade::Ask) {
+        let items: Vec<nf_context::entities::Item> = a
+            .choices
+            .iter()
+            .filter(|c| c.r#ref.is_some() && !c.label.is_empty())
+            .map(|c| nf_context::entities::Item {
+                label: c.label.clone(),
+                r#ref: c.r#ref.clone(),
+            })
+            .collect();
+        if items.len() == a.choices.len() {
+            self.ents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_list(unix_now(), self.px.epoch(), items);
+        }
     }
 
     fn record_pointing(
@@ -617,6 +813,7 @@ impl Agent {
                 chosen: t.chosen,
                 decision,
                 reason: &t.reason,
+                step: t.step,
                 ground_ms: t.ground_ms,
                 verify_ms: t.verify_ms,
                 candidates,
@@ -947,5 +1144,49 @@ mod tests {
         let s = find_slots(std::slice::from_ref(&c)).unwrap();
         let refs: Vec<&Slot> = s.iter().collect();
         assert_eq!(describe("ui_drag", &refs), "Drag the volume slider");
+    }
+
+    /// The cascade is mandatory because the grounder is reachable from the pointer code only
+    /// through `locate`: any other file that calls `ground_in` or `verify_encoded` is a route
+    /// that could click an unchecked point. The board's corner finder is the one allowed use (it
+    /// looks for a region, not a click target).
+    #[test]
+    fn no_route_reaches_the_grounder_except_through_locate() {
+        let files = [
+            ("agent.rs", include_str!("../agent.rs")),
+            ("attention.rs", include_str!("attention.rs")),
+            ("chain.rs", include_str!("chain.rs")),
+            ("guard.rs", include_str!("guard.rs")),
+            ("history.rs", include_str!("history.rs")),
+            ("perception.rs", include_str!("perception.rs")),
+            ("repair.rs", include_str!("repair.rs")),
+            ("skills.rs", include_str!("skills.rs")),
+            ("tone.rs", include_str!("tone.rs")),
+            ("vocab.rs", include_str!("vocab.rs")),
+            ("appfix.rs", include_str!("appfix.rs")),
+        ];
+        for (name, src) in files {
+            for call in [
+                ".ground_in(",
+                ".verify_encoded(",
+                ".ground_encoded(",
+                ".vote_encoded(",
+            ] {
+                // `ground_in` itself (agent.rs) wraps the one `ground_encoded` call
+                let allowed = usize::from(name == "agent.rs" && call == ".ground_encoded(");
+                let n = src.matches(call).count();
+                assert_eq!(
+                    n, allowed,
+                    "{name} calls the grounder directly ({call}); use Agent::locate"
+                );
+            }
+        }
+        // the one definition and its one use in the vision click path
+        let agent = include_str!("../agent.rs");
+        assert_eq!(agent.matches("self.locate(").count(), 1);
+        assert!(include_str!("board.rs").matches(".ground_in(").count() <= 1);
+        // every route that clicks a described target ends in vision_click or resolve_screen_refs
+        assert!(include_str!("perception.rs").contains(".vision_click("));
+        assert!(include_str!("skills.rs").contains(".vision_click("));
     }
 }

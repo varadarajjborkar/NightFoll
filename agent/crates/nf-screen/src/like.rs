@@ -38,8 +38,33 @@ const NOUNS: &[&str] = &[
 ];
 
 const LEAD: &[&str] = &[
-    "hey", "ok", "okay", "so", "please", "could", "can", "would", "you", "just", "also", "and",
-    "then", "uh", "um", "now", "again", "yo", "kindly", "oh", "well", "actually", "or", "but",
+    "hey",
+    "ok",
+    "okay",
+    "so",
+    "please",
+    "could",
+    "can",
+    "would",
+    "you",
+    "just",
+    "also",
+    "and",
+    "then",
+    "uh",
+    "um",
+    "now",
+    "again",
+    "yo",
+    "kindly",
+    "oh",
+    "well",
+    "actually",
+    "or",
+    "but",
+    "basically",
+    "alright",
+    "fine",
 ];
 
 fn tokens(text: &str) -> Vec<String> {
@@ -78,7 +103,58 @@ pub fn parse_like(text: &str) -> Option<LikeIntent> {
         return None;
     }
     let obj = &rest[1..];
-    let mentions_like_button = obj.windows(2).any(|p| p[0] == "like" && p[1] == "button");
+    // "click on like", "tap like once more": the like button named without the word button
+    let bare_like = obj.contains(&"like".to_string())
+        && obj.iter().all(|w| {
+            matches!(
+                w.as_str(),
+                "on" | "the"
+                    | "a"
+                    | "an"
+                    | "this"
+                    | "that"
+                    | "it"
+                    | "once"
+                    | "more"
+                    | "again"
+                    | "button"
+                    | "please"
+                    | "now"
+                    | "like"
+                    | "video"
+                    | "short"
+                    | "reel"
+                    | "post"
+            )
+        });
+    let mentions_like_button =
+        bare_like || obj.windows(2).any(|p| p[0] == "like" && p[1] == "button");
+    // "give this a thumbs up", "drop a like", "leave a heart", "thumbs up this video": a gesture
+    // phrase for the like button. Every word must be a filler or a like word; a thumbs down,
+    // a message or a question is not one.
+    const GESTURE_VERBS: &[&str] = &[
+        "give", "drop", "leave", "add", "throw", "send", "show", "put", "hit", "smash", "tap",
+        "click", "press", "push", "double", "thumbs", "thumb",
+    ];
+    const GESTURE_FILLER: &[&str] = &[
+        "a", "an", "the", "this", "that", "it", "video", "short", "reel", "post", "on", "to", "up",
+        "button", "once", "more", "again", "please", "now", "some", "one", "and", "for", "me",
+    ];
+    const LIKE_WORDS: &[&str] = &["like", "thumbs", "thumb", "heart", "love"];
+    let gesture = GESTURE_VERBS.contains(&verb)
+        && (LIKE_WORDS.contains(&verb) || obj.iter().any(|w| LIKE_WORDS.contains(&w.as_str())))
+        && !t
+            .iter()
+            .any(|w| matches!(w.as_str(), "down" | "not" | "dont" | "don't"))
+        && obj
+            .iter()
+            .all(|w| LIKE_WORDS.contains(&w.as_str()) || GESTURE_FILLER.contains(&w.as_str()));
+    if gesture && matches!(verb, "thumbs" | "thumb") && !obj.contains(&"up".to_string()) {
+        return None;
+    }
+    if gesture {
+        return Some(LikeIntent { unlike: false });
+    }
     match verb {
         "like" | "love" | "heart" | "upvote" if !obj.is_empty() => obj
             .iter()
@@ -86,7 +162,7 @@ pub fn parse_like(text: &str) -> Option<LikeIntent> {
                 NOUNS.contains(&w.as_str())
                     || matches!(
                         w.as_str(),
-                        "the" | "a" | "an" | "on" | "for" | "me" | "of" | "my"
+                        "the" | "a" | "an" | "on" | "for" | "me" | "of" | "my" | "please" | "now"
                     )
             })
             .then_some(LikeIntent { unlike: false }),
@@ -109,6 +185,11 @@ fn is_like_label(l: &str) -> Option<bool> {
     let l = lower(l);
     let l = l.trim();
     if l.is_empty() {
+        return None;
+    }
+    // The like of a comment or a reply is not the like of the video ("Like this comment along
+    // with 224 other people" on YouTube's comments sheet).
+    if l.contains("comment") || l.contains("reply") || l.contains("replies") {
         return None;
     }
     // Counts and lists: "1,234 likes", "Liked by x", "View likes".
@@ -215,6 +296,8 @@ mod tests {
             "Uh could you uh again click on like button on this video?",
             "love this post",
             "Also like the photo",
+            "Uh basically click on like once more.",
+            "tap like again",
         ] {
             assert_eq!(parse_like(t), Some(LikeIntent { unlike: false }), "{t}");
         }
@@ -259,5 +342,51 @@ mod tests {
             find_like(&[el("e1", "Button", "Share")]),
             LikeState::NotFound
         );
+    }
+
+    #[test]
+    fn the_like_of_a_comment_is_not_the_like_of_the_video() {
+        // real YouTube trees, rendered by the executor
+        let sheet = crate::tree::parse_tree(include_str!(
+            "../../../../exec/android/tests/fixtures/yt_comments_open.tree"
+        ));
+        assert_eq!(find_like(&sheet), LikeState::NotFound);
+        let page = crate::tree::parse_tree(include_str!(
+            "../../../../exec/android/tests/fixtures/yt_watch_no_sheet.tree"
+        ));
+        assert_eq!(find_like(&page), LikeState::NotFound);
+        assert_eq!(
+            like_label_state("Like this video along with 3 other people"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn gesture_phrases_for_the_like_button() {
+        for t in [
+            "give this a thumbs up",
+            "thumbs up",
+            "thumbs up this video",
+            "drop a like",
+            "leave a like on this reel",
+            "add a like",
+            "give it a heart",
+            "throw a like on it",
+            "hit the thumbs up",
+            "like the video please",
+        ] {
+            assert_eq!(parse_like(t), Some(LikeIntent { unlike: false }), "{t}");
+        }
+        for t in [
+            "give this a thumbs down",
+            "I like this video",
+            "give him a like message",
+            "give me a minute",
+            "add a comment",
+            "thumbs",
+            "drop the volume",
+        ] {
+            assert_eq!(parse_like(t), None, "{t}");
+        }
     }
 }

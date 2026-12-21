@@ -10,11 +10,14 @@
 mod afford;
 mod aim;
 mod bubble;
+pub mod cascade;
+mod comments;
 mod drag;
 mod dupes;
 mod events;
 mod like;
 mod names;
+mod phone_tap;
 mod render;
 mod request;
 mod route;
@@ -35,6 +38,10 @@ pub use bubble::{
     bubbles_of, match_message, parse_bubble, parse_message_query, Author, Bubble, MessageQuery,
     MsgPick, Parsed, Which,
 };
+pub use comments::{
+    find_comment_button, parse_comments, read_comments, sheet_open, spoken as spoken_comments,
+    unsafe_spot, Comment, CommentsAction, DEFAULT_N as DEFAULT_COMMENTS,
+};
 pub use drag::{parse_drag, DragIntent, End};
 pub use dupes::{
     choices_of, is_risky, listing, question as ambiguity_question, risky_duplicates, same_name,
@@ -42,6 +49,7 @@ pub use dupes::{
 };
 pub use events::{ChangeEvent, Kind, Poll, PollState};
 pub use like::{find_like, like_label_state, parse_like, LikeIntent, LikeState};
+pub use phone_tap::{in_system_bar, match_phone, parse_phone_tap, tappable, PhoneTap};
 pub use render::{est_tokens, render_block, BlockOpts, Rendered};
 pub use request::{is_verbatim_span, plan_request, Decision, Plan, WordTime, PAUSE_MS};
 pub use route::{

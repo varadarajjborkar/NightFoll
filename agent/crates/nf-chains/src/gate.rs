@@ -540,6 +540,7 @@ pub fn classify_in(
         && g.kind == Kind::Remark
         && tokens(text).len() <= FOLLOW_UP_WORDS
         && !matches!(g.why, "acknowledgement" | "empty")
+        && !is_aside(&tokens(text))
     {
         return Gated {
             kind: Kind::Command,
@@ -547,6 +548,34 @@ pub fn classify_in(
         };
     }
     g
+}
+
+/// A remark that is never a follow-up, even right after an action: the user commenting on the
+/// agent or giving up on it ("I know it won't, but anyways", "I'm still waiting").
+fn is_aside(ws: &[String]) -> bool {
+    let ws: Vec<&str> = ws.iter().map(String::as_str).collect();
+    let ws = match ws.as_slice() {
+        [first, rest @ ..] if is_fragment(first) && !rest.is_empty() => rest,
+        w => w,
+    };
+    matches!(
+        ws,
+        ["i", "know" | "guess" | "suppose" | "figured" | "knew", ..]
+            | ["i'm" | "im", "still", ..]
+            | ["i", "am", "still", ..]
+            | ["still", "waiting", ..]
+    ) || ws
+        .last()
+        .is_some_and(|w| matches!(*w, "anyway" | "anyways"))
+}
+
+/// A one or two letter leftover of a word the recogniser clipped ("St I'm still waiting").
+fn is_fragment(w: &str) -> bool {
+    const SMALL: &[&str] = &[
+        "i", "a", "go", "do", "be", "up", "on", "in", "so", "no", "ok", "hi", "oh", "to", "at",
+        "my", "me", "we", "he", "it", "is", "if", "of", "or", "as", "by", "an", "us", "am",
+    ];
+    w.chars().count() <= 2 && w.chars().all(char::is_alphabetic) && !SMALL.contains(&w)
 }
 
 fn classify_core(text: &str, logprob: Option<f32>, min_logprob: f32) -> Gated {
@@ -592,6 +621,13 @@ fn classify_core(text: &str, logprob: Option<f32>, min_logprob: f32) -> Gated {
             }
         }
         Strength::None => {
+            // A complaint or correction that says what should have happened is a request.
+            if let Some(why) = correction(&scoped_tokens(&all, rambling)) {
+                return Gated {
+                    kind: Kind::Command,
+                    why,
+                };
+            }
             if first_clause_q || ends_q {
                 return Gated {
                     kind: Kind::Question,
@@ -641,6 +677,88 @@ fn classify_core(text: &str, logprob: Option<f32>, min_logprob: f32) -> Gated {
             }
         }
     }
+}
+
+/// Whether the utterance is a correction of a past action that names what should have happened.
+pub fn is_correction(text: &str) -> bool {
+    let all = tokens(text);
+    correction(&scoped_tokens(&all, all.len() > LONG_UTTERANCE)).is_some()
+}
+
+fn scoped_tokens(all: &[String], rambling: bool) -> Vec<String> {
+    let tail = if rambling {
+        &all[all.len() - TAIL_WORDS..]
+    } else {
+        all
+    };
+    tail.iter()
+        .filter(|w| {
+            !matches!(
+                w.as_str(),
+                "uh" | "um" | "umm" | "uhh" | "erm" | "hmm" | "mm-hmm"
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+/// What a click, tap or scroll can be called when the user says what it "requires".
+const GESTURES: &[&str] = &[
+    "double", "right", "single", "triple", "long", "click", "tap", "scroll", "swipe", "press",
+    "drag",
+];
+
+/// A correction of a past action that names what should have happened: "you didn't search
+/// Reddit on Chrome", "I just wanted Reddit, not subreddit Reddit", "it requires a double click".
+/// A complaint that names nothing ("you did that wrong", "that is not what I meant") is not one.
+fn correction(ws: &[String]) -> Option<&'static str> {
+    let w = |i: usize| ws.get(i).map(String::as_str);
+    for i in 0..ws.len().min(6) {
+        match w(i) {
+            Some("you") => {
+                let mut j = i + 1;
+                match w(j) {
+                    Some("didn't" | "haven't" | "never" | "couldn't" | "wouldn't") => j += 1,
+                    Some("did" | "have") if w(j + 1) == Some("not") => j += 2,
+                    Some("failed" | "forgot") if w(j + 1) == Some("to") => j += 2,
+                    _ => continue,
+                }
+                while matches!(w(j), Some("even" | "just" | "actually" | "really" | "to")) {
+                    j += 1;
+                }
+                if w(j).is_some_and(is_verb) && ws.len() > j + 1 {
+                    return Some("correction: you did not do it");
+                }
+            }
+            Some("i") => {
+                let mut j = i + 1;
+                while matches!(w(j), Some("just" | "only" | "really" | "actually")) {
+                    j += 1;
+                }
+                if matches!(w(j), Some("wanted" | "meant" | "said" | "asked")) {
+                    let rest = &ws[(j + 1).min(ws.len())..];
+                    let rest = rest.strip_prefix(&["for".to_string()]).unwrap_or(rest);
+                    let says_not = rest.iter().skip(1).any(|x| x == "not");
+                    if !rest.is_empty() && (says_not || rest.first().is_some_and(|x| is_verb(x))) {
+                        return Some("correction: what I wanted");
+                    }
+                }
+            }
+            Some("it" | "that" | "this") => {
+                if matches!(w(i + 1), Some("requires" | "needs" | "takes" | "wants")) {
+                    let mut j = i + 2;
+                    while matches!(w(j), Some("a" | "an" | "the")) {
+                        j += 1;
+                    }
+                    if w(j).is_some_and(|x| GESTURES.contains(&x)) {
+                        return Some("correction: it needs a gesture");
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Words after a verb that make it an instruction about something ("reduce it", "switch on").
@@ -714,6 +832,11 @@ fn starts_declarative(ws: &[String]) -> bool {
         "keeps", "does", "doesn't", "isn't", "wasn't", "won't", "can't", "feels", "sounds",
         "makes", "means",
     ];
+    // "St I'm still waiting": a clipped word in front of the statement
+    let ws = match ws {
+        [first, rest @ ..] if is_fragment(first) && !rest.is_empty() => rest,
+        w => w,
+    };
     match ws.first().map(String::as_str) {
         Some(w) if SUBJECT.contains(&w) => true,
         // "the other window again" is a follow-up; "this is great" is a remark.
@@ -779,6 +902,19 @@ mod tests {
     }
 
     #[test]
+    fn the_demo_remarks_are_remarks_even_right_after_an_action() {
+        for t in ["I know it won't, but anyways.", "St I'm still waiting."] {
+            for recent in [false, true] {
+                let g = classify_in(t, None, -1.5, recent);
+                assert_eq!(g.kind, Kind::Remark, "{t} recent={recent}: {}", g.why);
+            }
+        }
+        // a short follow-up that is a correction still is a command
+        let g = classify_in("it requires a double click", None, -1.5, true);
+        assert_eq!(g.kind, Kind::Command);
+    }
+
+    #[test]
     fn remarks_do_no_action() {
         for t in [
             "I'm out.",
@@ -790,6 +926,36 @@ mod tests {
             "thanks",
             "yeah it works now",
             "it won't be able to do two things at once",
+        ] {
+            assert_eq!(kind(t), Kind::Remark, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_correction_that_names_the_action_is_a_command() {
+        for t in [
+            "Uh I just wanted uh Reddit, not subreddit Reddit. Mm-hmm.",
+            "You didn't search Reddit on Chrome.",
+            "you did not close my chrome",
+            "you forgot to send it",
+            "It requires a double click.",
+            "that needs a right click",
+            "I meant close the other tab",
+        ] {
+            assert_eq!(kind(t), Kind::Command, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_complaint_that_names_nothing_stays_a_remark() {
+        for t in [
+            "you did that wrong",
+            "that is not what I meant",
+            "you didn't do that right",
+            "it requires a lot of memory",
+            "I said it was fine",
+            "I wanted that to work",
+            "you never listen",
         ] {
             assert_eq!(kind(t), Kind::Remark, "{t}");
         }
@@ -825,7 +991,11 @@ mod tests {
             Kind::Command
         );
         assert_eq!(
-            classify_in("it requires a double click", None, -1.0, false).kind,
+            classify_in("it is the wrong one", None, -1.0, true).kind,
+            Kind::Command
+        );
+        assert_eq!(
+            classify_in("it is the wrong one", None, -1.0, false).kind,
             Kind::Remark
         );
         // A long remark is a remark either way; thanks stays an acknowledgement.

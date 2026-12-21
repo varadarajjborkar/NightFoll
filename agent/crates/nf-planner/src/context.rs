@@ -67,7 +67,7 @@ pub fn system_prompt(version: u32) -> &'static str {
 /// parts of the shared prompt that talk about a computer (windows, tabs, the Dock, key chords).
 pub const ANDROID_NOTES: &str = "[phone] The target is the user's Android phone, a touch screen with no mouse, windows, tabs, Dock or modifier keys. Ignore the rules above about windows, tabs and browsers.\n\
 - Open an app with app_open and the name as the user said it. device_nav does back, home, recents, notifications, quick_settings and close_shade. audio_change_volume changes the media volume; media_play_pause, media_next and media_previous act on the playing media.\n\
-- ui_swipe moves a finger: up reveals what is below (the next Short, Reel or video in a feed), down goes back to what is above, left and right page sideways. ui_scroll with dy scrolls a list. Use these for \"next\" and \"previous\" in a feed, never media_next.\n\
+- ui_swipe moves a finger: up reveals what is below (the next Short, Reel or video in a feed), down goes back to what is above, left and right page sideways. ui_scroll with dy scrolls a list: dx and dy are pixels (800 is about one screen), and a count such as \"three times\" is three calls, never dy 3. Use these for \"next\" and \"previous\" in a feed, never media_next.\n\
 - ui_tree is slow on a phone (seconds). Call it only to find a button by name, then ui_click with its ref. A video that is playing hides its buttons from ui_tree: use screen_capture and click the point, or say you cannot.\n\
 - ui_type needs a focused text field and types plain text; ui_key takes names such as enter, back, home, volume_up. Never type into a password field.\n\
 - The phone is a person's private device: ask before anything that sends, pays, posts, deletes or installs.";

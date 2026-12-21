@@ -50,6 +50,10 @@ for sig in [SIGTERM, SIGINT, SIGHUP] {
     signalSources.append(src)
 }
 
+// The agent cursor: a second, click-through pointer drawn by this process. Not in dry-run mode, where
+// nothing may appear on screen. NIGHTFOLL_AGENT_CURSOR=0 turns it off (and restores the old input route).
+AgentCursorSetup.start(dryRun: config.dryRun)
+
 let registry = ToolRegistry(config: config)
 Task.detached {  // off the main actor: the main thread must stay free to run the run loop below
     do {

@@ -74,7 +74,8 @@ agent or Terminal during development), not to `nf-exec-mac` itself.
 | `camera_open` | opens Photo Booth (it asks for Camera consent itself) | none |
 | `file_open`, `file_reveal`, `file_search` | NSWorkspace, Spotlight `mdfind` | none (Full Disk Access only for protected folders) |
 | `ui_tree` | AXUIElement, compact text tree with `eN` refs | Accessibility |
-| `ui_click`, `ui_type`, `ui_key`, `ui_scroll` | AXPress when possible (plain clicks only), else CGEvent | Accessibility (post events) |
+| `ui_click`, `ui_move`, `ui_drag`, `ui_scroll` | `input_route`: AXPress when possible (plain clicks), else events posted to the app's process, else HID with the user's pointer restored; a separate agent cursor is drawn (see below) | Accessibility (post events) |
+| `ui_type`, `ui_key` | CGEvent through the HID tap (keys move no pointer) | Accessibility (post events) |
 | `ui_move`, `ui_drag` | CGEvent mouse moved, down, dragged, up through `Gestures.swift` | Accessibility (post events) |
 | `screen_capture` | ScreenCaptureKit, JPEG, scaled to `max_side` | Screen Recording |
 
@@ -102,3 +103,15 @@ agent or Terminal during development), not to `nf-exec-mac` itself.
 - Airplane mode does not exist on macOS; it is emulated and reported as `emulated: true`.
 - Do Not Disturb has no public API, and the private DoNotDisturb XPC service rejects unsigned callers
   (verified: `BSServiceConnectionErrorDomain` code 3). Route: a user Shortcut, else Control Center.
+
+## The agent cursor and input routes
+
+`ui_click`, `ui_move`, `ui_drag` and `ui_scroll` no longer take over the user's pointer. A click-through,
+non-activating overlay (`CursorOverlay.swift`, an NSPanel per display; the process becomes an `.accessory`
+app, so no Dock icon and no focus change) draws a separate NightFoll cursor that glides to the target and shows
+the press. Each result reports `input_route` (`ax`, `pid`, `hid` or `legacy`) and `input_route_reason`.
+Settings come from the environment (the agent sets them from `[cursor]`): `NIGHTFOLL_AGENT_CURSOR`,
+`NIGHTFOLL_CURSOR_MS`, `NIGHTFOLL_CURSOR_IDLE_MS`, `NIGHTFOLL_INPUT_ROUTE` (`auto|ax|pid|hid|legacy`),
+`NIGHTFOLL_CURSOR_CHROMIUM_PID`, `NIGHTFOLL_CURSOR_BACKGROUND_PID`, `NIGHTFOLL_CURSOR_HID_FREEZE`. The overlay is
+never started in dry-run mode or under XCTest. Design, per-app limits and the demo checklist:
+the project notes.

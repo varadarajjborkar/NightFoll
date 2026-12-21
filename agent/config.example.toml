@@ -42,6 +42,19 @@ health_timeout_ms = 3000
 # [executor]
 # snap_px = 4
 
+# The NightFoll cursor (Mac, on by default): a separate accent-coloured pointer with a "NightFoll" label glides to
+# each target and shows the click, while your own pointer stays where it is. Clicks go by an accessibility
+# action first, then by events sent to the app's process, then (apps that ignore those) by the real pointer, which
+# is put back right after. Override with NIGHTFOLL_AGENT_CURSOR=0/1, NIGHTFOLL_CURSOR_MS, NIGHTFOLL_INPUT_ROUTE.
+# agent_cursor = false gives the old behaviour (your pointer moves, nothing is drawn).
+# [cursor]
+# agent_cursor = true
+# glide_ms = 160            # glide time at a long distance, 0 to 400 (added latency per action stays under 250 ms)
+# idle_fade_ms = 2000       # the cursor fades out after this long without an action
+# input_route = "auto"      # auto | ax | pid | hid | legacy
+# chromium_pid = false      # try per-process events for Chrome and Electron apps (needs a live trial)
+# background_pid = false    # per-process events for apps that are not in front
+
 # Single-model mode (model host config "single", only :8081 is up): point the
 # planner at the grounder instead.
 # [planner]
@@ -125,6 +138,10 @@ guard_planner_points = true
 verify = true
 agree = 0.05                 # allowed distance between the two passes, share of the image diagonal
 min_conf = 0.62              # ask below this first-pass confidence (digit probabilities) unless an element confirms; 0 = off
+cascade = true               # resolve an unsure point from the tree, text, context, elimination and a vote before asking
+vote = true                  # the cascade may re-ground on zoomed crops (grounder calls)
+vote_scales = [0.5, 0.33, 0.22]   # crop sizes of the vote, share of each image side
+vote_min = 3                 # fewest agreeing passes that make a vote
 record = false
 record_dir = ""              # empty: ~/nightfoll-data/pointing
 record_max_side = 960

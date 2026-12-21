@@ -52,45 +52,109 @@ protocol EventSink: AnyObject {
 }
 
 final class SystemSink: EventSink {
-    let isReal = true
+    let backend: PointerBackend
+    /// How mouse events are delivered. nil: every event goes through the HID tap, as before the agent cursor.
+    let plan: PointerPlan?
     private let src = CGEventSource(stateID: .hidSystemState)
+    private var lastPoint = CGPoint.zero
+    private var primed = false
+    var isReal: Bool { backend.isReal }
 
-    func pause(ms: Int) { if ms > 0 { usleep(UInt32(ms) * 1000) } }
+    init(backend: PointerBackend = InputSystem.backend, plan: PointerPlan? = nil) {
+        self.backend = backend
+        self.plan = plan
+    }
+
+    func pause(ms: Int) { backend.sleep(ms: ms) }
+
+    /// The CGEvent for `event`, or nil when it cannot be made. Mouse events carry the target window when the
+    /// route is per-process, so the app finds the right window without the pointer being there.
+    func cgEvent(_ event: InputEvent) -> CGEvent? {
+        let e: CGEvent?
+        switch event {
+        case let .mouseMove(p, flags):
+            e = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)
+            e?.flags = flags
+        case let .mouseDown(b, p, flags, state):
+            e = CGEvent(mouseEventSource: src, mouseType: b.downType, mouseCursorPosition: p, mouseButton: b.cg)
+            e?.setIntegerValueField(.mouseEventClickState, value: Int64(state))
+            e?.flags = flags
+        case let .mouseDrag(b, p, flags):
+            e = CGEvent(mouseEventSource: src, mouseType: b.dragType, mouseCursorPosition: p, mouseButton: b.cg)
+            e?.flags = flags
+        case let .mouseUp(b, p, flags, state):
+            e = CGEvent(mouseEventSource: src, mouseType: b.upType, mouseCursorPosition: p, mouseButton: b.cg)
+            e?.setIntegerValueField(.mouseEventClickState, value: Int64(state))
+            e?.flags = flags
+        case let .key(code, down, flags):
+            e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
+            e?.flags = flags
+        case let .scroll(dy, dx):
+            e = CGEvent(scrollWheelEvent2Source: src, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)
+            // A wheel event has no position of its own: a per-process one needs it to find the view.
+            if plan?.route == .pid { e?.location = lastPoint }
+        }
+        if plan?.route == .pid, let w = plan?.windowNumber, e != nil, event.isMouse {
+            e?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w))
+            e?.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w))
+        }
+        return e
+    }
 
     func post(_ event: InputEvent) {
         switch event {
-        case let .mouseMove(p, flags):
-            let e = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)
-            e?.flags = flags
-            e?.post(tap: .cghidEventTap)
-        case let .mouseDown(b, p, flags, state):
-            let e = CGEvent(mouseEventSource: src, mouseType: b.downType, mouseCursorPosition: p, mouseButton: b.cg)
-            e?.setIntegerValueField(.mouseEventClickState, value: Int64(state))
-            e?.flags = flags
-            e?.post(tap: .cghidEventTap)
-        case let .mouseDrag(b, p, flags):
-            let e = CGEvent(mouseEventSource: src, mouseType: b.dragType, mouseCursorPosition: p, mouseButton: b.cg)
-            e?.flags = flags
-            e?.post(tap: .cghidEventTap)
-        case let .mouseUp(b, p, flags, state):
-            let e = CGEvent(mouseEventSource: src, mouseType: b.upType, mouseCursorPosition: p, mouseButton: b.cg)
-            e?.setIntegerValueField(.mouseEventClickState, value: Int64(state))
-            e?.flags = flags
-            e?.post(tap: .cghidEventTap)
-        case let .key(code, down, flags):
-            let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
-            e?.flags = flags
-            e?.post(tap: .cghidEventTap)
-        case let .scroll(dy, dx):
-            CGEvent(scrollWheelEvent2Source: src, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)?.post(tap: .cghidEventTap)
+        case let .mouseMove(p, _), let .mouseDown(_, p, _, _), let .mouseDrag(_, p, _), let .mouseUp(_, p, _, _): lastPoint = p
+        default: break
         }
+        guard let e = cgEvent(event) else { return }
+        if let plan, plan.route == .pid, let pid = plan.pid, event.isMouse {
+            if plan.skylight, !primed, case .mouseDown = event {
+                primed = true
+                postPrimer(pid: pid)
+            }
+            backend.post(e, toPid: pid, skylight: plan.skylight)
+        } else {
+            InputSystem.noteHIDPost(backend.now())
+            backend.postHID(e)
+        }
+    }
+
+    /// Chromium counts a click as user-initiated only after an earlier click reached it: a down and up
+    /// at (-1,-1), outside every window, is dropped by the page but advances that gate.
+    private func postPrimer(pid: pid_t) {
+        let off = CGPoint(x: -1, y: -1)
+        for t in [CGEventType.leftMouseDown, .leftMouseUp] {
+            if let e = CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: off, mouseButton: .left) {
+                e.setIntegerValueField(.mouseEventClickState, value: 1)
+                backend.post(e, toPid: pid, skylight: true)
+            }
+        }
+        backend.sleep(ms: 8)
+    }
+}
+
+extension InputEvent {
+    var isMouse: Bool {
+        if case .key = self { return false }
+        return true
     }
 }
 
 /// Process-wide input state: the active sink and every session that may still hold something down.
 public enum InputSystem {
+    /// The backend that posts and reads the real pointer; tests replace it with a mock.
+    nonisolated(unsafe) static var backend: PointerBackend = SystemBackend()
     nonisolated(unsafe) static var sink: EventSink = SystemSink()
     private static let lock = NSLock()
+    nonisolated(unsafe) private static var lastHIDPostAt: Double?
+
+    static func noteHIDPost(_ t: Double?) { lock.lock(); lastHIDPostAt = t; lock.unlock() }
+
+    /// Seconds since this process last posted an HID event, if it has.
+    static func secondsSinceOwnHIDPost() -> Double? {
+        lock.lock(); defer { lock.unlock() }
+        return lastHIDPostAt.map { backend.now() - $0 }
+    }
     nonisolated(unsafe) private static var active: [ObjectIdentifier: InputSession] = [:]
 
     /// Throws unless real events may be posted (Accessibility) or the sink is a test double.
@@ -108,6 +172,10 @@ public enum InputSystem {
 
     /// Runs `body` with a session and releases anything still held when it ends, however it ends.
     static func withSession<T>(_ body: (InputSession) throws -> T) rethrows -> T {
+        try withSession(sink: sink, body)
+    }
+
+    static func withSession<T>(sink: EventSink, _ body: (InputSession) throws -> T) rethrows -> T {
         let s = InputSession(sink: sink)
         lock.lock(); active[ObjectIdentifier(s)] = s; lock.unlock()
         defer {
@@ -115,6 +183,32 @@ public enum InputSystem {
             lock.lock(); active[ObjectIdentifier(s)] = nil; lock.unlock()
         }
         return try body(s)
+    }
+
+    /// Runs a pointer gesture the way the route plan says and returns what happened. The agent cursor glides
+    /// to `firstPoint` before the first event and mirrors the gesture. With a test sink installed the events
+    /// go to it unchanged (the plan is only reported).
+    static func withPointerSession(firstPoint: CGPoint, long: Bool = false, _ body: (InputSession) -> Void) -> RouteReport {
+        let cursor = AgentCursor.shared
+        let cfg = cursor.config
+        let testDouble = !(sink is SystemSink)
+        // A test sink never looks at the real window list unless the test installs a probe.
+        let probe: PointerTargetWindow? = (testDouble && WindowProbe.override == nil) ? nil : WindowProbe.window(at: firstPoint)
+        let plan = cfg.effectiveRoute == .legacy ? PointerPlan.legacy : RoutePolicy.decide(config: cfg, target: probe)
+        cursor.approach(firstPoint)
+        let base: EventSink = testDouble ? sink : SystemSink(backend: backend, plan: plan)
+        let wrapped: EventSink = cfg.enabled ? CursorSink(base: base, renderer: cursor.renderer, idleMs: cfg.idleFadeMs) : base
+        var report = RouteReport(route: plan.route, reason: plan.reason, app: plan.app)
+        func run() { withSession(sink: wrapped, body) }
+        if plan.route == .hid, !testDouble {
+            let (_, r) = HIDRestore.run(backend: backend, sinceOurPost: { secondsSinceOwnHIDPost() }, freeze: cfg.hidFreeze && long, run)
+            report.restored = r.restoredTo
+            report.waitedMs = r.waitedMs
+            report.userStillMoving = r.userStillMoving
+        } else {
+            run()
+        }
+        return report
     }
 
     /// Called from the SIGTERM and SIGINT handlers so a stopped executor leaves nothing pressed.

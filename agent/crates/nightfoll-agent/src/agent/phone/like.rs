@@ -90,9 +90,18 @@ pub(crate) enum Before {
     Liked,
     /// Nothing on the icon square looks like an icon.
     NoIcon,
+    /// A white heart filling the square (YouTube Shorts fills the liked heart with white, not
+    /// red): probably liked, but a bright picture behind an outline looks the same, so a like is
+    /// not tapped over it and an unlike is tapped only because the second look must confirm it.
+    LikelyLiked,
     /// An icon whose state the pixels do not settle.
     Unknown,
 }
+
+/// White share of the square above which an icon with no red in it reads as a filled white
+/// heart. Real Short, 1080 px wide, square 108 px: the outline heart read 0.07, the filled one
+/// 0.30.
+const FILLED_WHITE: f64 = 0.20;
 
 /// Classify the square before the tap.
 pub(crate) fn before(ink: Ink) -> Before {
@@ -100,6 +109,8 @@ pub(crate) fn before(ink: Ink) -> Before {
         Before::Liked
     } else if ink.white < 0.005 && ink.red < 0.005 {
         Before::NoIcon
+    } else if ink.white >= FILLED_WHITE && ink.red < 0.02 {
+        Before::LikelyLiked
     } else {
         Before::Unknown
     }
@@ -146,19 +157,31 @@ pub(crate) fn after(
     want_on: bool,
     min_change: f64,
 ) -> After {
-    if let Some((ca, cb)) = control {
-        let moved = (cb.red - ca.red).abs().max((cb.white - ca.white).abs());
-        if moved >= min_change * 0.5 {
-            return After::Unreadable;
-        }
-    }
     let dr = b.red - a.red;
     let dw = b.white - a.white;
     let no_red = a.red < 0.02 && b.red < 0.02;
-    let on =
-        (dr >= min_change && b.red >= FILLED_RED) || (dw >= min_change * WHITE_FACTOR && no_red);
-    let off =
-        (dr <= -min_change && a.red >= FILLED_RED) || (dw <= -min_change * WHITE_FACTOR && no_red);
+    let red_on = dr >= min_change && b.red >= FILLED_RED;
+    let red_off = dr <= -min_change && a.red >= FILLED_RED;
+    let white_on = dw >= min_change * WHITE_FACTOR && no_red;
+    let white_off = dw <= -min_change * WHITE_FACTOR && no_red;
+    let (on, off) = (red_on || white_on, red_off || white_off);
+    // The reading is judged on the icon square. The control square (plain video away from the
+    // buttons) only voids it when the background moved in the very channel the icon's change
+    // rests on, and by at least half as much: a cut to a red scene fills the control with red
+    // too, but a video that keeps moving (as every real Short does) leaves a red heart a heart.
+    // Real phone, 2026-12-21: a like that did register was voided because the background moved.
+    if let Some((ca, cb)) = control {
+        let (moved, icon) = if red_on || red_off {
+            ((cb.red - ca.red).abs(), dr.abs())
+        } else if white_on || white_off {
+            ((cb.white - ca.white).abs(), dw.abs())
+        } else {
+            (0.0, 0.0)
+        };
+        if icon > 0.0 && moved >= icon * 0.5 {
+            return After::Unreadable;
+        }
+    }
     match (want_on, on, off) {
         (true, true, _) | (false, _, true) => After::Confirmed,
         (true, false, true) | (false, true, false) => After::Opposite,
@@ -212,6 +235,9 @@ mod tests {
         assert_eq!(before(f.ink(300.0, 400.0, 40)), Before::Liked);
         let w = frame_with(300, 400, 14, [250, 250, 250], false);
         assert_eq!(before(w.ink(300.0, 400.0, 40)), Before::Unknown);
+        // the filled white heart of a real Short (0.30 of the square) is "likely liked"
+        assert_eq!(before(ink(0.0, 0.30)), Before::LikelyLiked);
+        assert_eq!(before(ink(0.0, 0.07)), Before::Unknown);
     }
 
     const MIN: f64 = 0.08;
@@ -261,13 +287,31 @@ mod tests {
     }
 
     #[test]
-    fn a_background_that_changes_as_much_voids_the_reading() {
+    fn a_background_that_changes_as_much_in_the_same_channel_voids_the_reading() {
         let (off, on) = (ink(0.0, 0.10), ink(0.30, 0.02));
         let still = Some((ink(0.0, 0.20), ink(0.0, 0.21)));
-        let cut = Some((ink(0.0, 0.20), ink(0.0, 0.60)));
+        // a cut to a red scene fills the control with red too
+        let red_cut = Some((ink(0.0, 0.20), ink(0.25, 0.20)));
         assert_eq!(after(off, on, still, true, MIN), After::Confirmed);
-        assert_eq!(after(off, on, cut, true, MIN), After::Unreadable);
-        assert_eq!(after(on, off, cut, false, MIN), After::Unreadable);
+        assert_eq!(after(off, on, red_cut, true, MIN), After::Unreadable);
+        assert_eq!(after(on, off, red_cut, false, MIN), After::Unreadable);
+        // a white fill is voided by a control that went white as well
+        let (outline, filled) = (ink(0.0, 0.08), ink(0.0, 0.40));
+        let white_cut = Some((ink(0.0, 0.20), ink(0.0, 0.60)));
+        assert_eq!(
+            after(outline, filled, white_cut, true, MIN),
+            After::Unreadable
+        );
+    }
+
+    #[test]
+    fn a_moving_video_does_not_void_a_heart_that_turned_red() {
+        // real Short: the whole picture moves (control square white 0.2 to 0.9) while the heart
+        // goes from an outline to a red fill
+        let (off, on) = (ink(0.0, 0.14), ink(0.80, 0.14));
+        let moving = Some((ink(0.0, 0.20), ink(0.01, 0.90)));
+        assert_eq!(after(off, on, moving, true, MIN), After::Confirmed);
+        assert_eq!(after(on, off, moving, false, MIN), After::Confirmed);
     }
 
     #[test]

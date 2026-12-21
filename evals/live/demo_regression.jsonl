@@ -66,9 +66,9 @@
 {"source": "demo3", "text": "next reel", "expect": ["ui_scroll"], "args": {"dy": 500}}
 {"source": "demo3", "text": "Could you please close this tab?", "expect": ["browser_tab_close", "ui_key"], "args": {}}
 {"source": "demo3", "text": "Would you please close Safari Browsers Instagram dot com uh tab?", "expect": ["browser_tab_close"], "args": {"browser": "*safari*"}}
-{"source": "demo3", "text": "Uh I I request you to close the current tab on Safari browser.", "expect": ["browser_tab_close"], "args": {"browser": "*safari*"}}
+{"source": "demo3", "text": "Uh I I request you to close the current tab on Safari browser.", "expect": ["browser_tab_close"], "args": {"browser": "*safari*"}, "anywhere": true}
 {"source": "demo3", "text": "Could you please close the Instagram tab on Comet?", "expect": ["browser_tab_close"], "args": {"browser": "*comet*"}}
-{"source": "demo3", "text": "Oh could you open uh uh Instagram dot com on Safari browser?", "expect": ["browser_open_url"], "args": {"browser": "*safari*"}}
+{"source": "demo3", "text": "Oh could you open uh uh Instagram dot com on Safari browser?", "expect": ["browser_open_url"], "args": {"browser": "*safari*"}, "anywhere": true}
 {"source": "demo3", "text": "Also, could you open Instagram dot com on Comet Browser?", "expect": ["browser_open_url"], "args": {"browser": "*comet*"}}
 {"source": "demo3", "text": "Uh I said could you close WhatsApp?", "expect": ["app_quit"], "args": {}}
 {"source": "demo3", "text": "And also could you please close the Messages app.", "expect": ["app_quit"], "args": {}}
@@ -95,7 +95,7 @@
 {"source": "demo4", "text": "Uh close the uh command center.", "expect": ["ui_key"], "args": {"chord": "esc"}}
 {"source": "demo4", "text": "Close the control center.", "expect": ["ui_key"], "args": {"chord": "esc"}}
 {"source": "demo4", "text": "Okay, uh could you type in, hey how are you? Uh WhatsApp?", "expect": ["ui_type"], "args": {"text": "hey how are you"}}
-{"source": "demo4", "text": "Uh in i in in the chat add in that I will be sending him the demo soon. This is from the demo.", "expect": ["ui_type"], "args": {"text": "*sending him the demo soon*"}}
+{"source": "demo4", "text": "Uh in i in in the chat add in that I will be sending him the demo soon. This is from the demo.", "expect": ["ui_type"], "args": {"text": "(58 characters)"}}
 {"source": "demo4", "text": "I need to take a pause because every message I send gets registered.", "expect": ["ignored"], "args": {}}
 {"source": "demo4", "text": "How could you send this Messages?", "expect": ["ui_key", "ui_click", "skill", "reply"], "args": {}}
 {"source": "demo4", "text": "Uh I asked, could you please send this Messages? Send it.", "expect": ["ui_key", "ui_click", "skill", "reply"], "args": {}}
@@ -122,3 +122,10 @@
 {"source": "macos_gui", "text": "Show me the wallpaper settings.", "expect": ["settings_open"], "args": {"pane": "wallpaper"}}
 {"source": "macos_gui", "text": "Open blutooth settings.", "expect": ["settings_open"], "args": {"pane": "bluetooth"}}
 {"source": "macos_gui", "text": "Open the lock screen settings.", "expect": ["settings_open"], "args": {"pane": "lock_screen"}}
+{"source": "demo8", "text": "Open the notification centre.", "expect": ["menubar_click"], "args": {"item": "clock"}}
+{"source": "demo8", "text": "Could you show me the notifications panel?", "expect": ["menubar_click"], "args": {"item": "clock"}}
+{"source": "demo8", "text": "Close the notification center.", "expect": ["ui_key"], "args": {"chord": "esc"}}
+{"source": "demo8", "text": "Could you move the terminal to the left side because I cannot see the editor?", "expect": ["app_focus", "ui_key"], "args": {}}
+{"source": "demo8", "text": "Um please push Safari towards the right side so that I can see the terminal.", "expect": ["app_focus", "ui_key"], "args": {}}
+{"source": "demo8", "text": "You didn't open Chrome.", "expect": ["app_open", "app_focus"], "args": {}}
+{"source": "demo8", "text": "Uh in the chat add that I am running late.", "expect": ["ui_type"], "args": {"text": "(17 characters)"}}

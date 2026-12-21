@@ -37,15 +37,28 @@ final class ScreenSampler: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         cfg.showsCursor = false
         cfg.capturesAudio = false
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
-        let s = SCStream(filter: SCContentFilter(display: d, excludingWindows: []), configuration: cfg, delegate: self)
+        // The agent cursor overlay is not part of what the user sees change: leave our own windows out.
+        let s = SCStream(filter: OverlayCapture.filter(display: d, content: content), configuration: cfg, delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await s.startCapture()
         stream = s
+        overlayObserver = NotificationCenter.default.addObserver(forName: .nfOverlayWindowsChanged, object: nil, queue: nil) { [weak self] _ in
+            Task { await self?.refreshExclusions(display: d) }
+        }
+    }
+
+    private var overlayObserver: NSObjectProtocol?
+
+    /// The overlay windows were created or rebuilt: exclude the new ones from the stream too.
+    private func refreshExclusions(display d: SCDisplay) async {
+        guard let s = stream, let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return }
+        try? await s.updateContentFilter(OverlayCapture.filter(display: d, content: content))
     }
 
     func stop() async {
         let s = stream
         stream = nil
+        if let o = overlayObserver { NotificationCenter.default.removeObserver(o); overlayObserver = nil }
         try? await s?.stopCapture()
         lock.withLock { latestFrame = nil }
     }

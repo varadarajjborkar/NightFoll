@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 mod android_surfaces;
+mod cursor;
 mod devices;
+pub use cursor::CursorConfig;
 pub use devices::{DevicesConfig, PhoneConfig};
 
 /// Failure while loading or validating the configuration.
@@ -746,6 +748,19 @@ pub struct PointerConfig {
     /// with `agree`, by split halves; see `docs/design/pointer-precision.md`. Recalibrate from
     /// the records when the served model changes.
     pub min_conf: f32,
+    /// Resolve a point that fails the checks above from what the machine holds (accessibility
+    /// elements, on-screen text, the conversation, elimination, a vote of zoomed passes) before
+    /// asking the user; the question that remains names the candidates. Off: ask at once.
+    /// `docs/design/pointer-precision.md` section 2b.
+    pub cascade: bool,
+    /// Allow the cascade's model step: zoomed re-grounding passes at several scales whose
+    /// majority resolves the point. Costs `len(vote_scales)` grounder calls per candidate point
+    /// (about 2 s each on the laptop host), only on points the cheaper steps did not resolve.
+    pub vote: bool,
+    /// Crop sizes of the vote passes, as fractions of each image side.
+    pub vote_scales: Vec<f32>,
+    /// Fewest agreeing passes (the first and second pass count) that make a vote.
+    pub vote_min: u32,
     /// Save one debug record per grounded click under `record_dir` (screenshot, target text,
     /// candidates, chosen point). Off by default; the demo launcher turns it on.
     pub record: bool,
@@ -762,6 +777,10 @@ impl Default for PointerConfig {
             verify: true,
             agree: 0.05,
             min_conf: 0.62,
+            cascade: true,
+            vote: true,
+            vote_scales: vec![0.5, 0.33, 0.22],
+            vote_min: 3,
             record: false,
             record_dir: String::new(),
             record_max_side: 960,
@@ -1217,6 +1236,8 @@ pub struct Config {
     pub grounder: GrounderConfig,
     /// Platform executor.
     pub executor: ExecutorConfig,
+    /// The separate NightFoll cursor on the Mac and how coordinate input reaches apps.
+    pub cursor: CursorConfig,
     /// Global hotkey.
     pub hotkey: HotkeyConfig,
     /// Safety policy.
@@ -1384,6 +1405,7 @@ impl Config {
                 }
             }
         }
+        self.cursor.apply_env(&get);
         if let Some(v) = get("NIGHTFOLL_EXECUTOR") {
             self.executor.path = v;
         }
@@ -1522,6 +1544,7 @@ impl Config {
         if !(0.0..=64.0).contains(&self.executor.snap_px) {
             errs.push("executor.snap_px must be within 0..=64 (0 is off)".into());
         }
+        errs.extend(self.cursor.problems());
         if self.executor.max_restarts > 10 {
             errs.push("executor.max_restarts must be at most 10".into());
         }

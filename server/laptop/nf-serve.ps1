@@ -1,7 +1,7 @@
 # NightFoll model host on the RTX 4060 laptop: starts, stops and reports llama-server instances.
 #   nf-serve.ps1 -Action start -Config single   Holo-3.1-4B only, port 8081 (planner and grounder roles)
 #   nf-serve.ps1 -Action start -Config dual      Qwen3.5-4B planner on 8080 + Holo-3.1-4B grounder on 8081
-#   nf-serve.ps1 -Action start -Config trained   fine-tuned: Poodle-4B + planner LoRA W on 8080, Holo + grounder LoRA v2 on 8081
+#   nf-serve.ps1 -Action start -Config trained   fine-tuned: Poodle-4B + planner LoRA ($PlannerLora) on 8080, Holo + grounder LoRA v2 on 8081
 #   nf-serve.ps1 -Action stop | status
 # Everything lives under C:\nightfoll (llama, models, logs, run). Settings can be overridden with a
 # C:\nightfoll\serve.local.ps1 that sets variables such as $CtxHolo, $CtxQwen, $ImageMaxTokens.
@@ -29,7 +29,8 @@ $MinFreeVramFrac = 0.15
 $MinFreeRamGB = 1.8        # available RAM (includes reclaimable cache) required at start; steady working set is 1.3 to 1.8 GB, see BENCHMARKS.md
 $RamWaitSec = 600          # at logon other jobs may hold RAM: wait this long for it before giving up
 $Threads = 6               # CPU threads; the GPU does the work, keep cores free for other jobs
-$PlannerLoraAlt = $null    # optional second planner LoRA (config trained): loaded at scale 0, W stays active; switch with POST /lora-adapters
+$PlannerLora = "V3-plan-lora-f16.gguf"       # active planner LoRA (config trained); v3 since 2026-12-21
+$PlannerLoraAlt = "W-plan03-lora-f16.gguf"   # optional second planner LoRA, loaded at scale 0 for rollback; switch with POST /lora-adapters
 if (Test-Path "$Root\serve.local.ps1") { . "$Root\serve.local.ps1" }
 
 function Get-Gpu {
@@ -129,10 +130,10 @@ switch ($Action) {
     } elseif ($Config -eq "trained") {
       $alt = $null
       if ($PlannerLoraAlt -and (Test-Path "$Models\$PlannerLoraAlt")) { $alt = $PlannerLoraAlt }
-      Start-One "poodle" 8080 "Underdog-Poodle-4B.i1-Q4_K_M.gguf" $null $CtxPoodle $noThink "W-plan03-lora-f16.gguf" $alt
+      Start-One "poodle" 8080 "Underdog-Poodle-4B.i1-Q4_K_M.gguf" $null $CtxPoodle $noThink $PlannerLora $alt
       if (-not (Wait-Healthy 8080)) { throw "poodle did not become healthy, see $Logs\poodle.err.log" }
       if ($alt) {
-        # both adapters start unapplied: make W (id 0) active and the alternative (id 1) idle
+        # both adapters start unapplied: make the active one (id 0) active and the alternative (id 1) idle
         Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8080/lora-adapters" -ContentType "application/json" `
           -Body '[{"id":0,"scale":1.0},{"id":1,"scale":0.0}]' | Out-Null
       }

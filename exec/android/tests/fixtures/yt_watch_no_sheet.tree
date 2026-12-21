@@ -1,0 +1,11 @@
+e1 Button "Pause video" @473,1035,135,135
+e2 Button "Next Video" @473,1170,135,135
+e3 Button "Navigate up" @0,66,158,135
+e4 Button "Ask" @686,77,114,113
+e5 Button "Search" @821,77,114,113
+e6 Button "More actions" @956,77,114,113
+e7 Button "Home" @0,2138,270,135
+e8 Button "Shorts" @270,2138,270,135 [selected]
+e9 Button "Create" @540,2138,270,135
+e10 Button "You" @810,2138,270,135
+e11 Slider "0 minutes 10 seconds of 1 minute 6 seconds" @0,2069,1080,135

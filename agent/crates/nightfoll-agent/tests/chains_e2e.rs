@@ -96,6 +96,35 @@ async fn a_remark_produces_no_action() {
 }
 
 #[tokio::test]
+async fn a_correction_that_names_what_should_have_happened_is_planned() {
+    let mock = browser();
+    let a = agent(mock.clone(), |_| {}).await;
+    for said in [
+        "Uh I just wanted uh Reddit, not subreddit Reddit. Mm-hmm.",
+        "You didn't search Reddit on Chrome.",
+        "It requires a double click.",
+    ] {
+        let r = say(&a, said).await;
+        assert_ne!(r.route, Route::Ignored, "{said}: {}", r.render());
+    }
+}
+
+#[tokio::test]
+async fn a_complaint_that_names_nothing_is_still_ignored() {
+    let mock = browser();
+    let a = agent(mock.clone(), |_| {}).await;
+    for said in [
+        "you did that wrong",
+        "that is not what I meant",
+        "you never listen",
+    ] {
+        let r = say(&a, said).await;
+        assert_eq!(r.route, Route::Ignored, "{said}: {}", r.render());
+    }
+    assert!(acted(&mock).is_empty(), "{:?}", acted(&mock));
+}
+
+#[tokio::test]
 async fn the_gate_can_be_turned_off() {
     let mock = browser();
     let a = agent(mock.clone(), |c| c.chains.gate = false).await;

@@ -590,7 +590,9 @@ async fn two_passes_that_disagree_ask_instead_of_clicking() {
     assert_eq!(r.route, Route::Reply, "{}", r.render());
     assert!(r.message.contains("Docs link"), "{}", r.message);
     assert!(clicks(&m).is_empty());
-    assert_eq!(g.requests().len(), 2);
+    // two passes, then the vote: three crops around the first point (the second pass is the
+    // half-size one) and three around the second, none of which agree on a majority
+    assert_eq!(g.requests().len(), 2 + 2 + 3);
 }
 
 #[tokio::test]
@@ -613,7 +615,9 @@ async fn a_point_outside_the_capture_is_never_clicked() {
     point_grounder(&g, 1400, 250);
     plan(&p, "ui_click", json!({"ref": "screen:the Docs link"}));
     let m = mock(true, PLAIN_TREE);
-    let a = agent_cfg(m.clone(), &p, &g, |_| {}).await;
+    // The parser clamps a reply to the frame, so the edge answer agrees with itself on every
+    // crop; the check under test is the two-pass rule, with the cascade out of the way.
+    let a = agent_cfg(m.clone(), &p, &g, |c| c.pointer.cascade = false).await;
     let r = say(&a, "click the Docs link").await;
     assert_eq!(r.route, Route::Reply, "{}", r.render());
     assert!(clicks(&m).is_empty());
@@ -691,8 +695,9 @@ async fn a_point_the_grounder_was_unsure_of_is_a_question_before_the_second_pass
     assert_eq!(r.route, Route::Reply, "{}", r.render());
     assert!(r.message.contains("Docs link"), "{}", r.message);
     assert!(clicks(&m).is_empty());
-    // The second pass is not spent on a point that is already refused.
-    assert_eq!(g.requests().len(), 1);
+    // The second pass is not spent on a point that is already refused; the cascade re-grounds
+    // on three crops instead, and a grounder with no answer on them is no vote.
+    assert_eq!(g.requests().len(), 1 + 3);
     assert_eq!(g.requests()[0]["logprobs"], true);
 }
 

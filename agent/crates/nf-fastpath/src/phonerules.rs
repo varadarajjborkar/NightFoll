@@ -90,6 +90,14 @@ struct Re {
     scroll: Regex,
     like: Regex,
     open: Regex,
+    again_tail: Regex,
+    repeat: Regex,
+    opener: Regex,
+    comma: Regex,
+    closer: Regex,
+    count_after: Regex,
+    count_before: Regex,
+    count_noun: Regex,
 }
 
 fn re() -> &'static Re {
@@ -139,7 +147,27 @@ fn re() -> &'static Re {
             swipe: c(r"^swipe (up|down|left|right)$"),
             scroll: c(r"^scroll (up|down)(?: a bit| a little| some)?$"),
             like: c(
-                r"^(like|unlike|love|heart)(?: this| the| that| it| my)?(?: short| reel| video| post| photo| pic| picture| clip| one| it)*$|^(?:give|leave) (?:it|this|that) a like$|^(?:hit|tap|press|click|smash) (?:the )?like(?: button)?(?: on (?:this|the) (?:short|reel|video|post))?$",
+                r"^(like|unlike|love|heart)(?: this| the| that| it| my)?(?: short| reel| video| post| photo| pic| picture| clip| one| it)*$|^(?:give|leave) (?:it|this|that) a like$|^(?:hit|tap|press|click|smash|push) (?:on )?(?:the )?like(?: button)?(?: on (?:this|the) (?:short|reel|video|post))?(?: again| once more)?$",
+            ),
+            comma: c(r"\s*[,;]\s*"),
+            opener: c(
+                r"^(?:(?:its|it is|okay|ok|alright|all right|fine|no wait|wait|never mind that|never mind|uh+|um+|er|erm|so|basically|actually|now|this time|this once|please|could you|can you|would you|will you|hey|yeah|yes|just|well|and|then|anyway|anyways|k|go ahead and|first|firstly|secondly|thirdly|finally|lastly|afterwards|after that|and then) )+",
+            ),
+            closer: c(r"(?: (?:please|for me|yeah|thanks|thank you|now|right now))+$"),
+            count_after: c(
+                r"^(scroll|swipe)(?: (up|down|left|right))? (?:(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten) times?|(once|twice|thrice|a couple of times))(?: (up|down|left|right))?$",
+            ),
+            count_before: c(
+                r"^(?:(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten) times?|(once|twice|thrice|a couple of times)) (scroll|swipe)(?: (up|down|left|right))$",
+            ),
+            count_noun: c(
+                r"^(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|a couple of) (scroll|swipe)s? (up|down|left|right)$",
+            ),
+            again_tail: c(
+                r"^(.+?) (?:again|once more|one more time|one more|more|a bit more|a little more)(?: please)?$",
+            ),
+            repeat: c(
+                r"^(?:(?:please|ok|okay|so|and) )*(?:do (?:it|that|this) )?(?:again|once more|one more(?: time)?|more|another one|same again|repeat(?: that| it| the last one)?|do it again|do that again)(?: please)?$",
             ),
             open: c(
                 r"^(open|launch|start|run|bring up|switch to|go to|fire up) (?:the )?([a-z0-9][a-z0-9 .+&#]{0,34}?)(?: app| application)?$",
@@ -155,9 +183,9 @@ fn re() -> &'static Re {
 /// `None` for the target when the text names no device (the configured default applies) and the
 /// text unchanged. A bare "phone" or "open the phone app" names no device.
 pub fn split_device(text: &str) -> (Option<DeviceTarget>, String) {
-    static R: OnceLock<(Regex, Regex, Regex)> = OnceLock::new();
-    let (pre, tell, post) = R.get_or_init(|| {
-        let dev = r"(?:phone|android|mobile|cell|cellphone|mac|macbook|laptop|computer|pc)";
+    static R: OnceLock<(Regex, Regex, Regex, Regex, Regex)> = OnceLock::new();
+    let (pre, tell, post, fuzzy, correction) = R.get_or_init(|| {
+        let dev = r"(?:phones?|android|mobile|cell|cellphone|mac|macbook|laptop|computer|pc)";
         (
             Regex::new(&format!(
                 r"(?i)^\s*(?:(?:please|hey|ok|okay)[ ,]+)*(?:(?:on|in|from|using|with) (?:my |the |our )?({dev})(?: device)?[ ,:;-]+|(?:my )?({dev})\s*[,:;-]+\s*)(.+)$"
@@ -171,17 +199,70 @@ pub fn split_device(text: &str) -> (Option<DeviceTarget>, String) {
                 r"(?i)^(.+?)[ ,]+(?:on|in|from|using|with) (?:my |the |our )?({dev})(?: device)?(?: (?:please|now|for me))?\s*[.!?]*$"
             ))
             .expect("device suffix"),
+            // What a speech recogniser hears for "on my phone": "all my phones scroll up", "oh my
+            // phone", "own the phone". Only with "my" or "the" and only for the phone.
+            Regex::new(
+                r"(?i)^\s*(?:(?:please|hey|ok|okay|no|nope)[ ,]+)*(?:all|oh|own|owned|un|and|a) (?:my|the|our) (?:cell ?)?phones?[ ,:;-]+(.+)$",
+            )
+            .expect("device fuzzy"),
+            // "I asked you on my phone, scroll up", "no, I said on my phone scroll up": the
+            // marker after a correction opener.
+            Regex::new(
+                r"(?i)^\s*(?:(?:no|nope|wait|sorry|actually|hey|ok|okay|please)[ ,.]+)*(?:(?:i|we) (?:just )?(?:asked|said|told|meant|wanted|want|was saying|was asking)(?: you)?(?: to)?|(?:i was )?(?:asking|saying)|(?:i )?(?:meant|mean))[ ,:;-]+(?:to )?(?:do (?:it|that|this) )?(.+)$",
+            )
+            .expect("device correction"),
         )
     });
     let target = |w: &str| {
         DeviceTarget::parse(
             &w.to_lowercase()
+                .replace("phones", "phone")
                 .replace("macbook", "mac")
                 .replace("cellphone", "phone")
                 .replace("cell", "phone"),
         )
     };
     let text = text.trim();
+    // a correction names the device inside it ("I asked you on my phone, X")
+    if let Some(c) = correction.captures(text) {
+        if let (Some(t), rest) = split_device(c[1].trim()) {
+            if !rest.is_empty() {
+                return (Some(t), rest);
+            }
+        }
+    }
+    if let Some(c) = fuzzy.captures(text) {
+        let rest = c[1].trim();
+        let first = rest.split_whitespace().next().unwrap_or("").to_lowercase();
+        // "all my phones are dead" is a remark, not a request
+        let aux = matches!(
+            first.as_str(),
+            "is" | "are"
+                | "was"
+                | "were"
+                | "has"
+                | "have"
+                | "had"
+                | "does"
+                | "did"
+                | "will"
+                | "would"
+                | "can"
+                | "could"
+                | "should"
+                | "isnt"
+                | "arent"
+                | "wont"
+                | "to"
+                | "of"
+                | "and"
+                | "the"
+                | "a"
+        );
+        if !aux && !rest.is_empty() {
+            return (Some(DeviceTarget::Phone), rest.to_string());
+        }
+    }
     if let Some(c) = pre.captures(text) {
         let w = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
         if let Some(t) = target(w) {
@@ -268,6 +349,26 @@ const NOT_APPS: &[&str] = &[
     "post",
     "message",
     "messages from",
+    // things on the screen, not apps: the name path of the agent taps them
+    "chat",
+    "chats",
+    "conversation",
+    "thread",
+    "comment",
+    "comments",
+    "search",
+    "bar",
+    "box",
+    "button",
+    "tab",
+    "icon",
+    "field",
+    "profile",
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
 ];
 
 fn name_is_app_like(name: &str) -> bool {
@@ -279,6 +380,55 @@ fn name_is_app_like(name: &str) -> bool {
         return false;
     }
     !words.iter().any(|w| NOT_APPS.contains(w)) && !NOT_APPS.contains(&name)
+}
+
+/// A request without the words around it: "its okay uh unlike the video" becomes "unlike the
+/// video"; "scroll down please" becomes "scroll down". The input is already normalised and
+/// lower case.
+/// The longest request the rules look at, and the most commands one request may hold.
+const MAX_RAMBLE_CHARS: usize = 400;
+const MAX_PARTS: usize = 8;
+const MAX_RAMBLE_STEPS: usize = 30;
+
+/// A part with nothing to do in it: "uh", "okay so", "alright".
+fn is_filler_part(p: &str) -> bool {
+    re().opener.replace(p.trim(), "").trim().is_empty()
+        || matches!(
+            p.trim(),
+            "uh" | "um" | "erm" | "hmm" | "okay" | "ok" | "so" | "well" | "now" | "yeah" | "right"
+        )
+}
+
+fn strip(p: &str) -> String {
+    let p = p.trim().trim_end_matches('.').trim();
+    let r = re();
+    let q = r.opener.replace(p, "");
+    let q = r.closer.replace(q.trim(), "");
+    let q = q.trim();
+    if q.is_empty() {
+        p.to_string()
+    } else {
+        q.to_string()
+    }
+}
+
+fn count_of(w: &str) -> Option<u32> {
+    Some(match w {
+        "once" => 1,
+        "twice" | "a couple of times" | "a couple of" => 2,
+        "thrice" => 3,
+        "one" => 1,
+        "two" => 2,
+        "three" => 3,
+        "four" => 4,
+        "five" => 5,
+        "six" => 6,
+        "seven" => 7,
+        "eight" => 8,
+        "nine" => 9,
+        "ten" => 10,
+        d => d.parse().ok().filter(|n| *n >= 1)?,
+    })
 }
 
 fn call(name: &str, args: serde_json::Value) -> PhoneStep {
@@ -310,32 +460,50 @@ impl PhoneRules {
         if plain.is_empty() {
             return PhoneDecision::Defer(DeferReason::Empty);
         }
-        if text.chars().count() > 160 {
+        if text.chars().count() > MAX_RAMBLE_CHARS {
             return PhoneDecision::Defer(DeferReason::NoMatch);
         }
         if let Some((s, r)) = self.clause(&plain, front) {
             return PhoneDecision::Match {
-                steps: vec![s],
+                steps: s,
                 rules: vec![r],
             };
         }
-        let parts = split_compound(&plain);
+        // A long ramble of several commands: commas and sequence words ("first", "finally",
+        // "after that") separate them like "and" does, and a part that is only filler is dropped.
+        // (`normalize` drops commas, so they are turned into "and" before it runs)
+        let spoken = normalize(&re().comma.replace_all(text, " and ")).to_lowercase();
+        let parts: Vec<String> = split_compound(&spoken)
+            .into_iter()
+            .filter(|p| !is_filler_part(p))
+            .collect();
         if parts.len() < 2 {
             return PhoneDecision::Defer(DeferReason::NoMatch);
         }
-        if parts.len() > 4 {
+        if parts.len() > MAX_PARTS {
             return PhoneDecision::Defer(DeferReason::CompoundPartial);
         }
         let mut steps = Vec::new();
         let mut rules = Vec::new();
+        // "scroll three times down and four times up": a clause with no verb takes the last one
+        let mut verb: Option<&str> = None;
         for p in &parts {
-            match self.clause(p, front) {
+            let hit = self
+                .clause(p, front)
+                .or_else(|| verb.and_then(|v| self.clause(&format!("{v} {}", strip(p)), front)));
+            if let Some(w @ ("scroll" | "swipe")) = p.split_whitespace().next() {
+                verb = Some(w);
+            }
+            match hit {
                 Some((s, r)) => {
-                    steps.push(s);
+                    steps.extend(s);
                     rules.push(r);
                 }
                 None => return PhoneDecision::Defer(DeferReason::CompoundPartial),
             }
+        }
+        if steps.len() > MAX_RAMBLE_STEPS {
+            return PhoneDecision::Defer(DeferReason::CompoundPartial);
         }
         PhoneDecision::Match { steps, rules }
     }
@@ -354,7 +522,71 @@ impl PhoneRules {
         Some(if up { n } else { -n })
     }
 
-    fn clause(&self, p: &str, front: Option<&str>) -> Option<(PhoneStep, &'static str)> {
+    /// "scroll down again", "volume up once more", "next short one more time": the rule with the
+    /// trailing repeat word dropped. Never for a like (a repeated like is not a repeat).
+    fn clause(&self, p: &str, front: Option<&str>) -> Option<(Vec<PhoneStep>, &'static str)> {
+        let p = strip(p);
+        let p = p.as_str();
+        if let Some(hit) = self.counted(p) {
+            return Some(hit);
+        }
+        if let Some((s, r)) = self.clause_once(p, front) {
+            return Some((vec![s], r));
+        }
+        // "scroll down again", "like it once more": the rule with the repeat word dropped (a
+        // like checks its own state first, so a second one never taps twice)
+        let base = re().again_tail.captures(p)?[1].trim().to_string();
+        let (s, r) = self.clause_once(&base, front)?;
+        Some((vec![s], r))
+    }
+
+    /// "scroll down 3 times", "swipe up twice", "four times up", "one scroll down": N swipes, at
+    /// most ten (the rule name then ends in `.capped` and the agent says so).
+    fn counted(&self, p: &str) -> Option<(Vec<PhoneStep>, &'static str)> {
+        let r = re();
+        let (verb, dir, n) = if let Some(c) = r.count_after.captures(p) {
+            let n = count_of(c.get(3).or_else(|| c.get(4))?.as_str())?;
+            (
+                c[1].to_string(),
+                c.get(2).or_else(|| c.get(5))?.as_str().to_string(),
+                n,
+            )
+        } else if let Some(c) = r.count_before.captures(p) {
+            let n = count_of(c.get(1).or_else(|| c.get(2))?.as_str())?;
+            (c[3].to_string(), c[4].to_string(), n)
+        } else {
+            let c = r.count_noun.captures(p)?;
+            (c[2].to_string(), c[3].to_string(), count_of(&c[1])?)
+        };
+        let capped = n > 10;
+        let n = n.clamp(1, 10);
+        let call = if verb == "scroll" && matches!(dir.as_str(), "up" | "down") {
+            let dy = if dir == "down" { 800 } else { -800 };
+            ToolCall::new("ui_scroll", json!({ "dy": dy }))
+        } else {
+            ToolCall::new("ui_swipe", json!({ "direction": dir }))
+        };
+        Some((
+            vec![PhoneStep::Call(call); n as usize],
+            if capped {
+                "phone.scroll.capped"
+            } else {
+                "phone.scroll.counted"
+            },
+        ))
+    }
+
+    /// Whether the whole request is "again", "do it again", "one more", "more": repeat the last
+    /// phone action (the agent keeps it; this only recognises the words).
+    pub fn is_repeat(&self, text: &str) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let plain = strip(normalize(text).to_lowercase().trim().trim_end_matches('.'));
+        re().repeat.is_match(&plain)
+    }
+
+    fn clause_once(&self, p: &str, front: Option<&str>) -> Option<(PhoneStep, &'static str)> {
         let r = re();
         if r.back.is_match(p) {
             return Some((nav("back"), "phone.back"));
@@ -605,6 +837,10 @@ mod tests {
             "open the website",
             "open volume",
             "open one two three four five",
+            "open the chat with rahul",
+            "open the comments",
+            "open the second chat",
+            "open the search bar",
         ] {
             defers(t, None);
         }
@@ -644,6 +880,45 @@ mod tests {
     }
 
     #[test]
+    fn a_long_ramble_of_commands_is_split_and_each_part_runs() {
+        let tools = |text: &str| -> Vec<String> {
+            steps(text, None)
+                .into_iter()
+                .map(|s| match s {
+                    PhoneStep::Call(c) => c.name,
+                    PhoneStep::Like { .. } => "like".into(),
+                })
+                .collect()
+        };
+        assert_eq!(
+            tools("One scroll down, one scroll up, then press home, and then open YouTube"),
+            ["ui_scroll", "ui_scroll", "device_nav", "app_open"]
+        );
+        assert_eq!(
+            tools("okay uh first scroll down twice, then scroll up once, after that go to the home screen, and finally open settings please"),
+            ["ui_scroll", "ui_scroll", "ui_scroll", "device_nav", "app_open"]
+        );
+        // seven commands (the old limit was four) and no "and" at all
+        let seven =
+            "scroll down, scroll up, scroll down, scroll up, scroll down, scroll up, go home";
+        assert_eq!(tools(seven).len(), 7);
+        assert_eq!(
+            tools("go back and press home and scroll down and scroll up and open youtube and go back and press home").len(),
+            7
+        );
+        // one part the rules do not know hands the whole ramble to the planner
+        defers(
+            "scroll down, then find me a recipe for pasta, then go home",
+            None,
+        );
+        // nine commands are too many for one request
+        defers(
+            "go back, go back, go back, go back, go back, go back, go back, go back, go home",
+            None,
+        );
+    }
+
+    #[test]
     fn spoken_device_routing() {
         let phone = Some(DeviceTarget::Phone);
         let host = Some(DeviceTarget::Host);
@@ -663,6 +938,36 @@ mod tests {
         ] {
             assert_eq!(split_device(said), (phone, rest.to_string()), "{said}");
         }
+        // sound-alikes of "on my phone" (the live demo heard "All my phones scroll up")
+        for (said, rest) in [
+            ("All my phones scroll up.", "scroll up."),
+            ("all my phone, scroll up", "scroll up"),
+            ("Oh my phone go home", "go home"),
+            ("own the phone open youtube", "open youtube"),
+            ("on my phones, volume down", "volume down"),
+            ("on phone go home", "go home"),
+            ("on the phone go home", "go home"),
+            ("in my phone open settings", "open settings"),
+            ("my phone: next short", "next short"),
+            ("next short on my phones", "next short"),
+        ] {
+            assert_eq!(split_device(said), (phone, rest.to_string()), "{said}");
+        }
+        // a correction names the phone anywhere after its opener
+        for (said, rest) in [
+            ("I asked you on my phone, scroll up.", "scroll up."),
+            ("I said on my phone scroll up", "scroll up"),
+            ("No, I said on my phone, go home", "go home"),
+            ("I told you to do it on my phone: next reel", "next reel"),
+            ("I meant on my phone, volume up", "volume up"),
+            ("sorry I asked on my phones, go home", "go home"),
+        ] {
+            assert_eq!(split_device(said), (phone, rest.to_string()), "{said}");
+        }
+        assert_eq!(
+            split_device("I said on my mac, open Safari"),
+            (host, "open Safari".to_string())
+        );
         assert_eq!(
             split_device("on my mac open Safari"),
             (host, "open Safari".to_string())
@@ -677,10 +982,138 @@ mod tests {
             "call mom",
             "turn the volume down",
             "what is on my phone",
+            "call my phone",
+            "where is my phone",
+            "find my phone",
+            "my phone is dead",
+            "oh my god",
+            "all my phones are dead",
+            "oh my phone is broken",
+            "I said hello to my phone",
+            "I asked you what is on my phone",
+            "I said open the phone app",
+            "I meant it",
         ] {
             let (t, rest) = split_device(said);
             assert_eq!((t, rest.as_str()), (None, said), "{said}");
         }
+    }
+
+    #[test]
+    fn a_trailing_again_matches_the_rule_and_a_bare_again_is_a_repeat() {
+        for (said, tool) in [
+            ("scroll down again", "ui_scroll"),
+            ("Scroll down again.", "ui_scroll"),
+            ("scroll down once more", "ui_scroll"),
+            ("volume up one more time", "audio_change_volume"),
+            ("next short again please", "ui_swipe"),
+            ("swipe up more", "ui_swipe"),
+            ("go back again", "device_nav"),
+            ("next song again", "media_next"),
+        ] {
+            assert_eq!(one(said, None).0, tool, "{said}");
+        }
+        // a like is never made by a trailing word, and nothing else grows a rule
+        defers("show me more", None);
+        defers("play it again", None);
+        defers("tell me a joke again", None);
+        // a like with "again" is the like skill, which reads the state and never taps twice
+        assert_eq!(
+            steps("like this reel again", None),
+            vec![PhoneStep::Like { unlike: false }]
+        );
+        let r = rules();
+        for t in [
+            "again",
+            "Again.",
+            "do it again",
+            "do that again please",
+            "one more",
+            "one more time",
+            "once more",
+            "more",
+            "repeat that",
+            "okay again",
+        ] {
+            assert!(r.is_repeat(t), "{t}");
+        }
+        for t in [
+            "scroll down",
+            "again and again scroll",
+            "open it again",
+            "show me more",
+            "more videos like this",
+            "do it",
+            "like it again",
+        ] {
+            assert!(!r.is_repeat(t), "{t}");
+        }
+        assert!(!PhoneRules::new(10, false).is_repeat("again"));
+    }
+
+    #[test]
+    fn openers_and_closers_are_dropped_like_the_mac_does() {
+        for (said, tool) in [
+            ("It's okay, uh unlike the video.", "like"),
+            ("Alright, like the video.", "like"),
+            ("Uh basically click on like once more.", "like"),
+            ("Okay, this time scroll up.", "ui_scroll"),
+            ("Okay, so please scroll down.", "ui_scroll"),
+            ("no wait, go home", "device_nav"),
+            ("never mind that, scroll down please", "ui_scroll"),
+            (
+                "um could you turn the volume down for me yeah",
+                "audio_change_volume",
+            ),
+        ] {
+            let s = steps(said, None);
+            assert_eq!(s.len(), 1, "{said}: {s:?}");
+            match &s[0] {
+                PhoneStep::Like { .. } => assert_eq!(tool, "like", "{said}"),
+                PhoneStep::Call(c) => assert_eq!(c.name, tool, "{said}"),
+            }
+        }
+        assert_eq!(
+            steps("It's okay, uh unlike the video.", None),
+            vec![PhoneStep::Like { unlike: true }]
+        );
+        for t in ["click tap smash like", "tap the like of her message"] {
+            assert!(
+                !matches!(rules().decide(t, None), PhoneDecision::Match { .. }),
+                "{t}"
+            );
+        }
+    }
+
+    #[test]
+    fn counted_scrolls_and_swipes() {
+        let n = |t: &str| steps(t, None).len();
+        assert_eq!(n("scroll down 3 times"), 3);
+        assert_eq!(n("scroll up twice"), 2);
+        assert_eq!(n("swipe up four times"), 4);
+        assert_eq!(n("scroll three times down"), 3);
+        assert_eq!(n("three times scroll down"), 3);
+        assert_eq!(n("one scroll down"), 1);
+        // the demo utterance: three down, four up, in order
+        let s = steps("Scroll three times down and four times up.", None);
+        assert_eq!(s.len(), 7);
+        let dys: Vec<i64> = s
+            .iter()
+            .map(|x| match x {
+                PhoneStep::Call(c) => c.arguments["dy"].as_i64().unwrap(),
+                PhoneStep::Like { .. } => 0,
+            })
+            .collect();
+        assert_eq!(dys, vec![800, 800, 800, -800, -800, -800, -800]);
+        // capped at ten and named so
+        match rules().decide("scroll down 50 times", None) {
+            PhoneDecision::Match { steps, rules } => {
+                assert_eq!(steps.len(), 10);
+                assert_eq!(rules, vec!["phone.scroll.capped"]);
+            }
+            d => panic!("{d:?}"),
+        }
+        defers("scroll down 0 times", None);
     }
 
     #[test]

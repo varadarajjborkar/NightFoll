@@ -179,6 +179,20 @@ impl Store {
             .map(|(n, _)| n.as_str())
     }
 
+    /// The names the conversation holds right now: the person, the last element, the app and the
+    /// labels of the list in view, for the pointer cascade to pick between candidates.
+    pub fn names(&self, now: u64) -> Vec<String> {
+        let mut out: Vec<String> = [self.person(now), self.element(now), self.app(now)]
+            .into_iter()
+            .flatten()
+            .map(str::to_string)
+            .collect();
+        if let Some(l) = self.list(now) {
+            out.extend(l.items.iter().map(|i| i.label.clone()));
+        }
+        out
+    }
+
     fn list(&self, now: u64) -> Option<&List> {
         self.lists
             .iter()
@@ -433,5 +447,33 @@ mod tests {
         assert!(s.people.len() <= 4);
         assert!(s.lists.len() <= 3);
         assert!(s.lists.iter().all(|l| l.items.len() <= MAX_LIST));
+    }
+
+    #[test]
+    fn the_names_in_view_are_the_person_element_app_and_list() {
+        let mut s = Store::default();
+        s.note_person(100, "Aryan Rao");
+        s.note_click(100, "Send");
+        s.note_app(100, "Mail");
+        s.set_list(
+            100,
+            1,
+            vec![
+                Item {
+                    label: "Docs".into(),
+                    r#ref: None,
+                },
+                Item {
+                    label: "Pricing".into(),
+                    r#ref: None,
+                },
+            ],
+        );
+        assert_eq!(
+            s.names(120),
+            ["Aryan Rao", "Send", "Mail", "Docs", "Pricing"]
+        );
+        // old things age out
+        assert!(s.names(100 + 31 * 60).is_empty());
     }
 }

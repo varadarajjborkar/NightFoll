@@ -27,13 +27,14 @@ def match(want, got):
 
 
 def outcome(rep):
+    """Return (got, calls); got is a string even when the run printed no report."""
     route = rep.get("route")
     calls = rep.get("calls") or []
     if route == "ignored":
         return "ignored", calls
     if route in ("reply", "error", "refused", "cancelled") and not calls:
         return route, calls
-    return (calls[0]["tool"] if calls else route), calls
+    return (calls[0]["tool"] if calls else route) or "none", calls
 
 
 def main():
@@ -68,7 +69,7 @@ def main():
              "ms": round(rep.get("total_ms", 0))}
         results.append(r)
         mark = "PASS" if ok else "FAIL"
-        print(f"{mark} {got:<26} {c['text'][:60]}" + ("" if ok else f"  calls={r['calls']} reply={r['reply']}"))
+        print(f"{mark} {str(got):<26} {c['text'][:60]}" + ("" if ok else f"  calls={r['calls']} reply={r['reply']}"))
     by = {}
     for r in results:
         by.setdefault(r["source"], [0, 0])

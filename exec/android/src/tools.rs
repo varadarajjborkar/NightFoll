@@ -266,6 +266,11 @@ impl Executor {
             .map(|e| (e.rf.clone(), json!(uitree::short_id(&e.resource_id))))
             .collect();
         let package = r.package.clone();
+        let full: Map<String, Value> = r
+            .full
+            .iter()
+            .map(|(rf, t)| (rf.clone(), json!(t)))
+            .collect();
         let out = Out::new(format!(
             "{} elements in {}.",
             r.count,
@@ -277,7 +282,8 @@ impl Executor {
         .with("nodes", r.count)
         .with("truncated", r.truncated)
         .with("tree", r.text.clone())
-        .with("ids", Value::Object(ids))
+.with("ids", Value::Object(ids))
+        .with("full", Value::Object(full))
         .with("screen", json!({"width": screen.0, "height": screen.1, "rotation": d.map(|d| d.rotation).unwrap_or(0)}));
         self.st().refs = r.refs;
         Ok(out)
@@ -396,9 +402,19 @@ impl Executor {
         let at = self
             .point(a, "ref", "x", "y")?
             .map(|(x, y)| (x as f64, y as f64));
-        let (x1, y1, x2, y2) = input::scroll_vector(&d, dx, dy, at)?;
-        // a slower swipe scrolls and stops; a fast one flings
-        self.run(&input::swipe(x1, y1, x2, y2, 450))?;
+        // A small number is a count of swipes ("three times"), not three pixels or three rows:
+        // dy 3 scrolls three screens' worth, one swipe each (at most ten).
+        let (times, dx, dy) = match (dx, dy) {
+            (0, n) if (1..50).contains(&n.abs()) => (n.abs().min(10), 0, n.signum() * 800),
+            (n, 0) if (1..50).contains(&n.abs()) => (n.abs().min(10), n.signum() * 800, 0),
+            _ => (1, dx, dy),
+        };
+        let (mut x1, mut y1, mut x2, mut y2) = (0, 0, 0, 0);
+        for _ in 0..times {
+            (x1, y1, x2, y2) = input::scroll_vector(&d, dx, dy, at)?;
+            // a slower swipe scrolls and stops; a fast one flings
+            self.run(&input::swipe(x1, y1, x2, y2, 450))?;
+        }
         let dir = if dy.abs() >= dx.abs() {
             if dy > 0 {
                 "down"

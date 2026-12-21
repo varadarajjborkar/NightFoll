@@ -537,3 +537,33 @@ async fn text_the_planner_typed_is_the_agents_own_draft() {
     );
     assert_eq!(r.skill.unwrap().sends, ["auto"]);
 }
+
+#[tokio::test]
+async fn add_in_the_chat_types_the_words_even_when_the_window_cannot_be_read() {
+    // The demo regression runs with no readable screen: the words still go to the focused field,
+    // the planner is never asked, and nothing is sent.
+    let mock = MockExecutor::from_state(MockState {
+        ui_tree: None,
+        ..state(CHAT)
+    });
+    let a = agent(mock.clone(), None, Answer::No, |_| {}).await;
+    let r = say(
+        &a,
+        "Uh in i in in the chat add in that I will be sending him the demo soon. This is from the demo.",
+    )
+    .await;
+    assert_eq!(r.route, Route::Skill, "{}", r.render());
+    let typed: Vec<_> = mock
+        .calls()
+        .into_iter()
+        .filter(|c| c.name == "ui_type")
+        .collect();
+    assert_eq!(typed.len(), 1, "{}", r.render());
+    assert_eq!(
+        typed[0].arguments["text"],
+        "I will be sending him the demo soon. This is from the demo"
+    );
+    assert!(!tools(&mock)
+        .iter()
+        .any(|t| t.contains("send") || t == "ui_click"));
+}

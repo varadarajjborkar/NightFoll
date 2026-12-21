@@ -1,0 +1,194 @@
+import CoreGraphics
+import Foundation
+
+/// Which way coordinate input reaches an app (`[cursor] input_route`, env `NIGHTFOLL_INPUT_ROUTE`).
+public enum InputRoutePref: String, Sendable, CaseIterable {
+    /// Accessibility action first, then events posted to the app's process, then the HID pointer with restore.
+    case auto
+    /// Same as auto (the accessibility action is already the first choice); kept so a config can say it.
+    case ax
+    /// Coordinate events to the app's process only (skips the accessibility action and the HID fallback).
+    case pid
+    /// The HID pointer with the user's pointer put back afterwards.
+    case hid
+    /// The old behaviour: HID events, no restore, no agent cursor.
+    case legacy
+
+    init?(text: String?) {
+        guard let t = text?.trimmingCharacters(in: .whitespaces).lowercased(), !t.isEmpty else { return nil }
+        self.init(rawValue: t)
+    }
+}
+
+/// Settings of the agent cursor and the input routes. The agent passes them as environment variables.
+public struct CursorConfig: Equatable, Sendable {
+    /// Draw the NightFoll cursor and keep the user's pointer where it is. Off restores the old behaviour.
+    public var enabled = true
+    /// Time the cursor takes to glide to a target, at a long distance. 0 means no glide.
+    public var glideMs = 160
+    /// The cursor fades out after this long without an action.
+    public var idleFadeMs = 2000
+    public var route = InputRoutePref.auto
+    /// Send events to Chromium and Electron apps by the SkyLight per-process post (needs a live trial).
+    /// Off: those apps use the HID route with the pointer restored afterwards.
+    public var chromiumPid = false
+    /// Send events to windows of an app that is not in front by the per-process post.
+    public var backgroundPid = false
+    /// Freeze the physical mouse while a HID gesture runs (drags). Off by default.
+    public var hidFreeze = false
+
+    public init() {}
+
+    static func flag(_ s: String?) -> Bool? {
+        guard let v = s?.trimmingCharacters(in: .whitespaces).lowercased(), !v.isEmpty else { return nil }
+        if ["1", "true", "on", "yes"].contains(v) { return true }
+        if ["0", "false", "off", "no"].contains(v) { return false }
+        return nil
+    }
+
+    public static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) -> CursorConfig {
+        var c = CursorConfig()
+        if let b = flag(env["NIGHTFOLL_AGENT_CURSOR"]) { c.enabled = b }
+        if let n = env["NIGHTFOLL_CURSOR_MS"].flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }) { c.glideMs = max(0, min(400, n)) }
+        if let n = env["NIGHTFOLL_CURSOR_IDLE_MS"].flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }) { c.idleFadeMs = max(300, min(30_000, n)) }
+        if let r = InputRoutePref(text: env["NIGHTFOLL_INPUT_ROUTE"]) { c.route = r }
+        if let b = flag(env["NIGHTFOLL_CURSOR_CHROMIUM_PID"]) { c.chromiumPid = b }
+        if let b = flag(env["NIGHTFOLL_CURSOR_BACKGROUND_PID"]) { c.backgroundPid = b }
+        if let b = flag(env["NIGHTFOLL_CURSOR_HID_FREEZE"]) { c.hidFreeze = b }
+        return c
+    }
+
+    /// The route preference after the on/off switch: with the cursor off an `auto` preference is the old
+    /// behaviour, while an explicit `pid`, `hid` or `legacy` is always honoured.
+    var effectiveRoute: InputRoutePref { (!enabled && (route == .auto || route == .ax)) ? .legacy : route }
+}
+
+/// Draws the agent cursor. The real one is an AppKit overlay (`CursorOverlay.swift`); tests and dry runs
+/// use a headless one that records calls and shows nothing.
+protocol CursorRenderer: AnyObject {
+    /// Where the cursor was last drawn, if it has been shown.
+    var position: CGPoint? { get }
+    /// Glides to `p` and returns when it has arrived (blocks for about `durationMs`).
+    func glide(to p: CGPoint, durationMs: Int)
+    /// Follows a held-button path: moves at once, without waiting.
+    func follow(to p: CGPoint)
+    /// The button went down at `p` (press look and ripple).
+    func press(at p: CGPoint)
+    /// The button went up at `p`.
+    func release(at p: CGPoint)
+    /// A non-click action at `p` (scroll, accessibility action): a short pulse.
+    func pulse(at p: CGPoint)
+    /// Starts the idle fade-out timer again with `idleMs`.
+    func touch(idleMs: Int)
+    func hide()
+}
+
+/// The renderer used when no overlay is installed (library default, tests, dry runs).
+final class NullCursorRenderer: CursorRenderer {
+    private(set) var position: CGPoint?
+    func glide(to p: CGPoint, durationMs: Int) { position = p }
+    func follow(to p: CGPoint) { position = p }
+    func press(at p: CGPoint) { position = p }
+    func release(at p: CGPoint) { position = p }
+    func pulse(at p: CGPoint) { position = p }
+    func touch(idleMs: Int) {}
+    func hide() { position = nil }
+}
+
+/// Timing of the cursor's motion, pure so it is unit tested.
+enum CursorMotion {
+    /// Glide time for a hop of `distance` points: nothing for a hop under 6 points, then `glideMs` scaled
+    /// from about half (short hops) to full (800 points and more), never above 250 ms in total.
+    static func glideMs(distance: Double, configured: Int) -> Int {
+        guard configured > 0, distance >= 6 else { return 0 }
+        let scale = min(1.0, 0.45 + distance / 800.0 * 0.55)
+        return min(250, max(40, Int((Double(configured) * scale).rounded())))
+    }
+
+    /// Ease-out curve (cubic) from 0 to 1.
+    static func easeOut(_ t: Double) -> Double {
+        let u = 1 - max(0, min(1, t))
+        return 1 - u * u * u
+    }
+}
+
+/// The agent cursor as the input layer sees it: one per process, replaceable in tests.
+public final class AgentCursor: @unchecked Sendable {
+    public static let shared = AgentCursor()
+
+    private let lock = NSLock()
+    private var _config = CursorConfig()
+    private var _renderer: CursorRenderer = NullCursorRenderer()
+
+    var config: CursorConfig { lock.lock(); defer { lock.unlock() }; return _config }
+    var renderer: CursorRenderer { lock.lock(); defer { lock.unlock() }; return _renderer }
+
+    func configure(_ c: CursorConfig, renderer r: CursorRenderer? = nil) {
+        lock.lock()
+        _config = c
+        if let r { _renderer = r }
+        lock.unlock()
+    }
+
+    /// Glides to the first point of a gesture before any event is posted. Waits for the glide.
+    func approach(_ p: CGPoint) {
+        let c = config
+        guard c.enabled else { return }
+        let r = renderer
+        let from = r.position ?? Mouse.location()
+        let ms = CursorMotion.glideMs(distance: hypot(Double(p.x - from.x), Double(p.y - from.y)), configured: c.glideMs)
+        r.glide(to: p, durationMs: ms)
+        r.touch(idleMs: c.idleFadeMs)
+    }
+
+    /// Shows an action that posts no pointer event at all (an accessibility action): glide, then a pulse.
+    func showAction(at p: CGPoint) {
+        guard config.enabled else { return }
+        approach(p)
+        renderer.pulse(at: p)
+    }
+
+    /// Where the pointer of a gesture starts: the agent cursor when it has been shown, else the real pointer.
+    func startPoint() -> CGPoint { renderer.position ?? Mouse.location() }
+}
+
+/// Mirrors the mouse events of a gesture onto the agent cursor, then passes them to the real sink.
+final class CursorSink: EventSink {
+    let base: EventSink
+    let renderer: CursorRenderer
+    let idleMs: Int
+    var isReal: Bool { base.isReal }
+
+    init(base: EventSink, renderer: CursorRenderer, idleMs: Int) {
+        self.base = base
+        self.renderer = renderer
+        self.idleMs = idleMs
+    }
+
+    func pause(ms: Int) { base.pause(ms: ms) }
+
+    func post(_ event: InputEvent) {
+        switch event {
+        case let .mouseMove(p, _), let .mouseDrag(_, p, _): renderer.follow(to: p)
+        case let .mouseDown(_, p, _, _): renderer.press(at: p)
+        case let .mouseUp(_, p, _, _): renderer.release(at: p); renderer.touch(idleMs: idleMs)
+        case .scroll: if let p = renderer.position { renderer.pulse(at: p) }
+        case .key: break
+        }
+        base.post(event)
+    }
+}
+
+/// Entry point for the executor binary.
+public enum AgentCursorSetup {
+    /// Reads the cursor settings from the environment and, unless this is a dry run, starts the overlay.
+    /// Call once on the main thread before the run loop. Returns whether the overlay is installed.
+    @discardableResult
+    public static func start(dryRun: Bool, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        let c = CursorConfig.fromEnvironment(environment)
+        AgentCursor.shared.configure(c)
+        guard c.enabled, !dryRun, environment["XCTestConfigurationFilePath"] == nil else { return false }
+        CursorOverlay.install(config: c)
+        return true
+    }
+}

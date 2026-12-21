@@ -26,7 +26,8 @@ use crate::machine_ctx::{
     unix_now, MachineState, OfferAnswer,
 };
 use crate::report::{
-    ContextInfo, ExecutedCall, FloorAction, FloorEvent, PlannerInfo, RequestReport, Route, SnapInfo,
+    ContextInfo, ExecutedCall, FloorAction, FloorEvent, InputRouteInfo, PlannerInfo, RequestReport,
+    Route, SnapInfo,
 };
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
@@ -100,6 +101,15 @@ impl Shot {
             (self.origin_x + p.x * sx).round(),
             (self.origin_y + p.y * sy).round(),
         )
+    }
+
+    /// The pixel of the screenshot under a screen point (the inverse of `to_screen`).
+    fn to_px(&self, p: (f64, f64)) -> nf_grounder::Point {
+        let (sx, sy) = self.scale();
+        nf_grounder::Point {
+            x: (p.0 - self.origin_x) / sx.max(f64::EPSILON),
+            y: (p.1 - self.origin_y) / sy.max(f64::EPSILON),
+        }
     }
 
     /// The captured region on the screen: `(x, y, width, height)`, when known.
@@ -301,10 +311,12 @@ impl Agent {
         };
         let connector: Box<dyn Connector> = match opts.executor {
             ExecutorChoice::Process { path, args } => {
-                Box::new(ProcessConnector::new(path, args).with_env(vec![(
-                    "NIGHTFOLL_SNAP_PX".into(),
+                let mut env = vec![(
+                    "NIGHTFOLL_SNAP_PX".to_string(),
                     cfg.executor.snap_px.to_string(),
-                )]))
+                )];
+                env.extend(cfg.cursor.executor_env());
+                Box::new(ProcessConnector::new(path, args).with_env(env))
             }
             ExecutorChoice::Connector(c) => c,
             #[cfg(feature = "mock")]
@@ -1681,6 +1693,18 @@ impl Agent {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
         };
+        // A correction says what should have happened; tell the planner so it plans that instead
+        // of reading the last action's words as a new request.
+        let block = if self.cfg.chains.gate && nf_chains::gate::is_correction(&tr.text) {
+            let note =
+                "The user is correcting the last action. Plan what they say should have happened, on exactly the thing they name (a tab is not its app or its window).";
+            Some(match block {
+                Some(b) => format!("{b}\n{note}"),
+                None => note.to_string(),
+            })
+        } else {
+            block
+        };
         self.set_decided(&snap);
         let ctx = {
             let mut c = self.context.lock().unwrap_or_else(|e| e.into_inner());
@@ -1954,8 +1978,22 @@ impl Agent {
                             "click snap"
                         );
                     }
+                    let input_route = InputRouteInfo::from_outcome(&outcome);
+                    if let Some(r) = &input_route {
+                        // One event per pointer action: which way it reached the app and why.
+                        tracing::info!(
+                            target: "nf_input_route",
+                            tool = %call.name,
+                            route = %r.route,
+                            reason = r.reason.as_deref().unwrap_or(""),
+                            app = r.app.as_deref().unwrap_or(""),
+                            pointer_restored = r.pointer_restored,
+                            "input route"
+                        );
+                    }
                     rep.calls.push(ExecutedCall {
                         snap,
+                        input_route,
                         tool: call.name.clone(),
                         args: logged.clone(),
                         ok: Some(outcome.ok),
@@ -1993,6 +2031,7 @@ impl Agent {
                     let cancelled = matches!(e, McpError::Cancelled);
                     rep.calls.push(ExecutedCall {
                         snap: None,
+                        input_route: None,
                         tool: call.name.clone(),
                         args: guard.loggable_args(&call),
                         ok: None,

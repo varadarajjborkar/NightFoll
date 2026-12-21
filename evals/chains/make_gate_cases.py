@@ -26,6 +26,8 @@ COMMANDS = [
     "move this window to the left", "set the volume to thirty percent", "search for rust tutorials",
     "read my last email", "add milk to my list", "call mom",
     "and the other window again", "that one too", "the second one", "another one", "the same again",
+    "Uh I just wanted uh Reddit, not subreddit Reddit. Mm-hmm.", "You didn't search Reddit on Chrome.",
+    "It requires a double click.", "you forgot to send it", "I meant close the other tab",
 ]
 QUESTIONS = [
     "what time is it", "how do I turn on dark mode", "is Safari open?", "why is it slow?",
@@ -45,7 +47,8 @@ REMARKS = [
     "I like this song", "I opened that yesterday", "the video was too long", "she closed the door",
     "I think I will take a break", "it would be nice if it just worked", "okay that makes sense",
     "I was going to quit but then I stayed", "the send button is on the right", "this tab is a mess",
-    "you did that wrong", "good job", "that is not what I meant",
+    "you did that wrong", "good job", "that is not what I meant", "you didn't do that right",
+    "you never listen", "I wanted that to work", "it requires a lot of memory",
 ]
 
 with OUT.open("w") as f:

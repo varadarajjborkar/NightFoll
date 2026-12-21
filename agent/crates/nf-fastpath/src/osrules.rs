@@ -154,13 +154,14 @@ pub(crate) fn osrules(r: &mut Vec<Rule>) {
             }
         },
     ));
-    // "close the control center" (STT hears "command center" too): a menu bar panel closes on
+    // "close the control center" (STT hears "command center" too; the notification center is the
+    // same kind of panel): a menu bar panel closes on
     // Escape. Clicking its icon again would reopen it, and the planner clicked the wrong thing.
     r.push(rule(
         "panel.close",
         0,
         View::Plain,
-        r"(?:close|dismiss|hide|get rid of|put away|exit)(?: out of)?(?: up)? (?:(?:the|this|that|my) )*(?:control|controls|command|commands|controller) (?:center|centre|panel)(?: panel| window| menu)?",
+        r"(?:close|dismiss|hide|get rid of|put away|exit)(?: out of)?(?: up)? (?:(?:the|this|that|my) )*(?:(?:control|controls|command|commands|controller) (?:center|centre|panel)|(?:notification|notifications) (?:center|centre|panel))(?: panel| window| menu)?",
         |_, _| one("ui_key", json!({"chord": "esc"})),
     ));
     // "show the Downloads folder in the Dock", "the dock folder Downloads", "downloads stack".

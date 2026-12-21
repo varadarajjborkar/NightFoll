@@ -15,7 +15,10 @@
 # Other options:
 #   --steps N          stop after N steps (try --act --steps 2 first: go home, open youtube)
 #   --device SERIAL    pick a device (host:port for wireless)
+#   --from N           skip steps before N (with --steps N: only the steps from N up to the limit)
 #   --mock             fake phone, no adb, nothing real is touched (for the script itself)
+#   --extras           also run the optional steps 12 to 21 after the first 11 (comments, tap by
+#                      name; see below). Without it the script ends at step 11, as before.
 #   --no-log           do not write the log (default: ~/nightfoll-data/trials/android-<time>.log,
 #                      outside git, holds what the agent printed and the front app per step)
 #
@@ -40,6 +43,24 @@
 #                         (the page scrolls). This is the protected-surface check.
 #  11  go home            device_nav home
 #
+# Optional extra steps (--extras, after the 11 above; each waits for Enter like the others):
+#  12  open youtube       app_open, no model
+#  13  (you)              put YouTube on a Short that has comments
+#  14  open the comments  tree first; on a playing Short the screenshot and the grounder find the
+#                         speech bubble (one tap), then the tree confirms a comments sheet is up
+#  15  read the top 3 comments
+#                         reads the sheet (no tap); the agent prints the comments as its reply;
+#                         compare the three with the screen (author and text, no ad, no pinned note)
+#  16  close the comments the agent reads the tree first and presses back only if a sheet is open
+#  17  tap Subscriptions  tree match on the bottom tab (a harmless page)
+#  18  tap Shorts         back to the Shorts tab
+#  19  click the search bar
+#                         YouTube's Search control; the search page opens (no text is typed)
+#  20  go back            device_nav back
+#  21  go home            device_nav home
+# A comment is never typed or posted by any step. Step 14 or 18 that taps the wrong place, or
+# step 15 that reads text that is not a comment, is a FAIL: keep the log and report it.
+#
 # What a pass looks like (write it into the project notes):
 #   steps 1 to 4, 6 to 8, 11: the phone does what the step says; the agent prints route fast
 #   step 5: the heart turns red (or the thumb fills) once; "I cannot say it registered" or an
@@ -53,21 +74,45 @@
 # --act. The Mac itself is never touched (--mock-host keeps the Mac side an in-process mock).
 set -eu
 root=$(cd "$(dirname "$0")/../../.." && pwd)
+# Run again with the output copied to a log outside git (stdin stays the terminal, so the
+# agent's questions and the Enter prompts still work). This must happen BEFORE the options are
+# parsed and shifted away: the child needs the original arguments. Reading the arguments here
+# does not shift them.
+if [ -z "${NF_TRIAL_LOGGED:-}" ]; then
+  want_log=1
+  for a in "$@"; do
+    case "$a" in
+      --no-log|--preflight|-h|--help) want_log=0 ;;
+    esac
+  done
+  if [ "$want_log" = 1 ]; then
+    logdir="${NF_TRIAL_LOG_DIR:-$HOME/nightfoll-data/trials}"
+    mkdir -p "$logdir"
+    logf="$logdir/android-$(date +%Y%m%d-%H%M%S)-$$.log"
+    echo "== log: $logf"
+    NF_TRIAL_LOGGED=1 sh "$0" "$@" 2>&1 | tee "$logf"
+    exit 0
+  fi
+fi
 act=0
 mock=0
 pre=0
+extras=0
 dev=""
 steps=99
+from=1
 log=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --act) act=1 ;;
     --mock) mock=1 ;;
     --preflight) pre=1 ;;
+    --extras) extras=1 ;;
     --no-log) log=0 ;;
     --device) shift; dev="$1" ;;
     --steps) shift; steps="$1" ;;
-    -h|--help) sed -n 2,60p "$0"; exit 0 ;;
+    --from) shift; from="$1" ;;
+    -h|--help) sed -n 2,80p "$0"; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -76,7 +121,7 @@ if [ "$act" = 1 ] && [ -n "${NF_EXEC_DRY_RUN:-}" ]; then
   echo "NF_EXEC_DRY_RUN is set in this shell: unset it for --act" >&2
   exit 2
 fi
-if [ "$act" = 1 ] && [ ! -r /dev/tty ]; then
+if [ "$act" = 1 ] && [ "$mock" = 0 ] && [ ! -r /dev/tty ]; then
   echo "--act needs a terminal (it waits for Enter before every step)" >&2
   exit 2
 fi
@@ -115,19 +160,11 @@ if [ "$pre" = 1 ]; then
   exit 0
 fi
 
-if [ "$log" = 1 ] && [ -z "${NF_TRIAL_LOGGED:-}" ]; then
-  # run again with the output copied to a log outside git (stdin stays the terminal, so the
-  # agent's questions and the Enter prompts still work)
-  mkdir -p "$HOME/nightfoll-data/trials"
-  logf="$HOME/nightfoll-data/trials/android-$(date +%Y%m%d-%H%M%S).log"
-  echo "== log: $logf"
-  NF_TRIAL_LOGGED=1 sh "$0" "$@" 2>&1 | tee "$logf"
-  exit 0
+if [ -z "${NF_TRIAL_SKIP_BUILD:-}" ]; then
+  echo "== build (release, low priority)"
+  (cd "$root/exec/android" && CARGO_BUILD_JOBS=3 nice -n 10 cargo build --release --quiet)
+  (cd "$root/agent" && CARGO_BUILD_JOBS=3 nice -n 10 cargo build --release --quiet -p nightfoll-agent)
 fi
-
-echo "== build (release, low priority)"
-(cd "$root/exec/android" && CARGO_BUILD_JOBS=3 nice -n 10 cargo build --release --quiet)
-(cd "$root/agent" && CARGO_BUILD_JOBS=3 nice -n 10 cargo build --release --quiet -p nightfoll-agent)
 agent="$root/agent/target/release/nightfoll-agent"
 exec_bin="$root/exec/android/target/release/nf-exec-android"
 
@@ -158,6 +195,7 @@ n=0
 step() {
   n=$((n + 1))
   [ "$n" -gt "$steps" ] && return 0
+  [ "$n" -lt "$from" ] && return 0
   echo "== step $n: \"$1\"  ($2)"
   if [ "$mock" = 0 ]; then echo "   front now: $(front)"; fi
   if [ "$act" = 1 ] && [ "$mock" = 0 ]; then
@@ -169,6 +207,7 @@ step() {
 pause() {
   n=$((n + 1))
   [ "$n" -gt "$steps" ] && return 0
+  [ "$n" -lt "$from" ] && return 0
   echo "== step $n: $1"
   if [ "$act" = 1 ] && [ "$mock" = 0 ]; then
     printf "   do it on the phone yourself, then press Enter "
@@ -186,4 +225,16 @@ step "go back" "device_nav back"
 step "open settings" "app_open"
 step "swipe up" "EXPECT A QUESTION first (Settings is on the ask list): answer n once, y once"
 step "go home" "device_nav home"
+if [ "$extras" = 1 ]; then
+  step "open youtube" "app_open, no model"
+  pause "put YouTube on a Short that has comments"
+  step "open the comments" "tree, else screenshot and grounder, then the tree confirms the sheet"
+  step "read the top 3 comments" "reads the sheet, no tap; the comments are the reply"
+  step "close the comments" "tree read, then back only if the sheet is open"
+  step "tap Subscriptions" "tree match on the bottom tab, no model"
+  step "tap Shorts" "tree match on the bottom tab, no model"
+  step "click the search bar" "tree match on YouTube's Search control, nothing is typed"
+  step "go back" "device_nav back"
+  step "go home" "device_nav home"
+fi
 echo "== done"

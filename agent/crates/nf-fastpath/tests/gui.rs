@@ -205,3 +205,37 @@ fn pane_link_table_matches_the_swift_map_exactly() {
     }
     assert!(know["pane_links"].as_array().unwrap().len() >= 98);
 }
+
+#[test]
+fn notification_center_opens_from_the_clock_and_closes_on_escape() {
+    for t in [
+        "open the notification center",
+        "open notification centre",
+        "show me the notification center",
+        "bring up the notifications panel",
+        "click on the notification center",
+    ] {
+        is(t, "menubar_click", json!({"item": "clock"}));
+    }
+    is(
+        "close the notification center",
+        "ui_key",
+        json!({"chord": "esc"}),
+    );
+    // the settings pane keeps its own words
+    let (tool, a) = one("open notification settings");
+    assert_eq!(tool, "settings_open", "{a}");
+}
+
+#[test]
+fn a_reason_after_a_window_move_does_not_hide_the_command() {
+    let calls = run(
+        "Um okay uh could you just shift the terminal towards the right side because I can't see the main window.",
+        Platform::MacOs,
+    )
+    .expect("deferred");
+    let names: Vec<&str> = calls.iter().map(|c| c.0.as_str()).collect();
+    assert_eq!(names, ["app_focus", "ui_key"], "{calls:?}");
+    assert_eq!(calls[0].1["app"], "terminal");
+    assert_eq!(calls[1].1["chord"], "ctrl+fn+right");
+}

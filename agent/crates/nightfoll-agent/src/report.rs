@@ -45,6 +45,64 @@ pub struct ExecutedCall {
     pub ms: f64,
     /// What click snapping did, when the executor reported it.
     pub snap: Option<SnapInfo>,
+    /// How a pointer action reached the app, when the Mac executor reported it.
+    pub input_route: Option<InputRouteInfo>,
+}
+
+/// How one pointer action was delivered (`input_route*` fields of a `ui_click`, `ui_move`, `ui_drag` or
+/// `ui_scroll` result on the Mac): `ax`, `pid`, `hid` or `legacy`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InputRouteInfo {
+    /// The route taken.
+    pub route: String,
+    /// Why (a short code such as `pid_ok`, `canvas_app`, `chromium_drops_pid_events`).
+    pub reason: Option<String>,
+    /// The app the action went to, when known.
+    pub app: Option<String>,
+    /// The user's pointer was moved by the action and put back (the `hid` route).
+    pub pointer_restored: bool,
+    /// The user was still moving the mouse when the action went ahead.
+    pub user_was_moving: bool,
+}
+
+impl InputRouteInfo {
+    /// Read the `input_route*` fields of a tool outcome; `None` for tools and executors without them.
+    pub fn from_outcome(o: &nf_core_types::ToolOutcome) -> Option<Self> {
+        let text = |k: &str| o.data.get(k).and_then(Value::as_str).map(str::to_string);
+        Some(Self {
+            route: text("input_route")?,
+            reason: text("input_route_reason"),
+            app: text("input_route_app"),
+            pointer_restored: o.data.contains_key("pointer_restored_x"),
+            user_was_moving: o
+                .data
+                .get("user_was_moving")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+
+    /// `pid (pid_ok, Notes)`, `hid (canvas_app, Blender, pointer restored)`.
+    pub fn describe(&self) -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        if let Some(r) = &self.reason {
+            parts.push(r);
+        }
+        if let Some(a) = &self.app {
+            parts.push(a);
+        }
+        if self.pointer_restored {
+            parts.push("pointer restored");
+        }
+        if self.user_was_moving {
+            parts.push("user was moving the mouse");
+        }
+        if parts.is_empty() {
+            self.route.clone()
+        } else {
+            format!("{} ({})", self.route, parts.join(", "))
+        }
+    }
 }
 
 /// One click-snapping decision reported by the executor (`snap*` fields of a `ui_click` result).
@@ -384,13 +442,17 @@ impl RequestReport {
                 None => "no result",
             };
             out.push_str(&format!(
-                "  {} {}  {}{}  {}  ({:.1} ms)\n",
+                "  {} {}  {}{}  {}  ({:.1} ms){}\n",
                 c.tool,
                 c.args,
                 status,
                 if c.dry_run { " (dry run)" } else { "" },
                 c.summary,
-                c.ms
+                c.ms,
+                c.input_route
+                    .as_ref()
+                    .map(|r| format!("  input_route={}", r.describe()))
+                    .unwrap_or_default()
             ));
         }
         for p in &self.pointer {
@@ -510,5 +572,50 @@ mod snap_tests {
     #[test]
     fn no_snap_field_means_no_info() {
         assert!(SnapInfo::from_outcome(&outcome(json!({"x": 1, "y": 2}))).is_none());
+    }
+}
+
+#[cfg(test)]
+mod input_route_tests {
+    use super::*;
+    use nf_core_types::ToolOutcome;
+    use serde_json::json;
+
+    fn outcome(fields: Value) -> ToolOutcome {
+        let mut o = ToolOutcome::success("Clicked");
+        for (k, v) in fields.as_object().unwrap() {
+            o.data.insert(k.clone(), v.clone());
+        }
+        o
+    }
+
+    #[test]
+    fn reads_the_route_and_why() {
+        let o = outcome(json!({"input_route": "pid", "input_route_reason": "pid_ok",
+            "input_route_app": "Notes"}));
+        let r = InputRouteInfo::from_outcome(&o).unwrap();
+        assert_eq!(r.route, "pid");
+        assert_eq!(r.describe(), "pid (pid_ok, Notes)");
+        assert!(!r.pointer_restored);
+    }
+
+    #[test]
+    fn a_hid_action_says_the_pointer_was_put_back() {
+        let o = outcome(
+            json!({"input_route": "hid", "input_route_reason": "canvas_app",
+            "pointer_restored_x": 5, "pointer_restored_y": 6, "user_was_moving": true}),
+        );
+        let r = InputRouteInfo::from_outcome(&o).unwrap();
+        assert_eq!(
+            r.describe(),
+            "hid (canvas_app, pointer restored, user was moving the mouse)"
+        );
+    }
+
+    #[test]
+    fn no_field_means_no_info_and_a_bare_route_prints_alone() {
+        assert!(InputRouteInfo::from_outcome(&outcome(json!({"x": 1}))).is_none());
+        let r = InputRouteInfo::from_outcome(&outcome(json!({"input_route": "ax"}))).unwrap();
+        assert_eq!(r.describe(), "ax");
     }
 }
