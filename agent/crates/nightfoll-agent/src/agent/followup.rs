@@ -233,6 +233,7 @@ impl Agent {
         if rep.rules.iter().any(|r| r == "empty_input") {
             return;
         }
+        self.note_own_acts(rep);
         let turn = Turn {
             text: text.trim().to_string(),
             outcome: outcome_of(rep),

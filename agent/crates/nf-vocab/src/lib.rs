@@ -265,7 +265,12 @@ impl Vocabulary {
     }
 
     /// Add a prepared term.
-    pub fn add_term(&mut self, term: Term) {
+    pub fn add_term(&mut self, mut term: Term) {
+        // "5) Pinterest" is entry five of a list: the number is not part of the name.
+        let bare = term.text.trim_start_matches(|c: char| c.is_ascii_digit());
+        if bare.len() < term.text.len() && bare.starts_with([')', '.']) {
+            term.text = bare[1..].trim().to_string();
+        }
         if term.text.chars().filter(|c| c.is_alphanumeric()).count() < 2 {
             return;
         }

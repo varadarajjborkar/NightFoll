@@ -17,6 +17,8 @@ mod drag;
 mod dupes;
 mod echo;
 mod events;
+/// The colour of an element, read from the pixels.
+pub mod hue;
 mod like;
 mod media;
 mod namematch;
@@ -33,6 +35,8 @@ mod scope;
 mod search_ask;
 mod settle;
 mod skills;
+/// What a person points at by kind, name and rough place.
+pub mod spatial;
 mod state;
 mod text;
 mod tree;

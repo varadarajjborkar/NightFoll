@@ -67,8 +67,8 @@ struct HostNotification: MCP.Notification {
 
 /// Where the label sits relative to the cursor image, pure so it is tested without a screen.
 enum CaptionPlacement {
-    /// Extra gap between the label image and the "NightFoll" pill (the image has its own transparent border).
-    static let gap: CGFloat = 0
+    /// Extra gap between the label image and the arrow (the image has its own transparent border).
+    static let gap: CGFloat = -4
     /// Distance kept from the screen edge.
     static let margin: CGFloat = 6
 
@@ -79,8 +79,8 @@ enum CaptionPlacement {
         let imageH = CursorArt.size.height
         let tipLayer = CGPoint(x: CursorArt.tip.x, y: imageH - CursorArt.tip.y)
         let layerOrigin = CGPoint(x: tip.x - tipLayer.x, y: tip.y - tipLayer.y)  // cursor layer's origin in view coordinates
-        var x = CursorArt.tip.x + 14 - CaptionArt.border  // the pill's left edge
-        var y = -1 - gap - label.height  // under the pill
+        var x = CursorArt.tip.x + 14 - CaptionArt.border  // right of the arrow's lower corner
+        var y = -1 - gap - label.height  // under the arrow
         if layerOrigin.y + y < margin { y = imageH + 2 }  // above the arrow instead
         let left = layerOrigin.x + x
         if left + label.width > screen.width - margin { x -= left + label.width - (screen.width - margin) }
@@ -89,23 +89,24 @@ enum CaptionPlacement {
     }
 }
 
-/// The look of the label: a deep-violet rounded rectangle with a thin white edge and white text, the
-/// accent family of the NightFoll pill. Dark fill with white text and a light edge reads on both light
-/// and dark windows. Drawn into a bitmap.
+/// The look of the status pill: the violet of the cursor with a slim white edge, white words, and room at the
+/// left for the living mark (`StatusOrb`). Drawn into a bitmap.
 enum CaptionArt {
-    static let height: CGFloat = 19
+    static let height: CGFloat = 22
     /// Transparent border around the label for its shadow.
     static let border: CGFloat = 4
     static let padding: CGFloat = 9
     static let maxWidth: CGFloat = 300
-    static let fill = CGColor(red: 0.17, green: 0.13, blue: 0.38, alpha: 0.94)
-    static let edge = CGColor(gray: 1, alpha: 0.88)
-    static let font = NSFont.systemFont(ofSize: 11, weight: .medium)
+    /// Room for the mark and the gap after it.
+    static let leading: CGFloat = StatusOrb.size + 5
+    static let fill = CursorArt.accent
+    static let edge = CGColor(gray: 1, alpha: 1)
+    static let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
 
     /// Size of the label for `text` (points).
     static func size(for text: String) -> CGSize {
         let w = (text as NSString).size(withAttributes: [.font: font]).width
-        return CGSize(width: Swift.min(maxWidth, ceil(w) + padding * 2 + 2), height: height)
+        return CGSize(width: Swift.min(maxWidth, ceil(w) + leading + padding * 2 + 2), height: height)
     }
 
     /// Renders the label at `scale` pixels per point. The image has a 4 point transparent border for the shadow.
@@ -129,7 +130,7 @@ enum CaptionArt {
         ctx.restoreGState()
         ctx.addPath(path)
         ctx.setStrokeColor(edge)
-        ctx.setLineWidth(1)
+        ctx.setLineWidth(0.8)
         ctx.strokePath()
 
         let gc = NSGraphicsContext(cgContext: ctx, flipped: true)
@@ -138,10 +139,17 @@ enum CaptionArt {
         let para = NSMutableParagraphStyle()
         para.alignment = .center
         para.lineBreakMode = .byTruncatingTail
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white, .paragraphStyle: para]
+        // White on this violet needs a hint of shade behind the letters to be read at this size.
+        let shade = NSShadow()
+        shade.shadowColor = NSColor(srgbRed: 0.24, green: 0.05, blue: 0.5, alpha: 0.75)
+        shade.shadowBlurRadius = 1.5
+        shade.shadowOffset = NSSize(width: 0, height: -0.5)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font, .foregroundColor: NSColor.white, .paragraphStyle: para, .shadow: shade,
+        ]
         let textH = ceil(font.ascender - font.descender)
         NSAttributedString(string: text, attributes: attrs)
-            .draw(in: CGRect(x: rect.minX + padding, y: rect.minY + (rect.height - textH) / 2, width: rect.width - padding * 2, height: textH))
+            .draw(in: CGRect(x: rect.minX + padding + leading, y: rect.minY + (rect.height - textH) / 2, width: rect.width - padding * 2 - leading, height: textH))
         NSGraphicsContext.restoreGraphicsState()
         guard let img = ctx.makeImage() else { return nil }
         return (img, total)

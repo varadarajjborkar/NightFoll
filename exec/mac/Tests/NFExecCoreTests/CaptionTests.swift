@@ -64,12 +64,14 @@ final class CaptionPlacementTests: XCTestCase {
         return CGRect(x: layerOrigin.x + o.x, y: layerOrigin.y + o.y, width: l.width, height: l.height)
     }
 
-    func testItSitsUnderThePillInTheMiddleOfTheScreen() {
+    func testItSitsUnderTheArrowInTheMiddleOfTheScreen() {
         let tip = CGPoint(x: 600, y: 500)
         let r = rect(tip: tip)
-        let pillBottom = tip.y - (CursorArt.size.height - CursorArt.tip.y) + (-1)
-        XCTAssertLessThanOrEqual(r.maxY, pillBottom + 0.5, "below the pill")
-        XCTAssertEqual(r.minX + CaptionArt.border, tip.x + 14, accuracy: 0.01, "left edge lines up with the pill")
+        // The arrow reaches 26 points below its tip; the pill (inside its transparent border) starts under that.
+        let arrowBottom = tip.y - CursorArt.arrowHeight + 1
+        XCTAssertLessThanOrEqual(r.maxY - CaptionArt.border, arrowBottom + 0.5, "below the arrow")
+        XCTAssertGreaterThan(r.maxY - CaptionArt.border, arrowBottom - 9, "and close to it")
+        XCTAssertEqual(r.minX + CaptionArt.border, tip.x + 14, accuracy: 0.01)
     }
 
     func testNearTheBottomEdgeItMovesAboveTheArrow() {
@@ -148,7 +150,7 @@ final class CaptionArtTests: XCTestCase {
         let mid = px.rgba(Int(CaptionArt.border * 2) + 6, px.h / 2)
         XCTAssertGreaterThan(mid.a, 200)
         XCTAssertGreaterThan(mid.b, mid.r, "violet, not grey")
-        XCTAssertLessThan(mid.r, 90, "dark fill")
+        XCTAssertEqual(Int(mid.r), 184, accuracy: 12, "the violet of the cursor")
         // white text pixels in the middle, away from the edge ring
         let textZone = (Int(CaptionArt.border * 2) + 16)...(px.w - Int(CaptionArt.border * 2) - 16)
         XCTAssertGreaterThan(px.whiteCount(in: textZone), 40, "text drawn in white")
@@ -165,20 +167,20 @@ final class CaptionArtTests: XCTestCase {
         XCTAssertEqual(CGFloat(art.image.width), CaptionArt.maxWidth + CaptionArt.border * 2)
     }
 
-    func testWhiteTextOnTheFillIsReadableOnLightAndDark() {
-        // The fill is dark enough for white text (WCAG contrast at least 7), and the white edge
-        // separates it from a dark window while the dark fill separates it from a light one.
-        func lum(_ c: CGColor) -> Double {
-            let k = c.components ?? [0, 0, 0, 1]
-            func f(_ v: CGFloat) -> Double { let d = Double(v); return d <= 0.03928 ? d / 12.92 : pow((d + 0.055) / 1.055, 2.4) }
-            return 0.2126 * f(k[0]) + 0.7152 * f(k[1]) + 0.0722 * f(k[2])
-        }
-        let fill = lum(CaptionArt.fill)
-        XCTAssertGreaterThan(1.05 / (fill + 0.05), 7)
-        XCTAssertGreaterThan(CaptionArt.fill.alpha, 0.9)
+    /// The pill has the violet of the cursor by the user's wish. White on it alone has a contrast of only 2.9,
+    /// so the letters are heavy and stand on a dark shade: next to the white there must be pixels darker than
+    /// the fill.
+    func testTheWhiteWordsStandOnAShade() throws {
+        XCTAssertEqual(CaptionArt.fill, CursorArt.accent)
         XCTAssertGreaterThan(CaptionArt.edge.alpha, 0.8)
-        let onLight = (1.05) / (fill + 0.05)
-        XCTAssertGreaterThan(onLight, 7, "against a white window the dark fill is the contrast")
+        let art = try XCTUnwrap(CaptionArt.image(text: "Opening YouTube", scale: 2))
+        let px = try XCTUnwrap(Pixels(art.image))
+        var shaded = 0
+        for y in 0..<px.h { for x in Int((CaptionArt.border + CaptionArt.padding + CaptionArt.leading) * 2)..<(px.w - 20) {
+            let p = px.rgba(x, y)
+            if p.a > 200, p.r < 165, p.b > 120 { shaded += 1 }
+        } }
+        XCTAssertGreaterThan(shaded, 120)
     }
 
     func testRenderingIsCheap() throws {

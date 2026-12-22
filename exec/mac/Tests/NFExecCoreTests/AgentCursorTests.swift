@@ -488,8 +488,8 @@ final class CursorSinkTests: XCTestCase {
 final class CursorArtTests: XCTestCase {
     func testTheCursorImageIsDrawnAndNotTheSystemArrow() throws {
         let img = try XCTUnwrap(CursorArt.image(scale: 2))
-        XCTAssertEqual(img.width, 184)
-        XCTAssertEqual(img.height, 100)
+        XCTAssertEqual(img.width, Int(CursorArt.size.width) * 2)
+        XCTAssertEqual(img.height, Int(CursorArt.size.height) * 2)
         let data = try XCTUnwrap(img.dataProvider?.data as Data?)
         func pixel(_ x: Int, _ y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
             let i = y * img.bytesPerRow + x * 4
@@ -502,9 +502,11 @@ final class CursorArtTests: XCTestCase {
         XCTAssertLessThan(body.g, 140)
         // The corner is empty.
         XCTAssertEqual(pixel(img.width - 2, 2).a, 0)
-        // The pill (bottom right) has accent pixels too.
-        let pill = pixel(Int((CursorArt.tip.x + 18) * 2), Int((CursorArt.tip.y + 34) * 2))
-        XCTAssertGreaterThan(pill.a, 200)
+        // Just outside of the left edge of the body is the slim white border.
+        let left = (0..<Int(CursorArt.size.width)).map { pixel($0, Int((CursorArt.tip.y + 12) * 2)) }
+        XCTAssertTrue(left.contains { $0.a > 200 && $0.r > 235 && $0.g > 215 && $0.b > 235 })
+        // Nothing is written under the arrow any more: the lower right corner is empty.
+        XCTAssertLessThan(pixel(img.width - 3, img.height - 3).a, 30)
     }
 
     func testPanelFlagsNeverTakeFocusAndPassClicksThrough() {
@@ -518,7 +520,9 @@ final class CursorArtTests: XCTestCase {
         XCTAssertTrue(p.styleMask.contains(.borderless))
         XCTAssertEqual(p.level, .screenSaver)
         XCTAssertTrue(p.collectionBehavior.isSuperset(of: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]))
-        XCTAssertEqual(p.sharingType, .none)
+        // A demo can be filmed with the cursor in it; the agent's own pictures leave it out by window.
+        XCTAssertEqual(OverlayPanel.sharing([:]), .readOnly)
+        XCTAssertEqual(OverlayPanel.sharing(["NIGHTFOLL_CURSOR_IN_RECORDINGS": "0"]), .none)
         XCTAssertFalse(p.isVisible, "creating the panel shows nothing")
     }
 }

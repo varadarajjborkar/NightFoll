@@ -119,7 +119,7 @@ fn has_more_parts(goal: &str) -> bool {
 
 /// The sentence that asks, out of talk: "That's not a profile. Could you select the last one?".
 /// All of it when several sentences ask, or none clearly does.
-fn asking_part(said: &str) -> &str {
+pub(super) fn asking_part(said: &str) -> &str {
     let mut asks = said
         .split_inclusive(['.', '?', '!'])
         .map(str::trim)
@@ -214,8 +214,9 @@ fn may_be_unfinished(goal: &str, last_tool: &str) -> bool {
             .any(|x| x == "and");
     match last_tool {
         "ui_click" | "ui_type" => !single || joined,
-        // A key does its work without showing it: only a request with more parts goes on.
-        "ui_key" => joined,
+        // A key or a menu command does its work without showing it: only a request with more parts
+        // goes on ("select all of it and make it bold").
+        "ui_key" | "menu_select" => joined,
         "app_open" | "app_focus" | "browser_open_url" | "settings_open" | "browser_tab_new"
         | "browser_tab_switch" => {
             // "Start the stopwatch" opened the clock, and that starts nothing.
@@ -1222,7 +1223,7 @@ fn belongs_to(e: &Element, list: &[&Element]) -> Option<String> {
 }
 
 /// One line per control or text.
-fn lines(list: &[&Element]) -> Vec<String> {
+fn lines(list: &[&Element], area: Option<(i64, i64, i64, i64)>) -> Vec<String> {
     list.iter()
         .map(|e| {
             let twin = e.is_actionable()
@@ -1252,6 +1253,10 @@ fn lines(list: &[&Element]) -> Vec<String> {
                 if on {
                     out.push_str(&format!(", {name}"));
                 }
+            }
+            // Where it stands, when they said where.
+            if let (Some(f), Some(a)) = (e.frame, area) {
+                out.push_str(&format!(", at the {}", nf_screen::spatial::place_of(f, a)));
             }
             out
         })
@@ -1347,6 +1352,23 @@ impl Agent {
     ) {
         if !self.finish_requests || self.platform == Platform::Android {
             return;
+        }
+        // "Activate the Chrome tab" planned as a switch to no tab in particular: the browser is
+        // brought to the front.
+        for c in calls.iter_mut().filter(|c| c.name == "browser_tab_switch") {
+            let aimed = ["index", "match", "relative"]
+                .iter()
+                .any(|k| c.arguments.get(k).is_some());
+            if let (false, Some(b)) = (
+                aimed,
+                c.arguments
+                    .get("browser")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            ) {
+                rep.rules.push("browser_to_front".into());
+                *c = ToolCall::new("app_open", json!({ "app": b }));
+            }
         }
         // "Play it" is planned without a look at the screen, and what is selected there counts.
         if matches!(calls.as_slice(), [c] if c.name == "media_play_pause") {
@@ -1788,6 +1810,14 @@ impl Agent {
         {
             return;
         }
+        // What was found by plain sense or by its description was the whole request.
+        let sure = rep
+            .rules
+            .iter()
+            .any(|r| r.starts_with("own.") || r.starts_with("described"));
+        if sure && held.is_empty() && !unfound && !has_more_parts(asking_part(goal)) {
+            return;
+        }
         // "Search YouTube" opened youtube.com: the page that is open is what they asked for.
         if held.is_empty() && !unfound && last_tool == "browser_open_url" {
             let url = rep
@@ -1873,7 +1903,9 @@ impl Agent {
             plain::message(&rep.message, &rep.calls, &before)
         };
         // The screen as it was before the first plan ran, to tell whether that did anything.
-        let first = lines(&listed(&before, goal));
+        let places = nf_screen::spatial::said(goal).place.is_some();
+        let area = |els: &[Element]| places.then(|| nf_screen::spatial::area_of(els)).flatten();
+        let first = lines(&listed(&before, goal), area(&before));
         let mut seen = first.clone();
         let mut steps_run = 0;
         let mut typed = false;
@@ -1905,7 +1937,7 @@ impl Agent {
             } else {
                 menus::fitting(goal, &menus, 5)
             };
-            let mut now = lines(&list);
+            let mut now = lines(&list, area(&els));
             now.extend(
                 commands
                     .iter()

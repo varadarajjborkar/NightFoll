@@ -267,6 +267,8 @@ pub fn search_ask(text: &str) -> Option<SearchAsk> {
         _ if box_said && PREPS.contains(&low[0].as_str()) && low.len() > 1 && !is_place(&low) => {
             (join(&tail[1..]), Vec::new())
         }
+        // "search in Marvel Comics": no such place, so the "in" is a slip.
+        _ if low[0] == "in" && low.len() > 1 && !is_place(&low) => (join(&tail[1..]), Vec::new()),
         // "search in YouTube X"
         _ if PREPS.contains(&low[0].as_str())
             && low.len() > 2

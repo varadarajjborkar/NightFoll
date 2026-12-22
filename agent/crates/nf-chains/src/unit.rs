@@ -292,10 +292,17 @@ impl UnitAction {
             }
             "window_close" | "window_minimize" | "window_maximize" => {
                 say = call.name.replace("window_", "").replace('_', " ") + " the window";
-                want.tree = true;
-                expects_change = true;
-                // The window set or its frame changes; content that merely moved is no evidence.
-                posts.push(Post::StateChanged);
+                if s("app").is_some_and(|a| !a.is_empty()) {
+                    // A window of a named app may stand behind the one in front, and then nothing
+                    // in front changes: the tool reads the window back itself.
+                    trust_tool = true;
+                } else {
+                    want.tree = true;
+                    expects_change = true;
+                    // The window set or its frame changes; content that merely moved is no
+                    // evidence.
+                    posts.push(Post::StateChanged);
+                }
             }
             "ui_click" => {
                 say = "click".into();

@@ -552,26 +552,45 @@ impl Agent {
                     && s.outcome.data.get("value_changed").and_then(Value::as_bool) == Some(false)
             });
         if lost {
-            Self::nap(Duration::from_millis(900), cancel).await;
-            self.px.bump();
-            let els = self
-                .px_elements_req(cancel, rep, None)
-                .await
-                .unwrap_or_default();
-            let empty = page_search_box(&els)
-                .map(|i| &els[i])
-                .filter(|e| !e.value.to_lowercase().contains(&ask.query.to_lowercase()));
-            // The title names what was searched: it worked, whatever the box says.
-            let there = els.iter().any(|e| {
-                e.role == "WebArea" && e.label.to_lowercase().contains(&ask.query.to_lowercase())
-            });
-            if let Some(e) = empty.filter(|_| !there) {
+            // The new box may take a moment to be there, and so may the page the empty search led to.
+            for wait in [600, 900, 1500] {
+                Self::nap(Duration::from_millis(wait), cancel).await;
+                if cancel.is_cancelled() {
+                    break;
+                }
+                self.px.bump();
+                let els = self
+                    .px_elements_req(cancel, rep, None)
+                    .await
+                    .unwrap_or_default();
+                let query = ask.query.to_lowercase();
+                // The title names what was searched: it worked, whatever the box says.
+                if els
+                    .iter()
+                    .any(|e| e.role == "WebArea" && e.label.to_lowercase().contains(&query))
+                {
+                    break;
+                }
+                let Some(e) = page_search_box(&els)
+                    .map(|i| &els[i])
+                    .filter(|e| !e.value.to_lowercase().contains(&query))
+                else {
+                    continue;
+                };
                 rep.rules.push("place_search:typed_again".into());
                 let again = in_box_calls(e, &ask.query, self.platform);
                 let steps = self
                     .authorize_and_run(again, &tr.text, false, trace, cancel, rep, started)
                     .await;
                 self.remember(&tr.text, &steps);
+                let took = steps.iter().any(|s| {
+                    s.call.name == "ui_type"
+                        && s.outcome.data.get("value_changed").and_then(Value::as_bool)
+                            != Some(false)
+                });
+                if took {
+                    break;
+                }
             }
         }
         let mut changed = !self.cfg.perception.enabled || matches!(target, Where::Site(_));

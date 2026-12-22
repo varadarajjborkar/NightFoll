@@ -8,6 +8,7 @@ mod caption;
 mod chain;
 mod chains;
 mod closetop;
+mod describe;
 mod dictation;
 mod digest;
 mod evidence;
@@ -30,6 +31,7 @@ mod question;
 mod repair;
 mod salience;
 mod scrollfix;
+mod sense;
 mod skills;
 mod stale;
 mod tabfix;
@@ -280,6 +282,8 @@ pub struct Agent {
     digest: DigestState,
     installed: Vec<String>,
     running_sig: Mutex<Vec<String>>,
+    /// What the agent did itself, for "undo that".
+    own: sense::OwnActs,
     conformance: String,
     mstate: Mutex<MachineState>,
     scan_real: bool,
@@ -515,6 +519,7 @@ impl Agent {
             digest: DigestState::default(),
             installed,
             running_sig: Mutex::new(Vec::new()),
+            own: sense::OwnActs::default(),
             mstate: Mutex::new(mstate),
             scan_real,
             px: Px::new(has_stream),
@@ -1520,6 +1525,29 @@ impl Agent {
             Some(Some(c)) => Some(c),
             None => None,
         };
+        // "Scroll down until I say stop."
+        if let Some(dir) = sense::scrolls_on(&tr.text).filter(|_| self.finish_requests) {
+            self.scroll_on(dir, cancel, rep).await;
+            return;
+        }
+        // The dots of a window, keys said as words, a count of tabs, "undo what you did".
+        let pre = match pre {
+            None if click.is_none() => match self.plain_sense(&tr.text, cancel, rep).await {
+                Some(sense::Sense::Calls(c)) => Some(c),
+                Some(sense::Sense::Say(t)) => {
+                    rep.route = Route::Reply;
+                    rep.message.clone_from(&t);
+                    rep.reply = Some(t);
+                    return;
+                }
+                Some(sense::Sense::Noise) => {
+                    rep.route = Route::Ignored;
+                    return;
+                }
+                None => None,
+            },
+            p => p,
+        };
         // "All right." once offers and questions are answered asks for nothing: it is read, and
         // no action of any route runs for it.
         let ack = pre.is_none() && nf_chains::gate::is_acknowledgement(&tr.text);
@@ -1605,6 +1633,14 @@ impl Agent {
                 None => None,
             },
         };
+        // "The openrouter link in the center", "the fourth picture": found by what was said of it.
+        let pre = match pre {
+            None if !ack => self.described(&tr.text, trace, cancel, rep).await,
+            p => p,
+        };
+        if pre.as_ref().is_some_and(Vec::is_empty) {
+            return;
+        }
         // 0b2. Requests that sit inside long sentences or need the screen: scroll to the end, a tab by
         // name, "open X" with an X tab open, a row of a list, "close Wi-Fi" in System Settings.
         // The precedence gate first: "open bains" with three accounts on the page is a question,
@@ -1877,9 +1913,29 @@ impl Agent {
         {
             return;
         }
-        let steps = self
-            .authorize_and_run(calls, &tr.text, true, trace, cancel, rep, started)
-            .await;
+        // A key pressed as often as was said, or as tabs were closed: each press is a step of its
+        // own, since the floor takes the same key twice in one plan for a slip of the model.
+        let counted = calls.len() > 1
+            && calls.iter().all(|c| c.name == "ui_key")
+            && rep.rules.iter().any(|r| r.starts_with("own."));
+        let steps = if counted {
+            let mut all = Vec::new();
+            for c in calls {
+                let ran = self
+                    .authorize_and_run(vec![c], &tr.text, false, trace, cancel, rep, started)
+                    .await;
+                let went = !ran.is_empty() && ran.iter().all(|s| s.outcome.ok);
+                all.extend(ran);
+                if !went || cancel.is_cancelled() {
+                    break;
+                }
+                Self::nap(Duration::from_millis(350), cancel).await;
+            }
+            all
+        } else {
+            self.authorize_and_run(calls, &tr.text, true, trace, cancel, rep, started)
+                .await
+        };
         if rep.route == Route::Cancelled || rep.route == Route::Refused {
             return;
         }
@@ -2890,7 +2946,25 @@ impl Agent {
                             "click snap"
                         );
                     }
-                    let outcome = Self::nothing_moved(&call, outcome);
+                    let mut outcome = Self::nothing_moved(&call, outcome);
+                    // A page that is still loading has nothing to scroll yet.
+                    if call.name == "ui_scroll"
+                        && !outcome.ok
+                        && self.finish_requests
+                        && self.platform != Platform::Android
+                        && !cancel.is_cancelled()
+                    {
+                        Self::nap(Duration::from_millis(900), cancel).await;
+                        let opts = Self::call_opts(cancel, 4000);
+                        let args = call.arguments.clone();
+                        if let Ok(o) = self.mcp.call_tool("ui_scroll", args, opts).await {
+                            let o = Self::nothing_moved(&call, o);
+                            if o.ok {
+                                rep.rules.push("scrolled_later".into());
+                                outcome = o;
+                            }
+                        }
+                    }
                     let input_route = InputRouteInfo::from_outcome(&outcome);
                     if let Some(r) = &input_route {
                         // One event per pointer action: which way it reached the app and why.

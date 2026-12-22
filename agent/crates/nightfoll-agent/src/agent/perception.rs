@@ -644,6 +644,13 @@ impl Agent {
         if self.opens_app_in_front(&tr.text, cancel).await {
             return ScreenRoute::Planner;
         }
+        // "It had to click here somewhere": told, not asked.
+        if self.finish_requests
+            && tr.text.split_whitespace().count() > 14
+            && !evidence::clearly_asks(&tr.text)
+        {
+            return ScreenRoute::Planner;
+        }
         if !is_screen_request(&tr.text, blocking) {
             if !self.names_a_contact(&tr.text) {
                 return ScreenRoute::Planner;

@@ -194,6 +194,10 @@ fn marker_at(ws: &[Word], i: usize) -> Option<(usize, Marker)> {
             end_or_break_at(ws, i + 2).then_some((2, Marker::Cancel))
         }
         "stop" => {
+            // "Scroll down until I say stop": the word is named, not said.
+            if i > 0 && matches!(n(ws, i - 1), "say" | "says" | "saying" | "said") {
+                return None;
+            }
             let nx = n(ws, i + 1);
             if ws[i].brk || i + 1 >= ws.len() || matches!(nx, "stop" | "wait") {
                 return Some((1, Marker::Cancel));

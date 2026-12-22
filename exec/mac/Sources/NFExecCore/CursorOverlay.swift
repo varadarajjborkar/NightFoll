@@ -4,21 +4,41 @@ import Foundation
 import QuartzCore
 import ScreenCaptureKit
 
-/// The look of the NightFoll cursor: an accent-coloured arrow with a small "NightFoll" pill, nothing like
-/// the system arrow. Drawn into a bitmap so a unit test can check it without any window.
+/// The look of the NightFoll cursor: the violet arrow with three round corners (the user's design of
+/// 22 December 2026) with a very slim white edge, nothing like the system arrow. Drawn as a path, so it
+/// is sharp at every scale, into a bitmap a unit test can check without any window.
 enum CursorArt {
     /// Logical size of the image and the point of the arrow tip inside it (top-left origin).
-    static let size = CGSize(width: 92, height: 50)
+    static let size = CGSize(width: 38, height: 38)
     static let tip = CGPoint(x: 8, y: 8)
-    static let accent = CGColor(red: 0.486, green: 0.361, blue: 1.0, alpha: 1.0)
+    /// #B879FC, the colour of the design.
+    static let accent = CGColor(srgbRed: 184 / 255, green: 121 / 255, blue: 252 / 255, alpha: 1)
+    /// Width of the white edge that shows around the arrow.
+    static let edge: CGFloat = 0.8
 
-    /// The arrow outline with its tip at the origin, pointing up and to the left like the system arrow.
-    static func arrowPath(in ctx: CGContext, origin o: CGPoint) {
-        let k: CGFloat = 1.25
-        let pts: [(CGFloat, CGFloat)] = [(0, 0), (0, 17), (4.4, 13.4), (7.2, 19.8), (10.0, 18.6), (7.2, 12.4), (12.8, 12.4)]
-        ctx.move(to: CGPoint(x: o.x + pts[0].0 * k, y: o.y + pts[0].1 * k))
-        for p in pts.dropFirst() { ctx.addLine(to: CGPoint(x: o.x + p.0 * k, y: o.y + p.1 * k)) }
-        ctx.closePath()
+    /// Height of the arrow in points; the design is 942 units high.
+    static let arrowHeight: CGFloat = 27
+    /// Where it points, in units of the design: the outermost spot of the round corner at the top left.
+    static let hot = CGPoint(x: 343, y: 192)
+
+    /// The outline in units of the design (1254 x 1254, y down), measured from the picture: round corners at
+    /// the tip, the right and the bottom, straight edges that touch them, and one hollow between the last two.
+    static let design: CGPath = {
+        let p = CGMutablePath()
+        let deg = CGFloat.pi / 180
+        p.addRelativeArc(center: CGPoint(x: 422, y: 270), radius: 112, startAngle: 177 * deg, delta: 132.4 * deg)
+        p.addRelativeArc(center: CGPoint(x: 1005, y: 728), radius: 94, startAngle: -50.6 * deg, delta: 140.6 * deg)
+        p.addRelativeArc(center: CGPoint(x: 795, y: 1010), radius: 188, startAngle: -90 * deg, delta: -53.3 * deg)
+        p.addRelativeArc(center: CGPoint(x: 444, y: 1004), radius: 96, startAngle: 36.7 * deg, delta: 140.3 * deg)
+        p.closeSubpath()
+        return p
+    }()
+
+    /// The arrow with the spot it points at on `origin`.
+    static func arrowPath(origin o: CGPoint) -> CGPath {
+        let k = arrowHeight / 942
+        var t = CGAffineTransform(translationX: o.x - hot.x * k, y: o.y - hot.y * k).scaledBy(x: k, y: k)
+        return design.copy(using: &t) ?? design
     }
 
     /// Renders the cursor at `scale` pixels per point. The CGContext is top-left origin inside.
@@ -31,40 +51,19 @@ enum CursorArt {
         ctx.translateBy(x: 0, y: size.height)
         ctx.scaleBy(x: 1, y: -1)
 
-        // Arrow with a soft shadow, a white edge and the accent fill.
+        // The edge with a soft shadow that lifts it off any page, then the arrow as designed on it.
+        let arrow = arrowPath(origin: tip)
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 3, color: CGColor(gray: 0, alpha: 0.35))
-        arrowPath(in: ctx, origin: tip)
-        ctx.setFillColor(accent)
+        ctx.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 3.5, color: CGColor(gray: 0, alpha: 0.4))
+        ctx.addPath(arrow)
         ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
-        ctx.setLineWidth(1.6)
+        ctx.setLineWidth(edge * 2)
         ctx.setLineJoin(.round)
-        ctx.drawPath(using: .fillStroke)
+        ctx.strokePath()
         ctx.restoreGState()
-
-        // The pill: rounded accent rectangle with the label in white.
-        let pill = CGRect(x: tip.x + 14, y: tip.y + 26, width: 64, height: 17)
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 2.5, color: CGColor(gray: 0, alpha: 0.3))
-        ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 8.5, cornerHeight: 8.5, transform: nil))
+        ctx.addPath(arrow)
         ctx.setFillColor(accent)
         ctx.fillPath()
-        ctx.restoreGState()
-        ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 8.5, cornerHeight: 8.5, transform: nil))
-        ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.9))
-        ctx.setLineWidth(1)
-        ctx.strokePath()
-
-        let gc = NSGraphicsContext(cgContext: ctx, flipped: true)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = gc
-        let para = NSMutableParagraphStyle()
-        para.alignment = .center
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold), .foregroundColor: NSColor.white, .paragraphStyle: para,
-        ]
-        NSAttributedString(string: "NightFoll", attributes: attrs).draw(in: CGRect(x: pill.minX, y: pill.minY + 2, width: pill.width, height: pill.height))
-        NSGraphicsContext.restoreGraphicsState()
         return ctx.makeImage()
     }
 }
@@ -73,6 +72,13 @@ enum CursorArt {
 final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// The cursor and its status show in screen recordings, so a demo can be filmed. The agent's own
+    /// screenshots and change stream leave these windows out by themselves (`OverlayCapture`).
+    /// `NIGHTFOLL_CURSOR_IN_RECORDINGS=0` hides them from recordings too.
+    static func sharing(_ env: [String: String]) -> NSWindow.SharingType {
+        env["NIGHTFOLL_CURSOR_IN_RECORDINGS"] == "0" ? .none : .readOnly
+    }
 
     /// Borderless, non-activating, click-through, on every Space, above full-screen windows, without a shadow.
     static func make(frame: CGRect, screen: NSScreen?) -> OverlayPanel {
@@ -87,9 +93,135 @@ final class OverlayPanel: NSPanel {
         p.hidesOnDeactivate = false
         p.isExcludedFromWindowsMenu = true
         p.animationBehavior = .none
-        p.sharingType = .none
+        p.sharingType = sharing(ProcessInfo.processInfo.environment)
         p.becomesKeyOnlyIfNeeded = true
         return p
+    }
+}
+
+/// How the status pill moves: it springs in from a little smaller, new words melt into the old ones, and it
+/// is gone quickly. With "Reduce motion" on it only fades.
+enum PillMotion {
+    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    static func appear(_ layer: CALayer) {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = 0.14
+        layer.add(fade, forKey: "pillFade")
+        guard !reduced else { return }
+        let s = CASpringAnimation(keyPath: "transform")
+        // Anchored at the corner by the arrow, so it seems to come out of the cursor.
+        s.fromValue = CATransform3DMakeScale(0.86, 0.86, 1)
+        s.toValue = CATransform3DIdentity
+        s.mass = 1
+        s.stiffness = 480
+        s.damping = 30
+        s.duration = s.settlingDuration
+        layer.add(s, forKey: "pillSpring")
+    }
+
+    static func melt(_ layer: CALayer) {
+        let t = CATransition()
+        t.type = .fade
+        t.duration = 0.2
+        t.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(t, forKey: "pillMelt")
+    }
+
+    static func vanish(_ layer: CALayer) {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = 0.16
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(fade, forKey: "pillFade")
+    }
+}
+
+/// The living mark at the left of the status pill: a small flower of light that turns slowly and breathes,
+/// with a soft glow behind it that swells in the same breath.
+final class StatusOrb {
+    static let size: CGFloat = 13
+    let layer = CALayer()
+    private let glow = CAGradientLayer()
+    private let body = CALayer()
+    private let petals = CALayer()
+    private var running = false
+
+    private static let white = CGColor(gray: 1, alpha: 1)
+
+    init() {
+        let d = Self.size
+        layer.bounds = CGRect(x: 0, y: 0, width: d, height: d)
+        layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        layer.opacity = 0
+        glow.type = .radial
+        glow.colors = [CGColor(gray: 1, alpha: 0.75), CGColor(gray: 1, alpha: 0)]
+        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        glow.endPoint = CGPoint(x: 1, y: 1)
+        glow.frame = layer.bounds.insetBy(dx: -4, dy: -4)
+        glow.opacity = 0.5
+        layer.addSublayer(glow)
+        body.frame = layer.bounds
+        layer.addSublayer(body)
+        petals.frame = body.bounds
+        body.addSublayer(petals)
+        let p = d * 0.5
+        for i in 0..<5 {
+            let a = CGFloat(i) * 2 * .pi / 5
+            let leaf = CALayer()
+            leaf.bounds = CGRect(x: 0, y: 0, width: p, height: p)
+            leaf.cornerRadius = p / 2
+            leaf.position = CGPoint(x: d / 2 + cos(a) * d * 0.23, y: d / 2 + sin(a) * d * 0.23)
+            leaf.backgroundColor = CGColor(gray: 1, alpha: 0.5)
+            petals.addSublayer(leaf)
+        }
+        let core = CALayer()
+        core.bounds = CGRect(x: 0, y: 0, width: d * 0.46, height: d * 0.46)
+        core.cornerRadius = d * 0.23
+        core.position = CGPoint(x: d / 2, y: d / 2)
+        core.backgroundColor = Self.white
+        body.addSublayer(core)
+    }
+
+    /// In the middle of the free space at the left end of a pill image of this height.
+    func place(height: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.position = CGPoint(x: CaptionArt.border + CaptionArt.padding + Self.size / 2 - 1, y: height / 2)
+        CATransaction.commit()
+    }
+
+    func run(_ on: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = on ? 1 : 0
+        CATransaction.commit()
+        guard on != running else { return }
+        running = on
+        for l in [glow, body, petals] { l.removeAllAnimations() }
+        guard on, !PillMotion.reduced else { return }
+        let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+        turn.fromValue = 0
+        turn.toValue = -2 * CGFloat.pi
+        turn.duration = 7
+        turn.repeatCount = .infinity
+        petals.add(turn, forKey: "turn")
+        func breath(_ l: CALayer, _ key: String, _ a: CGFloat, _ b: CGFloat) {
+            let x = CABasicAnimation(keyPath: key)
+            x.fromValue = a
+            x.toValue = b
+            x.duration = 1.25
+            x.autoreverses = true
+            x.repeatCount = .infinity
+            x.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            l.add(x, forKey: key)
+        }
+        breath(body, "transform.scale", 0.86, 1.1)
+        breath(glow, "opacity", 0.25, 0.85)
+        breath(glow, "transform.scale", 0.9, 1.25)
     }
 }
 
@@ -100,7 +232,7 @@ final class OverlaySurface {
     let cursorLayer = CALayer()
     /// The caption label, a sublayer of the cursor so it glides and squeezes with it.
     let captionLayer = CALayer()
-    /// The "working" mark: the caption pill with three dots that light in turn.
+    /// The "working" mark: the status pill with the word for it and the living mark.
     let busyLayer = CALayer()
     private(set) var captionSize: CGSize = .zero
     let scale: CGFloat
@@ -126,67 +258,55 @@ final class OverlaySurface {
         buildBusy()
     }
 
-    private static let busySize = CGSize(width: 36 + 2 * CaptionArt.border, height: CaptionArt.height + 2 * CaptionArt.border)
+    /// The words of the pill while the agent works out what to do.
+    static let busyText = "Thinking"
+    private let busyOrb = StatusOrb()
+    private let captionOrb = StatusOrb()
+    private var busySize: CGSize = .zero
 
     private func buildBusy() {
-        busyLayer.anchorPoint = .zero
-        busyLayer.bounds = CGRect(origin: .zero, size: Self.busySize)
-        busyLayer.opacity = 0
-        let pill = CALayer()
-        pill.frame = busyLayer.bounds.insetBy(dx: CaptionArt.border, dy: CaptionArt.border)
-        pill.cornerRadius = CaptionArt.height / 2
-        pill.backgroundColor = CaptionArt.fill
-        pill.borderColor = CaptionArt.edge
-        pill.borderWidth = 1
-        busyLayer.addSublayer(pill)
-        for i in 0..<3 {
-            let dot = CALayer()
-            dot.frame = CGRect(x: 8 + CGFloat(i) * 8, y: CaptionArt.height / 2 - 2.5, width: 5, height: 5)
-            dot.cornerRadius = 2.5
-            dot.backgroundColor = CGColor(gray: 1, alpha: 1)
-            dot.opacity = 0.25
-            pill.addSublayer(dot)
+        if let (img, size) = CaptionArt.image(text: Self.busyText) {
+            busyLayer.contents = img
+            busySize = size
         }
+        busyLayer.contentsScale = 2
+        busyLayer.anchorPoint = .zero
+        busyLayer.bounds = CGRect(origin: .zero, size: busySize)
+        busyLayer.opacity = 0
+        busyLayer.addSublayer(busyOrb.layer)
+        captionLayer.addSublayer(captionOrb.layer)
+        busyOrb.place(height: busySize.height)
         cursorLayer.addSublayer(busyLayer)
     }
 
     func setBusy(_ on: Bool) {
-        let dots = busyLayer.sublayers?.first?.sublayers ?? []
+        let was = busyLayer.opacity > 0
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         busyLayer.opacity = on ? 1 : 0
-        busyLayer.position = CaptionPlacement.origin(tip: cursorLayer.position, label: Self.busySize, screen: displayBounds.size)
-        for (i, dot) in dots.enumerated() {
-            dot.removeAllAnimations()
-            guard on else { continue }
-            let a = CAKeyframeAnimation(keyPath: "opacity")
-            a.values = [0.25, 1.0, 0.25, 0.25]
-            a.keyTimes = [0, 0.25, 0.5, 1]
-            a.duration = 0.9
-            a.repeatCount = .infinity
-            a.timeOffset = 0.9 - Double(i) * 0.18
-            dot.add(a, forKey: "busy")
-        }
+        busyLayer.position = CaptionPlacement.origin(tip: cursorLayer.position, label: busySize, screen: displayBounds.size)
         CATransaction.commit()
+        busyOrb.run(on)
+        if on, !was { PillMotion.appear(busyLayer) }
+        if !on, was { PillMotion.vanish(busyLayer) }
     }
 
     /// Puts a rendered label under the cursor (or removes it with nil).
     func setCaption(_ image: CGImage?, size: CGSize, animated: Bool) {
+        let was = captionLayer.opacity > 0 && captionLayer.contents != nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         captionLayer.contents = image
         captionSize = image == nil ? .zero : size
         captionLayer.bounds = CGRect(origin: .zero, size: captionSize)
         captionLayer.opacity = image == nil ? 0 : 1
+        captionOrb.place(height: size.height)
         placeCaption()
-        if animated, image != nil {
-            let a = CABasicAnimation(keyPath: "opacity")
-            a.fromValue = 0
-            a.toValue = 1
-            a.duration = 0.12
-            captionLayer.add(a, forKey: "captionIn")
-        }
         CATransaction.commit()
+        captionOrb.run(image != nil)
+        guard animated, image != nil else { return }
+        // New words in a pill that is there melt into the old ones; a new pill springs in.
+        if was { PillMotion.melt(captionLayer) } else { PillMotion.appear(captionLayer) }
     }
 
     /// Keeps the label on this display: below the pill, above the arrow near the bottom, pulled in at the sides.

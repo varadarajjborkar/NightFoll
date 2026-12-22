@@ -155,6 +155,17 @@ impl Agent {
         }) {
             return SalOut::Pass;
         }
+        // Long talk that asks for nothing holds names all the same.
+        if self.finish_requests
+            && tr.text.split_whitespace().count() > 14
+            && !evidence::clearly_asks(&tr.text)
+        {
+            return SalOut::Pass;
+        }
+        // An address is gone to, and a menu is a menu: neither is a name to look for in the window.
+        if self.finish_requests && (has_address(&low) || opens_a_menu(&low)) {
+            return SalOut::Pass;
+        }
         // "in system settings", "the settings app": the OS is named, it wins the ladder.
         if self.sal.is_scoped(&tr.text) {
             return SalOut::Pass;
@@ -219,9 +230,25 @@ impl Agent {
                 && nf_screen::page_search_box(&els)
                     .is_some_and(|i| !els[i].value.trim().is_empty())
                 && matches!(kind, "result" | "results");
+            // Headlines are what a search engine lists. A shop or a wall of pictures lists cards.
+            let engine = nf_screen::spatial::is_search_page(&els);
             els = nf_screen::content_elements(&els);
             let mut heads = nf_screen::headline_links(&els);
-            if results && u.ordinal.is_some() && heads.is_empty() {
+            if results && !engine && heads.is_empty() {
+                let cards = nf_screen::spatial::pictures(&els);
+                let n = u
+                    .ordinal
+                    .as_ref()
+                    .and_then(|o| if o.last { Some(cards.len()) } else { o.n });
+                if let Some(e) = n
+                    .filter(|_| cards.len() > 2)
+                    .and_then(|n| cards.get(n.checked_sub(1)?))
+                {
+                    let r = e.r#ref.clone();
+                    return self.sal_click(rep, &els, &r, "card of the page");
+                }
+            }
+            if results && engine && u.ordinal.is_some() && heads.is_empty() {
                 heads = self
                     .scroll_to_headlines(cancel, rep)
                     .await
@@ -692,6 +719,61 @@ fn asks_to_open(said: &str) -> bool {
     })
 }
 
+/// "Go to en.wikipedia.org": a word of the request is a web address.
+fn has_address(low: &str) -> bool {
+    low.split_whitespace().any(|w| {
+        let w = w.trim_end_matches(['.', ',', '?', '!']);
+        let host = w.split_once("://").map_or(w, |(_, r)| r);
+        let host = host.split('/').next().unwrap_or("");
+        host.rsplit_once('.').is_some_and(|(a, tld)| {
+            a.len() > 1
+                && a.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+                && matches!(
+                    tld,
+                    "com"
+                        | "org"
+                        | "net"
+                        | "io"
+                        | "ai"
+                        | "in"
+                        | "dev"
+                        | "app"
+                        | "co"
+                        | "edu"
+                        | "gov"
+                        | "me"
+                )
+        })
+    })
+}
+
+/// "Show me the view menu", "open the File menu".
+fn opens_a_menu(low: &str) -> bool {
+    let w: Vec<&str> = low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    w.iter().any(|x| matches!(*x, "show" | "open"))
+        && w.windows(2).any(|p| {
+            p[1] == "menu"
+                && matches!(
+                    p[0],
+                    "view"
+                        | "file"
+                        | "edit"
+                        | "window"
+                        | "help"
+                        | "format"
+                        | "go"
+                        | "history"
+                        | "tools"
+                        | "insert"
+                        | "apple"
+                )
+        })
+}
+
 /// A colour was said that no label on the screen carries.
 fn colour_unread(text: &str, els: &[nf_screen::Element]) -> bool {
     const COLOURS: [&str; 11] = [
@@ -715,4 +797,18 @@ fn closes_something_else(text: &str, els: &[nf_screen::Element], r: &str) -> boo
             let l = e.label.to_lowercase();
             !["close", "dismiss", "cross"].iter().any(|w| l.contains(w))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_and_a_menu_are_not_names_of_the_window() {
+        assert!(has_address("open chrome and go to en.wikipedia.org"));
+        assert!(has_address("go to https://news.example.com/x."));
+        assert!(!has_address("open thesis draft v3.docx") && !has_address("click it. now"));
+        assert!(opens_a_menu("show me the view menu") && opens_a_menu("open the file menu"));
+        assert!(!opens_a_menu("open the lunch menu"));
+    }
 }
