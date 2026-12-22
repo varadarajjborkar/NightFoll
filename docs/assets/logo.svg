@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="512" height="512" role="img" aria-label="NightFoll">
+  <defs>
+    <filter id="lift" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#5B2A91" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <rect x="8" y="8" width="1238" height="1238" rx="270" fill="#FFFFFF" stroke="#E7DDF6" stroke-width="10"/>
+  <g transform="translate(105.7 161.5) scale(0.74)" filter="url(#lift)">
+    <path d="M310.2 275.9 A112 112 0 0 1 493.1 183.5 L1064.7 655.4 A94 94 0 0 1 1005.0 822.0 L795.0 822.0 A188 188 0 0 0 644.3 897.6 L521.0 1061.4 A96 96 0 0 1 348.1 1009.0 Z" fill="#B879FC"/>
+  </g>
+</svg>
