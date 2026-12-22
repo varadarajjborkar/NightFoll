@@ -245,6 +245,17 @@ final class BrowserTabTests: XCTestCase {
         XCTAssertEqual(out.fields["tabs_after"], .int(2))
     }
 
+    func testTheCurrentTabIsClosedByItsOwnButtonWhenAnotherPanelHasTheKeyboard() async throws {
+        let f = FakeBrowser(["A", "B", "C"], selected: 2)
+        f.closeButtons = true
+        f.closeKillsWindow = true
+        f.windows = 2
+        _ = try await kb(f).close(index: nil, match: nil)
+        XCTAssertEqual(f.pressed, ["close button 2"])
+        XCTAssertEqual(f.titles, ["A", "C"])
+        XCTAssertEqual(f.windows, 2)
+    }
+
     func testCloseByTitleSelectsThenCloses() async throws {
         let f = FakeBrowser(["Inbox", "Chess.com", "Instagram"], selected: 1)
         let out = try await kb(f).close(index: nil, match: "chess")

@@ -14,18 +14,27 @@ static TECHNICAL: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
+/// A label short enough to be said.
+fn sayable(l: &str) -> Option<&str> {
+    let l = l.trim();
+    (!l.is_empty() && l.chars().count() <= 48).then_some(l)
+}
+
 fn label_of<'a>(r: &str, els: &'a [Element]) -> Option<&'a str> {
     els.iter()
         .find(|e| e.r#ref == r)
-        .map(|e| e.label.trim())
-        .filter(|l| !l.is_empty() && l.chars().count() <= 48)
+        .and_then(|e| sayable(&e.label))
 }
 
 /// What a finished call did, in words.
 fn said(c: &ExecutedCall, els: &[Element]) -> String {
     let arg = |k: &str| c.args.get(k).and_then(Value::as_str);
     match c.tool.as_str() {
-        "ui_click" => match arg("ref").and_then(|r| label_of(r, els)) {
+        "ui_click" => match c.on.as_deref().and_then(sayable).or_else(|| {
+            arg("ref")
+                .filter(|_| c.on.is_none())
+                .and_then(|r| label_of(r, els))
+        }) {
             Some(l) => format!("Clicked {l}."),
             None => "Clicked it.".into(),
         },
@@ -102,7 +111,25 @@ mod tests {
             ms: 1.0,
             snap: None,
             input_route: None,
+            on: None,
         }
+    }
+
+    #[test]
+    fn what_was_pressed_keeps_its_name_after_the_screen_changed() {
+        let after = nf_screen::parse_tree("e18 RadioButton \"gallery view\" @1,1,9,9");
+        let mut c = call("ui_click", json!({"ref": "e18"}), "Clicked e18 at 337,316.");
+        c.on = Some("Desktop".into());
+        assert_eq!(
+            message("Clicked e18 at 337,316.", &[c.clone()], &after),
+            "Clicked Desktop."
+        );
+        // It had no name then: the name the ref has now belongs to something else.
+        c.on = Some(String::new());
+        assert_eq!(
+            message("Clicked e18 at 337,316.", &[c], &after),
+            "Clicked it."
+        );
     }
 
     #[test]

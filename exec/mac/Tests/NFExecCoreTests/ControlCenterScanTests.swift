@@ -134,4 +134,12 @@ final class ControlCenterScanTests: XCTestCase {
         MenuBars.sourcesOverride = [src("none", [])]
         XCTAssertTrue(MenuBarDiagnostic.report(trusted: true).contains("control_center: NOT FOUND"))
     }
+
+    func testTheIconsOfMacOS27BelongToTheMenuBarAgent() {
+        XCTAssertTrue(MenuBars.systemBundles.contains("com.apple.MenuBarAgent"))
+        XCTAssertTrue(MenuBars.isStatusItem(role: "AXButton", ours: true, known: false))
+        XCTAssertTrue(MenuBars.isStatusItem(role: "AXGroup", ours: false, known: true))
+        XCTAssertFalse(MenuBars.isStatusItem(role: "AXMenuBarItem", ours: false, known: false))
+        XCTAssertFalse(MenuBars.isStatusItem(role: "AXStaticText", ours: true, known: false))
+    }
 }

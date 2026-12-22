@@ -304,14 +304,14 @@ extension ToolRegistry {
                 if let f = frame, AXUIElementGetPid(el, &owner) == .success, owner != HostWindows.shared.hidden() {
                     try await HostWindows.shared.uncover(CGPoint(x: f.midX, y: f.midY))
                 }
-                if let f = frame, let cover = CoverCheck.coveringApp(el, at: CGPoint(x: f.midX, y: f.midY)) {
-                    throw ToolFailure(.failed, "element \(ref) is covered by a window of \(cover); look at the screen again")
-                }
+                var names: CFArray?
+                AXUIElementCopyActionNames(el, &names)
+                let presses = ((names as? [String]) ?? []).contains(kAXPressAction as String)
+                let canPress = refAX && presses && plain && button == "left" && count == 1
+                let cover = frame.flatMap { CoverCheck.coveringApp(el, at: CGPoint(x: $0.midX, y: $0.midY)) }
+                let hidden = { (app: String) in ToolFailure(.failed, "element \(ref) is covered by a window of \(app); look at the screen again") }
+                if let cover, !(cover.bubble && canPress) { throw hidden(cover.app) }
                 if plain, button == "left", count == 1 {
-                    var names: CFArray?
-                    AXUIElementCopyActionNames(el, &names)
-                    let actions = (names as? [String]) ?? []
-                    let canPress = refAX && actions.contains(kAXPressAction as String)
                     if canPress, let f = frame { AgentCursor.shared.showAction(at: CGPoint(x: f.midX, y: f.midY)) }
                     if canPress, AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
                         // A press through accessibility does not put the cursor in a box, a click does.
@@ -320,6 +320,7 @@ extension ToolRegistry {
                         }
                         return ToolOutput("Clicked \(ref).", ["ref": .string(ref), "route": .string("AXPress"), "input_route": .string(InputRoute.ax.rawValue)])
                     }
+                    if let cover { throw hidden(cover.app) }
                 }
                 if plain, button == "right", refAX {
                     if let f = frame { AgentCursor.shared.showAction(at: CGPoint(x: f.midX, y: f.midY)) }

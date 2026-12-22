@@ -110,6 +110,88 @@ fn exact<'a>(said: &str, paths: &'a [Vec<String>]) -> Option<&'a Vec<String>> {
     hits.next().is_none().then_some(one)
 }
 
+/// "Hide the sidebar" where the menu, last read before it was shown, still says "Show Sidebar": the
+/// command with its title turned round. The executor reads the title again from the open menu.
+fn turned(said: &str, paths: &[Vec<String>]) -> Option<Vec<String>> {
+    let w = words(said);
+    let (from, to) = [("Show", "Hide"), ("Hide", "Show")]
+        .into_iter()
+        .find(|(_, to)| w.iter().any(|x| x == &to.to_lowercase()))?;
+    let other: Vec<Vec<String>> = paths
+        .iter()
+        .filter_map(|p| {
+            let leaf = p.last()?.strip_prefix(from)?;
+            let mut p = p.clone();
+            *p.last_mut()? = format!("{to}{leaf}");
+            Some(p)
+        })
+        .collect();
+    exact(said, &other).cloned()
+}
+
+/// "Make a new document", "start a new note": the one command of the menus that makes it.
+fn new_one<'a>(said: &str, paths: &'a [Vec<String>]) -> Option<&'a Vec<String>> {
+    const ASKS: &[&str] = &[
+        "make", "create", "start", "open", "give", "add", "me", "a", "an", "the", "please", "can",
+        "could", "would", "you", "uh", "um", "okay", "ok", "now", "just", "so", "and", "yeah", "i",
+        "want", "need", "to", "for", "blank", "empty", "another", "here", "one",
+    ];
+    let w = words(said);
+    let made = w.iter().any(|x| {
+        matches!(
+            x.as_str(),
+            "make" | "create" | "start" | "open" | "give" | "add" | "want" | "need"
+        )
+    });
+    let what: Vec<&str> = w
+        .iter()
+        .map(String::as_str)
+        .filter(|x| !ASKS.contains(x))
+        .collect();
+    let thing = match what.as_slice() {
+        ["new", thing @ ..] if made && thing.len() <= 2 => thing,
+        _ => return None,
+    };
+    let only = |want: &[&str]| {
+        let mut hits = paths
+            .iter()
+            .filter(|p| p.last().is_some_and(|l| words(l) == want));
+        hits.next().filter(|_| hits.next().is_none())
+    };
+    let named: Vec<&str> = std::iter::once("new")
+        .chain(thing.iter().copied())
+        .collect();
+    let plain = matches!(thing, [] | ["document" | "doc" | "file" | "page"]);
+    only(&named).or_else(|| {
+        plain
+            .then(|| only(&["new"]).or_else(|| only(&["new", "document"])))
+            .flatten()
+    })
+}
+
+/// "Go to the applications folder", "click on the desktop folder": the place as the Go menu of the
+/// file manager lists it, also when its side bar is hidden.
+fn folder<'a>(said: &str, paths: &'a [Vec<String>]) -> Option<&'a Vec<String>> {
+    const ASKS: &[&str] = &[
+        "go", "to", "open", "show", "click", "select", "switch", "take", "me", "on", "the", "my",
+        "a", "please", "can", "could", "would", "you", "uh", "um", "okay", "ok", "now", "just",
+        "so", "and", "yeah", "up", "i", "want", "in", "into",
+    ];
+    let w = words(said);
+    if !w.iter().any(|x| x == "folder") {
+        return None;
+    }
+    let what: Vec<String> = w
+        .into_iter()
+        .filter(|x| x != "folder" && !ASKS.contains(&x.as_str()))
+        .collect();
+    let mut hits = paths.iter().filter(|p| {
+        p.first().is_some_and(|m| m.eq_ignore_ascii_case("go"))
+            && p.last().is_some_and(|l| words(l) == what)
+    });
+    hits.next().filter(|_| !what.is_empty())
+}
+
 impl Agent {
     /// The commands in the menus of the app in front, or nothing for a browser, whose menus hold
     /// what the browser tools already do.
@@ -177,7 +259,8 @@ impl Agent {
         let mut g = self.menus.lock().unwrap_or_else(|e| e.into_inner());
         *g = Menus {
             app,
-            at: Some(Instant::now()),
+            // An app that is still starting has no menus yet: they are read again next time.
+            at: (paths.len() > 5).then(Instant::now),
             paths: paths.clone(),
         };
         paths
@@ -198,8 +281,24 @@ impl Agent {
         if words(&tr.text).len() > 9 || !nf_chains::gate::has_request(&tr.text) {
             return None;
         }
-        let paths = self.app_menus(cancel).await;
-        let p = exact(&tr.text, &paths)?;
+        let mut paths = self.app_menus(cancel).await;
+        let front = self.px.front().0;
+        let menu_like = words(&tr.text)
+            .iter()
+            .any(|w| matches!(w.as_str(), "new" | "show" | "hide" | "save"));
+        if menu_like
+            && paths.len() <= 5
+            && !front.is_empty()
+            && !nf_chains::observe::is_browser(&front)
+        {
+            Self::nap(Duration::from_millis(600), cancel).await;
+            paths = self.app_menus(cancel).await;
+        }
+        let p = exact(&tr.text, &paths)
+            .or_else(|| new_one(&tr.text, &paths))
+            .or_else(|| folder(&tr.text, &paths))
+            .cloned()
+            .or_else(|| turned(&tr.text, &paths))?;
         rep.rules.push("menu_command".into());
         Some(vec![ToolCall::new("menu_select", json!({ "path": p }))])
     }
@@ -293,5 +392,73 @@ mod tests {
         assert_eq!(exact("Show the sidebar.", &p).unwrap()[1], "Show Sidebar");
         assert!(exact("Save it as draft two", &p).is_none());
         assert!(exact("Turn on the word count", &p).is_none());
+    }
+
+    fn listed(items: &[&str]) -> Vec<Vec<String>> {
+        items
+            .iter()
+            .map(|p| p.split('>').map(str::to_string).collect())
+            .collect()
+    }
+
+    #[test]
+    fn a_new_one_is_the_command_that_makes_it() {
+        let edit = listed(&["File>New", "File>Open", "File>Save"]);
+        assert_eq!(new_one("make a new document", &edit).unwrap()[1], "New");
+        assert_eq!(
+            new_one("could you create a new file please", &edit).unwrap()[1],
+            "New"
+        );
+        assert!(new_one("make a new folder", &edit).is_none());
+        assert!(new_one("make a new document called Budget", &edit).is_none());
+        assert!(new_one("what is new here", &edit).is_none());
+        let files = listed(&[
+            "File>New Finder Window",
+            "File>New Folder",
+            "Go>Applications",
+        ]);
+        assert_eq!(
+            new_one("create a new folder", &files).unwrap()[1],
+            "New Folder"
+        );
+        assert!(new_one("make a new document", &files).is_none());
+    }
+
+    #[test]
+    fn a_title_that_switches_is_known_by_its_other_half() {
+        let p = listed(&[
+            "View>Show Sidebar",
+            "View>Show Path Bar",
+            "Finder>Hide Finder",
+        ]);
+        assert_eq!(
+            turned("hide the sidebar", &p).unwrap(),
+            ["View", "Hide Sidebar"]
+        );
+        assert!(turned("hide it", &p).is_none());
+        assert!(turned("hide the ruler", &p).is_none());
+        assert!(turned("show the sidebar", &p).is_none());
+    }
+
+    #[test]
+    fn a_folder_is_found_without_the_side_bar() {
+        let p = listed(&[
+            "Go>Applications",
+            "Go>Documents",
+            "Go>Desktop",
+            "File>New Folder",
+        ]);
+        let go = |s: &str| folder(s, &p).map(|x| x[1].clone());
+        assert_eq!(
+            go("go to the applications folder").as_deref(),
+            Some("Applications")
+        );
+        assert_eq!(
+            go("click on the desktop folder").as_deref(),
+            Some("Desktop")
+        );
+        assert_eq!(go("go to the holiday folder"), None);
+        assert_eq!(go("delete the documents folder"), None);
+        assert_eq!(go("go to the desktop"), None);
     }
 }

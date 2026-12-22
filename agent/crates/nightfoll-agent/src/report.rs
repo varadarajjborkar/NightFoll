@@ -47,6 +47,10 @@ pub struct ExecutedCall {
     pub snap: Option<SnapInfo>,
     /// How a pointer action reached the app, when the Mac executor reported it.
     pub input_route: Option<InputRouteInfo>,
+    /// The name of the element it acted on, read before it ran: afterwards its ref is another's.
+    /// It may hold somebody's message, so it never goes into a report.
+    #[serde(skip)]
+    pub on: Option<String>,
 }
 
 /// How one pointer action was delivered (`input_route*` fields of a `ui_click`, `ui_move`, `ui_drag` or

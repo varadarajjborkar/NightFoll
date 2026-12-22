@@ -352,6 +352,15 @@ impl Agent {
         let Some(hit) = apps.resolve(&spoken, false) else {
             return;
         };
+        // "Open YouTube on Safari": the address is opened in that browser, which brings it along.
+        let ask = format!(" {} ", finish::asking_part(&tr.text).to_lowercase());
+        if nf_chains::observe::is_browser(&hit.name)
+            && [" open ", " go to ", " visit "]
+                .iter()
+                .any(|v| ask.contains(v))
+        {
+            return;
+        }
         if let Some(front) = self.context_snapshot().frontmost_app {
             if apps
                 .names_for(&front)

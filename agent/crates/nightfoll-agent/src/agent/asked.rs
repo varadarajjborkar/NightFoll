@@ -132,6 +132,259 @@ pub(super) fn after_talk(text: &str) -> Option<String> {
     Some(request.join(" "))
 }
 
+/// The sentences of `text`, each without the words around its request.
+fn plain_sentences(text: &str) -> Vec<Vec<String>> {
+    text.split_inclusive(['.', '?', '!'])
+        .fold(Vec::<String>::new(), |mut all, part| {
+            // A dot inside an address ends nothing.
+            let joined = all
+                .last()
+                .is_some_and(|l| l.ends_with('.') && !part.starts_with(char::is_whitespace));
+            match all.last_mut().filter(|_| joined) {
+                Some(l) => l.push_str(part),
+                None => all.push(part.to_string()),
+            }
+            all
+        })
+        .iter()
+        .map(|s| {
+            s.split_whitespace()
+                .map(bare)
+                .filter(|w| {
+                    !w.is_empty()
+                        && !matches!(
+                            w.as_str(),
+                            "uh" | "um" | "please" | "yeah" | "okay" | "ok" | "so" | "now" | "i'll"
+                        )
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// "Please close Instagram. Uh close Safari.": two short requests of one kind, each with its own
+/// thing. Read as one with two parts, where the second would else take the place of the first.
+pub(super) fn two_acts(text: &str) -> Option<String> {
+    let all = plain_sentences(text);
+    let verb = |w: &Vec<String>| {
+        matches!(
+            w[0].as_str(),
+            "open" | "close" | "quit" | "minimize" | "hide"
+        )
+        .then(|| w[0].clone())
+    };
+    let first = verb(all.first()?)?;
+    let same = (2..=3).contains(&all.len())
+        && all.iter().all(|w| {
+            verb(w).as_ref() == Some(&first)
+                && (2..=5).contains(&w.len())
+                && !w.iter().any(|x| LEANS.contains(&x.as_str()) || x == "and")
+        });
+    let mut names: Vec<&[String]> = all.iter().map(|w| &w[1..]).collect();
+    names.dedup();
+    (same && names.len() == all.len()).then(|| {
+        all.iter()
+            .map(|w| w.join(" "))
+            .collect::<Vec<_>>()
+            .join(" and ")
+    })
+}
+
+/// "Why did it open a new tab over here? I'm uh okay, close this tab.": talk that ends in a short
+/// request complete in itself. `None` when the talk before it asks for something too.
+pub(super) fn ends_with_act(text: &str) -> Option<String> {
+    let (talk, last) = text
+        .trim()
+        .trim_end_matches(['.', '!', '?', ' '])
+        .rsplit_once([',', '.', '?', '!'])?;
+    let w: Vec<String> = last
+        .split_whitespace()
+        .map(bare)
+        .filter(|w| {
+            !matches!(
+                w.as_str(),
+                "" | "uh"
+                    | "um"
+                    | "please"
+                    | "just"
+                    | "now"
+                    | "okay"
+                    | "so"
+                    | "could"
+                    | "can"
+                    | "would"
+                    | "you"
+            )
+        })
+        .collect();
+    let w: Vec<&str> = w.iter().map(String::as_str).collect();
+    let far = matches!(
+        w.as_slice(),
+        ["scroll", "up" | "down", "all", "the", "way"]
+            | ["scroll", "all", "the", "way", "up" | "down"]
+            | ["scroll", "all", "the", "way", "up" | "down", _]
+            | ["scroll", "to", "the", "top" | "bottom" | "end"]
+    );
+    // "Nobody asked to click on that. Please close this tab.": only the second half asks.
+    let talk = talk
+        .split(['.', '?', '!'])
+        .filter(|s| {
+            let s = format!(" {} ", s.to_lowercase().replace('\u{2019}', "'"));
+            ![
+                " nobody ",
+                " didn't ask ",
+                " did not ask ",
+                " never asked ",
+                " not asking ",
+                " wasn't asking ",
+            ]
+            .iter()
+            .any(|n| s.contains(n))
+        })
+        .collect::<Vec<_>>()
+        .join(".");
+    let asks = super::evidence::clearly_asks(&talk);
+    let act = far
+        || matches!(
+            w.as_slice(),
+            [
+                "close" | "reload" | "refresh" | "minimize",
+                "this" | "the" | "that",
+                "tab" | "window" | "page"
+            ]
+        );
+    (act && !asks).then(|| w.join(" "))
+}
+
+/// Addresses as speech-to-text hears them: "github dot form" is "github dot com".
+pub(super) fn heard_address(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut hit = false;
+    let out: Vec<String> = words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let com = i > 0
+                && bare(words[i - 1]) == "dot"
+                && matches!(
+                    bare(w).as_str(),
+                    "form" | "calm" | "come" | "comb" | "kom" | "gom" | "com."
+                );
+            if com {
+                hit = true;
+                let end: String = w
+                    .chars()
+                    .rev()
+                    .take_while(|c| !c.is_alphanumeric())
+                    .collect();
+                format!("com{}", end.chars().rev().collect::<String>())
+            } else {
+                (*w).to_string()
+            }
+        })
+        .collect();
+    hit.then(|| out.join(" "))
+}
+
+/// After a scroll: "even more", "slowly even more", and "scroll up" as it is misheard ("girl up",
+/// "scroll off"). `dir` is where the last scroll went, 1 for down.
+pub(super) fn scroll_again(text: &str, dir: i64) -> Option<String> {
+    let w: Vec<String> = text
+        .split_whitespace()
+        .map(bare)
+        .filter(|w| {
+            !matches!(
+                w.as_str(),
+                "" | "uh" | "um" | "please" | "yeah" | "okay" | "could" | "you" | "and" | "no"
+            )
+        })
+        .collect();
+    let w: Vec<&str> = w.iter().map(String::as_str).collect();
+    let way = if dir < 0 { "up" } else { "down" };
+    let more = w
+        .iter()
+        .any(|x| matches!(*x, "more" | "further" | "again" | "going"))
+        && w.iter().all(|x| {
+            matches!(
+                *x,
+                "more"
+                    | "further"
+                    | "again"
+                    | "going"
+                    | "keep"
+                    | "even"
+                    | "slowly"
+                    | "little"
+                    | "bit"
+                    | "a"
+                    | "some"
+                    | "once"
+            )
+        });
+    if more {
+        return Some(format!("scroll {way}"));
+    }
+    match w.as_slice() {
+        ["scroll", "off" | "of"] => Some("scroll up".into()),
+        ["girl" | "curl" | "scrawl" | "school" | "stroll" | "skull" | "roll" | "crawl" | "score"
+        | "squirrel", d @ ("up" | "down")] => Some(format!("scroll {d}")),
+        _ => None,
+    }
+}
+
+/// "You still haven't searched Barbie", "it didn't even close the X tab": what was not done is
+/// what is wanted. `None` when no thing is named.
+pub(super) fn still_wanted(text: &str) -> Option<String> {
+    // In a long talk it is a story of what went wrong, and the request comes after it.
+    if text.split_whitespace().count() > 16 {
+        return None;
+    }
+    let text = text.to_lowercase().replace('\u{2019}', "'");
+    text.split(['.', '?', '!', ',']).find_map(|part| {
+        let w: Vec<&str> = part.split_whitespace().collect();
+        let not = w
+            .iter()
+            .position(|x| matches!(*x, "haven't" | "hasn't" | "didn't"))?;
+        w[not.saturating_sub(3)..not]
+            .iter()
+            .any(|x| matches!(*x, "you" | "it"))
+            .then_some(())?;
+        let rest: Vec<&str> = w[not + 1..]
+            .iter()
+            .copied()
+            .skip_while(|x| matches!(*x, "even" | "still" | "yet" | "actually" | "really"))
+            .collect();
+        let (verb, thing) = rest.split_first()?;
+        let verb = match *verb {
+            "searched" | "search" => "search for",
+            "closed" | "close" => "close",
+            "opened" | "open" => "open",
+            "played" | "play" => "play",
+            _ => return None,
+        };
+        let mut thing: Vec<&str> = thing
+            .iter()
+            .copied()
+            .filter(|x| !matches!(*x, "uh" | "um"))
+            .collect();
+        if verb == "search for" && thing.first() == Some(&"for") {
+            thing.remove(0);
+        }
+        while matches!(
+            thing.last(),
+            Some(&("now" | "yet" | "anyway" | "still" | "though"))
+        ) {
+            thing.pop();
+        }
+        let leans = thing
+            .iter()
+            .any(|x| LEANS.contains(x) || matches!(*x, "anything" | "what" | "you" | "me"));
+        (!thing.is_empty() && thing.len() <= 6 && !leans)
+            .then(|| format!("{verb} {}", thing.join(" ")))
+    })
+}
+
 /// "Yeah, go ahead and now up": a direction with no verb is a scroll.
 pub(super) fn bare_direction(text: &str) -> Option<String> {
     let words: Vec<String> = text.split_whitespace().map(bare).collect();
@@ -270,6 +523,10 @@ pub(crate) fn passed_on(text: &str) -> bool {
         matches!(p[0], "they" | "he" | "she")
             && matches!(p[1], "keep" | "keeps" | "kept" | "always")
             && matches!(p[2], "saying" | "say" | "says" | "telling" | "shouting")
+            // "Subscribe, like, share, they all say the same thing."
+            || matches!(p[0], "they" | "everyone" | "everybody")
+                && (matches!(p[1], "all") && matches!(p[2], "say" | "said" | "do")
+                    || matches!(p[1], "says" | "say") && p[2] == "that")
     });
     quoted || keep
 }
@@ -292,7 +549,85 @@ mod tests {
     }
 
     #[test]
+    fn short_requests_in_a_row_are_both_asked() {
+        assert_eq!(
+            two_acts("Uh yeah. I'll okay please close Instagram. Uh close safari.").as_deref(),
+            Some("close instagram and close safari")
+        );
+        assert_eq!(two_acts("Open Notes. Close Mail."), None);
+        assert_eq!(two_acts("Close this. Close it."), None);
+        assert_eq!(two_acts("Close Safari. Close Safari."), None);
+        assert_eq!(two_acts("Open github.com."), None);
+    }
+
+    #[test]
+    fn what_was_not_done_is_what_is_wanted() {
+        assert_eq!(
+            still_wanted("Are you still haven't searched Barbie?").as_deref(),
+            Some("search for barbie")
+        );
+        assert_eq!(
+            still_wanted("Okay, it didn't even close the X tab now, I don't know why.").as_deref(),
+            Some("close the x tab")
+        );
+        assert_eq!(still_wanted("It didn't open."), None);
+        assert_eq!(still_wanted("Okay, it didn't search for you."), None);
+        assert_eq!(still_wanted("You didn't close it"), None);
+        assert_eq!(still_wanted("I haven't searched the drawer"), None);
+    }
+
+    #[test]
+    fn a_scroll_goes_on_and_is_misheard() {
+        assert_eq!(
+            scroll_again("Slowly even more.", -1).as_deref(),
+            Some("scroll up")
+        );
+        assert_eq!(
+            scroll_again("a little more", 1).as_deref(),
+            Some("scroll down")
+        );
+        assert_eq!(scroll_again("Girl up.", -1).as_deref(), Some("scroll up"));
+        assert_eq!(scroll_again("click on more", 1), None);
+        assert_eq!(scroll_again("call up", 1), None);
+    }
+
+    #[test]
+    fn dot_form_is_dot_com() {
+        assert_eq!(
+            heard_address("Uh search for Github dot form.").as_deref(),
+            Some("Uh search for Github dot com.")
+        );
+        assert_eq!(heard_address("fill in the form"), None);
+    }
+
+    #[test]
+    fn talk_may_end_in_a_request() {
+        assert_eq!(
+            ends_with_act("Nothing happened. Could you please scroll all the way down?").as_deref(),
+            Some("scroll all the way down")
+        );
+        assert_eq!(
+            ends_with_act("No, nobody asked to click on code forces. Please close this tab.")
+                .as_deref(),
+            Some("close this tab")
+        );
+        assert_eq!(
+            ends_with_act("Okay, why did it open a new tab over here using the search query thing? I'm uh uh okay, close this tab.").as_deref(),
+            Some("close this tab")
+        );
+        assert_eq!(ends_with_act("Open the mail tab, close this tab."), None);
+        assert_eq!(
+            ends_with_act("I am not sure what it did there, close it"),
+            None
+        );
+    }
+
+    #[test]
     fn what_others_said_is_not_asked() {
+        assert!(passed_on(
+            "Subscribe, like, share, they all say the same thing."
+        ));
+        assert!(!passed_on("Open the video they all like"));
         assert!(passed_on(
             "Yeah, open the gate at six, that's what the watchman told me."
         ));

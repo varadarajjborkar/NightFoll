@@ -160,7 +160,14 @@ fn chord(text: &str, mac: bool) -> Option<Vec<ToolCall>> {
     let start = w.iter().position(|x| modifier(x).is_some())?;
     let pressed = w[..start]
         .iter()
-        .any(|x| matches!(x.as_str(), "press" | "hit" | "push" | "do" | "use" | "type"));
+        .any(|x| matches!(x.as_str(), "press" | "hit" | "push" | "do" | "use" | "type"))
+        // "Place control plus C": "press", misheard.
+        || start.checked_sub(1).is_some_and(|i| w[i] == "place")
+        // "Close this program by hitting control plus C."
+        || w[..start]
+            .windows(2)
+            .any(|p| p[0] == "by" && matches!(p[1].as_str(), "hitting" | "pressing" | "using"))
+            && w.len() <= 20;
     if !pressed && start > 3 {
         return None;
     }
@@ -298,6 +305,139 @@ fn tabs_named(text: &str) -> Option<Vec<String>> {
         }
     }
     (!names.is_empty() && names.iter().all(|n| n.len() > 2)).then_some(names)
+}
+
+/// "Close the GitHub one", also as it is heard ("close the get up once"): a tab by its name.
+fn the_one_named(text: &str) -> Option<String> {
+    let w = core(text);
+    let w: Vec<&str> = w.iter().map(String::as_str).collect();
+    let ["close" | "shut", name @ .., "one" | "once" | "ones"] = w.as_slice() else {
+        return None;
+    };
+    let vague = name.iter().any(|x| {
+        number(x).is_some()
+            || matches!(
+                *x,
+                "first"
+                    | "last"
+                    | "second"
+                    | "third"
+                    | "next"
+                    | "other"
+                    | "previous"
+                    | "left"
+                    | "right"
+                    | "top"
+                    | "bottom"
+                    | "new"
+                    | "current"
+                    | "same"
+            )
+    });
+    (!name.is_empty() && name.len() <= 3 && !vague).then(|| name.concat())
+}
+
+/// The sound of a name with voiced and unvoiced letters as one: "get up" and "github".
+fn rough_sound(s: &str) -> String {
+    nf_fuzzy::sound_key(s)
+        .chars()
+        .map(|c| match c {
+            'e' => 'i',
+            'o' => 'u',
+            'p' => 'b',
+            'd' => 't',
+            'g' => 'k',
+            'v' => 'f',
+            'j' => 's',
+            c => c,
+        })
+        .collect()
+}
+
+/// The one tab whose site or a word of its title sounds like `heard`.
+fn tab_by_sound(heard: &str, tabs: &[nf_context::TabEntry]) -> Option<u32> {
+    let h = rough_sound(heard);
+    if h.chars().count() < 4 {
+        return None;
+    }
+    let fits: Vec<&nf_context::TabEntry> = tabs
+        .iter()
+        .filter(|t| {
+            let host = t
+                .url
+                .split("://")
+                .nth(1)
+                .and_then(|u| u.split('/').next())
+                .map(|h| h.trim_start_matches("www.").split('.').next().unwrap_or(""))
+                .unwrap_or("")
+                .to_string();
+            words(&t.title)
+                .into_iter()
+                .chain([host])
+                .any(|x| x.chars().count() > 3 && alike(&h, &rough_sound(&x)) >= 0.8)
+        })
+        .collect();
+    match fits.as_slice() {
+        [one] => Some(one.index),
+        many => many.iter().find(|t| t.active).map(|t| t.index),
+    }
+}
+
+/// What of the menu bar was meant, when nothing on the screen is called so: the Apple menu, a
+/// status icon, the notifications.
+enum TopBar {
+    Apple,
+    Icon(&'static str),
+}
+
+fn top_bar(text: &str) -> Option<TopBar> {
+    let w = core(text);
+    if w.len() > 12 {
+        return None;
+    }
+    let has = |l: &[&str]| w.iter().any(|x| l.contains(&x.as_str()));
+    let press = has(&["click", "press", "tap", "hit"]);
+    let opens = press || has(&["open", "show"]);
+    let top = has(&["top", "corner"]) || has(&["bar"]) && has(&["menu"]);
+    // "Apple logo" is also heard as "apple lower".
+    let mark = has(&[
+        "logo", "icon", "symbol", "button", "lower", "local", "logan", "sign",
+    ]);
+    if opens && has(&["apple"]) && (mark || top) && !has(&["music", "tv", "id", "store", "pay"]) {
+        return Some(TopBar::Apple);
+    }
+    if press || opens && top {
+        let joined = format!(" {} ", w.join(" "));
+        for (id, names) in [
+            ("wifi", &[" wifi ", " wi fi ", " wi-fi "][..]),
+            ("bluetooth", &[" bluetooth "][..]),
+            ("battery", &[" battery "][..]),
+        ] {
+            if names.iter().any(|n| joined.contains(n)) && !has(&["settings", "setting"]) {
+                return Some(TopBar::Icon(id));
+            }
+        }
+    }
+    let mine = has(&["mine"]) || words(text).iter().any(|x| x == "my");
+    (opens && has(&["notifications"]) && (mine || top) && !has(&["settings", "turn"]))
+        .then_some(TopBar::Icon("clock"))
+}
+
+/// "Yeah, please close them", "close both of them": tabs that were named just before.
+fn names_no_tab(text: &str) -> bool {
+    let w = core(text);
+    let w: Vec<&str> = w.iter().map(String::as_str).collect();
+    w.first().is_some_and(|x| *x == "close" || *x == "shut")
+        && w.len() > 1
+        && w[1..].iter().all(|x| {
+            matches!(
+                *x,
+                "them" | "both" | "all" | "of" | "those" | "two" | "tabs"
+            )
+        })
+        && w[1..]
+            .iter()
+            .any(|x| matches!(*x, "them" | "both" | "those"))
 }
 
 /// The positions of the named tabs, last first, so that closing one does not move the others.
@@ -660,7 +800,9 @@ impl Agent {
                 ]));
             }
         }
-        if let Some(names) = tabs_named(text) {
+        // "Yeah, please close them", after the tabs were named.
+        let before = names_no_tab(text).then(|| self.previous_text()).flatten();
+        if let Some(names) = tabs_named(before.as_deref().unwrap_or(text)) {
             let front = self.refresh_front(cancel).await.unwrap_or_default();
             if nf_chains::observe::is_browser(&front) {
                 let tabs = self.tabs_of(&front, cancel).await.unwrap_or_default();
@@ -672,6 +814,45 @@ impl Agent {
                             .collect(),
                     ));
                 }
+            }
+        }
+        if let Some(name) = the_one_named(finish::asking_part(text)) {
+            let front = self.refresh_front(cancel).await.unwrap_or_default();
+            if nf_chains::observe::is_browser(&front) {
+                let tabs = self.tabs_of(&front, cancel).await.unwrap_or_default();
+                let at = tab_places(std::slice::from_ref(&name), &tabs)
+                    .and_then(|v| v.first().copied())
+                    .or_else(|| tab_by_sound(&name, &tabs));
+                if let Some(i) = at {
+                    rep.rules.push("own.tab_one".into());
+                    return Some(Sense::Calls(vec![ToolCall::new(
+                        "browser_tab_close",
+                        json!({ "index": i }),
+                    )]));
+                }
+            }
+        }
+        if let Some(b) = top_bar(text).filter(|_| mac) {
+            // Something of the page or window with that name comes first.
+            let word = match b {
+                TopBar::Apple => None,
+                TopBar::Icon("wifi") => Some("wi-fi"),
+                TopBar::Icon("clock") => Some("notifications"),
+                TopBar::Icon(n) => Some(n),
+            };
+            let top = core(text).iter().any(|x| x == "top" || x == "corner");
+            let shown = !top
+                && word.is_some_and(|n| {
+                    self.known_elements()
+                        .iter()
+                        .any(|e| e.is_actionable() && e.label.to_lowercase().contains(n))
+                });
+            if !shown {
+                rep.rules.push("own.top_bar".into());
+                return Some(Sense::Calls(vec![match b {
+                    TopBar::Apple => ToolCall::new("menu_select", json!({ "path": ["Apple"] })),
+                    TopBar::Icon(i) => ToolCall::new("menubar_click", json!({ "item": i })),
+                }]));
             }
         }
         let named = app_words(text);
@@ -687,7 +868,18 @@ impl Agent {
         if let Some((name, tab)) = named {
             let apps = self.fast.resolver().apps().clone();
             if let Some(h) = apps.resolve(&name, false) {
-                let runs = running.iter().any(|r| r.eq_ignore_ascii_case(&h.name));
+                // Some names start with a mark that is not seen.
+                let seen = |r: &str| {
+                    r.trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_lowercase()
+                };
+                let runs = running.iter().any(|r| seen(r) == seen(&h.name));
+                // "Open my Preview", "open WhatsApp again": an app, running or not.
+                let own = words(text)
+                    .iter()
+                    .any(|x| matches!(x.as_str(), "my" | "again" | "app"))
+                    && words(text).iter().any(|x| x == "open" || x == "launch")
+                    && !tab;
                 // As it was said it is for the rules that know more; here only what they miss.
                 let plain = self.fast.bare_app_open(text).is_some()
                     || self.fast.bare_app_switch(text).is_some();
@@ -696,7 +888,7 @@ impl Agent {
                         matches!(e.role.as_str(), "Tab" | "RadioButton" | "TabItem")
                             && e.label.trim().eq_ignore_ascii_case(&name)
                     });
-                if runs && !plain && !shown {
+                if (runs || own) && !plain && !shown {
                     rep.rules.push("own.app_named".into());
                     return Some(Sense::Calls(vec![ToolCall::new(
                         "app_open",
@@ -801,6 +993,23 @@ mod tests {
         );
         assert_eq!(c("press command shift t twice").map(|v| v.len()), Some(2));
         assert_eq!(c("give the command to the team"), None);
+        assert_eq!(
+            c("place control plus C"),
+            Some(vec![r#"ui_key {"chord":"ctrl+c"}"#.to_string()])
+        );
+        assert_eq!(
+            c("Could you please uh Could you close this program running by hitting control plus C?"),
+            Some(vec![r#"ui_key {"chord":"ctrl+c"}"#.to_string()])
+        );
+    }
+
+    #[test]
+    fn them_are_the_tabs_that_were_named() {
+        assert!(names_no_tab("Yeah, please close them."));
+        assert!(names_no_tab("close both of them"));
+        assert!(!names_no_tab("close them and open Mail"));
+        assert!(!names_no_tab("close all tabs"));
+        assert!(!names_no_tab("close"));
     }
 
     #[test]
@@ -956,5 +1165,56 @@ mod tests {
             Some("comet")
         );
         assert_eq!(app_and_new_tab("open a new tab"), None);
+    }
+
+    #[test]
+    fn the_tab_that_sounds_like_the_name() {
+        let tab = |index, title: &str, url: &str| nf_context::TabEntry {
+            index,
+            title: title.into(),
+            url: url.into(),
+            active: false,
+        };
+        let tabs = [
+            tab(1, "Home / X", "https://x.com/home"),
+            tab(2, "GitHub", "https://github.com/"),
+            tab(3, "Perplexity", "https://www.perplexity.ai/"),
+        ];
+        for heard in [
+            "Close the get up once.",
+            "Could you please close the GitUp one?",
+        ] {
+            let n = the_one_named(heard).unwrap();
+            assert_eq!(tab_by_sound(&n, &tabs), Some(2), "{heard}");
+        }
+        assert_eq!(the_one_named("close the last one"), None);
+        assert_eq!(tab_by_sound("mumbai", &tabs), None);
+    }
+
+    #[test]
+    fn the_menu_bar_is_meant() {
+        let t = |s: &str| {
+            top_bar(s).map(|b| match b {
+                TopBar::Apple => "apple",
+                TopBar::Icon(i) => i,
+            })
+        };
+        assert_eq!(
+            t("Click on the apple lower at the top left."),
+            Some("apple")
+        );
+        assert_eq!(
+            t("Uh, could you please open the top uh top left apple uh icon?"),
+            Some("apple")
+        );
+        assert_eq!(t("Uh could you please click on Wi Fi?"), Some("wifi"));
+        assert_eq!(
+            t("Could you please open notifications of mine?"),
+            Some("clock")
+        );
+        assert_eq!(t("open Apple Music"), None);
+        assert_eq!(t("open wifi settings"), None);
+        assert_eq!(t("open notifications"), None);
+        assert_eq!(t("click on the battery settings"), None);
     }
 }

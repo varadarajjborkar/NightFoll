@@ -387,7 +387,14 @@ impl Agent {
         let top = e == Extent::Top;
         rep.rules.push("scroll.extent".into());
         // Aimed at a pane: scrolling at that point, no end-of-document key (it acts on the focus).
-        let doc = at.is_none() && self.document_in_front(cancel).await;
+        // In a browser too: a chat panel beside the page may have the keyboard.
+        let browser = self
+            .refresh_front(cancel)
+            .await
+            .is_some_and(|a| nf_chains::observe::is_browser(&a));
+        let doc = at.is_none()
+            && !(browser && self.finish_requests)
+            && self.document_in_front(cancel).await;
         let mut steps: Vec<PriorStep> = Vec::new();
         let before = self.screen_sig(cancel).await;
         let mut changed = false;

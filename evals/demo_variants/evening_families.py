@@ -164,3 +164,22 @@ def window_dots(r):
         (s, base, [G("Or could you minimize the germinal?", down("Terminal"), [mn("Terminal")], [("c", "fork1")])]),
         (s, base, [N("Oh.", [("c", "ex")]), N("A yo.", [("c", "ex")]), N("Think", [("c", "ex")])]),
     ]
+
+
+@family("misheard")
+def misheard(r):
+    """20:46 the same day: names as speech-to-text wrote them, and complaints that ask for something."""
+    tabs = ["Tune Cellar", "Home / X", "GitHub", "Perplex", "New Tab"]
+    s = browser("Perplex", [el("Heading", "Perplex", 110, 140, 500, 30), el("Link", "Notifications", 110, 200, 140, 30, "notes", on=[["add", "opened", "notes"]]),
+                            el("Button", "Extensions", 1200, 84, 60, 28, "ext", on=[["add", "pressed", "ext"]]),
+                            el("TextField", "Ask anything", 300, 500, 600, 40, "ask", type="ask", replace=True)], tabs, 3)
+    base = {"closed_tabs": [], "opened": [], "pressed": [], "ask": ""}
+    shut = lambda t: [{"closed_tabs": {"set": [t]}}]
+    x = lambda n: ("x", "browser_tab_close", {"index": n})
+    return [
+        (s, base, [G("Close the get up once.", shut("GitHub"), [x(3)], [("c", "notes")])]),
+        (s, base, [G("Could you please close the GitUp one? Why did it go and flip on there? Anyway.", shut("GitHub"), [x(3)], [("c", "notes")])]),
+        (s, base, [N("Replace flows to get them.", [("c", "ext")])]),
+        (s, base, [G("No, nobody asked to click on code forces. Please close this tab.", shut("Perplex"), [x(4)], [("c", "notes")])]),
+        (s, base, [G("Okay, it didn't even close the X tab now, I don't know why.", shut("Home / X"), [x(2)], [x(1)])]),
+    ]

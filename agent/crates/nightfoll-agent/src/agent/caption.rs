@@ -717,6 +717,7 @@ mod tests {
             ms: 1.0,
             snap: None,
             input_route: None,
+            on: None,
         };
         let mut r = report(Route::Fast, None);
         r.calls.push(call(true));

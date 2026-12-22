@@ -150,6 +150,49 @@ pub fn choices_of(els: &[Element], refs: &[String]) -> Vec<Choice> {
     out
 }
 
+/// The rows of a table on a web page. "1." and the title are two cells of one entry, and a line of
+/// small print below it is no entry of its own; what opens an entry is its longest link.
+fn web_rows<'a>(els: &'a [Element], best: Vec<&'a Element>) -> Vec<&'a Element> {
+    let rows: Vec<&Element> = els
+        .iter()
+        .filter(|e| e.role == "Row" && e.enabled && !e.label.trim().is_empty())
+        .collect();
+    let ranked: Vec<&Element> = rows
+        .iter()
+        .copied()
+        .filter(|e| {
+            let first = e.label.split_whitespace().next().unwrap_or_default();
+            first
+                .strip_suffix(['.', ')'])
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        })
+        .collect();
+    let mut entries = if ranked.len() >= 3 {
+        ranked
+    } else if best[0].role == "Cell" && rows.len() >= 3 {
+        rows
+    } else {
+        best
+    };
+    entries.sort_by_key(|e| e.frame.map_or((i64::MAX, i64::MAX), |f| (f.1, f.0)));
+    entries
+        .into_iter()
+        .map(|row| {
+            els.iter()
+                .filter(|l| l.role == "Link" && l.label.trim().chars().count() > 3)
+                .filter(|l| {
+                    row.frame
+                        .zip(l.frame)
+                        .is_some_and(|(r, f)| inside(r, centre(f)))
+                })
+                // The first of two that are as long.
+                .rev()
+                .max_by_key(|l| l.label.chars().count())
+                .unwrap_or(row)
+        })
+        .collect()
+}
+
 /// The list the user sees: the rows of the busiest list role, top to bottom (at least three).
 pub fn listing(els: &[Element]) -> Vec<Choice> {
     let mut best: Vec<&Element> = Vec::new();
@@ -165,6 +208,9 @@ pub fn listing(els: &[Element]) -> Vec<Choice> {
     }
     if best.len() < 3 {
         return Vec::new();
+    }
+    if els.iter().any(|e| e.role == "WebArea") {
+        best = web_rows(els, best);
     }
     let refs: Vec<String> = best.iter().take(8).map(|e| e.r#ref.clone()).collect();
     choices_of(els, &refs)
@@ -332,5 +378,22 @@ mod tests {
         assert!(same_name(&els, "e1").is_empty());
         assert_eq!(same_name(&els, "e3").len(), 2);
         assert_eq!(same_name(&els, "e5").len(), 2);
+    }
+
+    #[test]
+    fn an_entry_of_a_web_table_is_its_link() {
+        let mut t = String::from("e1 WebArea \"News\" @60,188,1320,612");
+        for i in 0..4i64 {
+            let (y, n) = (230 + i * 36, i * 10 + 10);
+            t.push_str(&format!(
+                "\n e{} Row \"{}. | Story number {i} |  ( | site.com\" @165,{y},739,19\n  e{} Cell \"{}.\" @165,{y},22,19\n  e{} Link \"Story number {i} in full\" @200,{y},529,17\n  e{} Link \"site.com\" @737,{y},70,13\n e{} Row \"99 points | someone\" @165,{},739,12\n  e{} Link \"279 comments\" @381,{},70,12",
+                n, i + 1, n + 1, i + 1, n + 2, n + 3, n + 4, y + 19, n + 5, y + 19
+            ));
+        }
+        let refs: Vec<String> = listing(&parse_tree(&t))
+            .into_iter()
+            .map(|c| c.r#ref)
+            .collect();
+        assert_eq!(refs, ["e12", "e22", "e32", "e42"]);
     }
 }

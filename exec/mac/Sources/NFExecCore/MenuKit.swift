@@ -17,12 +17,15 @@ protocol MenuNode: AnyObject {
     /// Items of the submenu, or the direct children for a container.
     func items() -> [MenuNode]
     func press() -> Bool
+    /// Closes the menu this node opened.
+    func dismiss()
     /// Middle of the node on screen, for a click when AXPress does nothing. nil when unknown.
     var center: CGPoint? { get }
 }
 
 extension MenuNode {
     var center: CGPoint? { nil }
+    func dismiss() {}
 }
 
 /// Text rules shared by every lookup in this file.
@@ -89,7 +92,9 @@ enum MenuWalker {
     /// Resolves each title of `path` in turn. A submenu that reports no items is opened once
     /// (pressed) and read again, because some apps build menus when they open.
     /// Throws not_found or ambiguous with the titles that were available.
-    static func resolve(path: [String], roots: [MenuNode], settle: () -> Void = { usleep(120_000) }) throws -> [Step] {
+    /// With `refresh`, a menu that lists "Hide Sidebar" when "Show Sidebar" was asked for is opened
+    /// once: apps change such a title only when the menu opens, so what was read may be old.
+    static func resolve(path: [String], roots: [MenuNode], refresh: Bool = false, settle: () -> Void = { usleep(120_000) }) throws -> [Step] {
         guard !path.isEmpty else { throw ToolFailure(.failed, "missing menu path") }
         var level = roots.filter { !$0.title.isEmpty || !$0.detail.isEmpty }
         var chain: [Step] = []
@@ -107,6 +112,28 @@ enum MenuWalker {
                     level = kids
                 }
             case .none:
+                if refresh, i > 0, let parent = chain.last?.node, opposite(of: spoken, in: level), parent.press() {
+                    // The new title may take a few frames, more so while a side bar still slides.
+                    var found: MenuNode?
+                    for _ in 0..<5 where found == nil {
+                        settle()
+                        let now = parent.items().filter { !$0.title.isEmpty }
+                        if case .one(let k) = MenuMatcher.find(spoken, in: now) { found = now[k] }
+                    }
+                    // Closed again before the choice: an item pressed in the open menu may do nothing.
+                    let shown = parent.items().filter { !$0.title.isEmpty }
+                    parent.dismiss()
+                    if let found {
+                        settle()
+                        chain.append(Step(node: found, title: found.title))
+                        level = found.items().filter { !$0.title.isEmpty }
+                        continue
+                    }
+                    // The open menu offers only the way back: it is as they asked already.
+                    if i == path.count - 1, opposite(of: spoken, in: shown) {
+                        throw ToolFailure(.notFound, "'\(spoken)' is done already", extra: ["already": .bool(true)])
+                    }
+                }
                 throw ToolFailure(.notFound, "no menu item '\(spoken)'" + (i > 0 ? " under \(chain.last?.title ?? "")" : ""),
                                   extra: ["available": .strings(level.map { $0.title.isEmpty ? $0.detail : $0.title })])
             case .ambiguous(let ks):
@@ -115,6 +142,16 @@ enum MenuWalker {
             }
         }
         return chain
+    }
+
+    /// Whether `level` has the other half of a command that switches its title: "Hide Sidebar" for
+    /// "Show Sidebar".
+    static func opposite(of spoken: String, in level: [MenuNode]) -> Bool {
+        let pairs = [("show", "hide"), ("enter", "exit"), ("enable", "disable"), ("start", "stop"), ("turn on", "turn off"),
+                     ("lock", "unlock"), ("mute", "unmute"), ("play", "pause"), ("expand", "collapse"), ("pin", "unpin")]
+        let said = spoken.lowercased()
+        let others = (pairs + pairs.map { ($0.1, $0.0) }).filter { said.hasPrefix($0.0 + " ") }.map { $0.1 + said.dropFirst($0.0.count) }
+        return level.contains { n in others.contains { MenuText.key($0) == MenuText.key(n.title) } }
     }
 }
 
@@ -317,6 +354,12 @@ final class AXMenuNode: MenuNode {
 
     func press() -> Bool { AXUIElementPerformAction(el, kAXPressAction as CFString) == .success }
 
+    func dismiss() {
+        for c in AX.children(el) where AX.string(c, kAXRoleAttribute) == "AXMenu" {
+            AXUIElementPerformAction(c, kAXCancelAction as CFString)
+        }
+    }
+
     var center: CGPoint? {
         guard let p = AX.point(el, kAXPositionAttribute), let sz = AX.size(el, kAXSizeAttribute), sz.width > 0, sz.height > 0 else { return nil }
         return CGPoint(x: p.x + sz.width / 2, y: p.y + sz.height / 2)
@@ -326,6 +369,9 @@ final class AXMenuNode: MenuNode {
 enum MenuBars {
     static let controlCenterBundle = "com.apple.controlcenter"
     static let systemUIServerBundle = "com.apple.systemuiserver"
+    /// From macOS 27 on, the icons at the right of the menu bar belong to this process.
+    static let menuBarAgentBundle = "com.apple.MenuBarAgent"
+    static let systemBundles = [controlCenterBundle, menuBarAgentBundle, systemUIServerBundle]
 
     static func target(app name: String?) throws -> (name: String, pid: pid_t) {
         if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -426,10 +472,10 @@ enum MenuBars {
         if let o = sourcesOverride { return o }
         var out: [ExtrasSource] = []
         incompleteBars = []
-        for id in [controlCenterBundle, systemUIServerBundle] {
+        for id in systemBundles {
             let short = id.replacingOccurrences(of: "com.apple.", with: "")
             let runs = AppResolver.fresh(bundleID: id)
-            if runs.isEmpty { out.append(ExtrasSource(label: "\(short) not running", read: { [] })) }
+            if runs.isEmpty, id != menuBarAgentBundle { out.append(ExtrasSource(label: "\(short) not running", read: { [] })) }
             for run in runs {
                 for attr in ["AXExtrasMenuBar", kAXMenuBarAttribute as String] {
                     out.append(ExtrasSource(label: "\(short) pid \(run.processIdentifier) \(attr)") {
@@ -453,7 +499,7 @@ enum MenuBars {
         }
         // Menu bar apps (accessory apps) present their own AXExtrasMenuBar on their application element.
         out.append(ExtrasSource(label: "accessory apps' AXExtrasMenuBar") {
-            let system: Set<String> = [controlCenterBundle, systemUIServerBundle]
+            let system = Set(systemBundles)
             var nodes: [MenuNode] = []
             for run in AppResolver.freshRunning().filter({ $0.activationPolicy == .accessory && !system.contains($0.bundleIdentifier ?? "") }).prefix(24) {
                 let app = AXUIElementCreateApplication(run.processIdentifier)
@@ -463,9 +509,16 @@ enum MenuBars {
             }
             return nodes
         })
-        let pids = Set((AppResolver.fresh(bundleID: controlCenterBundle) + AppResolver.fresh(bundleID: systemUIServerBundle)).map(\.processIdentifier))
+        let pids = Set(systemBundles.flatMap { AppResolver.fresh(bundleID: $0) }.map(\.processIdentifier))
         out.append(ExtrasSource(label: "menu bar hit-test sweep") { sweepMenuBar(owners: pids) })
         return out
+    }
+
+    /// Whether what a hit-test found in the menu bar is a status item: of a system process, or marked
+    /// as one by its identifier whatever process draws it. A plain button counts in the system's own.
+    static func isStatusItem(role: String, ours: Bool, known: Bool) -> Bool {
+        let bar = ["AXMenuBarItem", "AXMenuExtra", "AXMenuBarExtra", "AXStatusItem"].contains(role)
+        return known || (ours && (bar || ["AXButton", "AXMenuButton", "AXPopUpButton"].contains(role)))
     }
 
     /// Walks the right part of the menu bar with accessibility hit-tests and returns the status items that
@@ -485,7 +538,8 @@ enum MenuBars {
                     var pid: pid_t = 0
                     AXUIElementGetPid(el, &pid)
                     let role = AX.string(el, kAXRoleAttribute) ?? ""
-                    if owners.contains(pid), role == "AXMenuBarItem" || role == "AXMenuExtra" || role == "AXMenuBarExtra" || role == "AXStatusItem" {
+                    let known = AX.string(el, "AXIdentifier")?.hasPrefix("com.apple.menuextra") ?? false
+                    if isStatusItem(role: role, ours: owners.contains(pid), known: known) {
                         let n = AXMenuNode(el)
                         let key = n.identifier + "|" + n.title + "|" + n.detail
                         if seen.insert(key).inserted { found.append(n) }
@@ -534,7 +588,7 @@ public enum MenuBarDiagnostic {
             out.append("Accessibility is not granted to this process (or to the Terminal that started it), so no status item can be read.")
             return out.joined(separator: "\n") + "\n"
         }
-        for id in [MenuBars.controlCenterBundle, MenuBars.systemUIServerBundle] {
+        for id in MenuBars.systemBundles {
             let runs = MenuBars.sourcesOverride == nil ? AppResolver.fresh(bundleID: id) : []
             out.append("process \(id): " + (runs.isEmpty ? "not found" : runs.map { "pid \($0.processIdentifier)" }.joined(separator: ", ")))
         }

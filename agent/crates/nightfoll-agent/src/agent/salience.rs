@@ -253,7 +253,24 @@ impl Agent {
                     .scroll_to_headlines(cancel, rep)
                     .await
                     .unwrap_or_default();
+                // A page of products only: its cards are the results.
                 if heads.is_empty() {
+                    let now = self
+                        .px_elements_req(cancel, rep, self.gate_reuse())
+                        .await
+                        .unwrap_or_default();
+                    let cards = nf_screen::spatial::pictures(&now);
+                    let n =
+                        u.ordinal
+                            .as_ref()
+                            .and_then(|o| if o.last { Some(cards.len()) } else { o.n });
+                    if let Some(e) = n
+                        .filter(|_| cards.len() > 2)
+                        .and_then(|n| cards.get(n.checked_sub(1)?))
+                    {
+                        let r = e.r#ref.clone();
+                        return self.sal_click(rep, &now, &r, "card of the page");
+                    }
                     let said = "I do not see the results on this page.".to_string();
                     rep.route = Route::Reply;
                     rep.message.clone_from(&said);
@@ -343,6 +360,10 @@ impl Agent {
                 let refs: Vec<String> = cs.iter().map(|c| c.r#ref.clone()).collect();
                 let choices = nf_screen::choices_of(&els, &refs);
                 if choices.len() < 2 {
+                    return SalOut::Pass;
+                }
+                // "Man, penguins are so weird" says something about the page; it picks nothing on it.
+                if says_how_it_is(&tr.text) {
                     return SalOut::Pass;
                 }
                 rep.rules.push("salience_ask".into());
@@ -799,6 +820,36 @@ fn closes_something_else(text: &str, els: &[nf_screen::Element], r: &str) -> boo
         })
 }
 
+/// A statement about things ("penguins are so weird"), with no request and no question in it.
+fn says_how_it_is(text: &str) -> bool {
+    if text.contains('?') || evidence::clearly_asks(text) {
+        return false;
+    }
+    let w: Vec<String> = text
+        .to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '\u{2019}'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    const TALK: &[&str] = &[
+        "man", "wow", "oh", "uh", "um", "yeah", "well", "so", "okay", "ok", "dude", "bro", "haha",
+        "honestly", "and", "but", "hmm",
+    ];
+    let rest: Vec<&str> = w
+        .iter()
+        .map(String::as_str)
+        .skip_while(|x| TALK.contains(x))
+        .collect();
+    let be = rest
+        .iter()
+        .position(|x| matches!(*x, "is" | "are" | "was" | "were" | "looks" | "look"));
+    be.is_some_and(|i| (1..=4).contains(&i) && i + 1 < rest.len())
+        && !matches!(
+            rest[0],
+            "what" | "which" | "who" | "where" | "when" | "how" | "why" | "the" | "it"
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -810,5 +861,15 @@ mod tests {
         assert!(!has_address("open thesis draft v3.docx") && !has_address("click it. now"));
         assert!(opens_a_menu("show me the view menu") && opens_a_menu("open the file menu"));
         assert!(!opens_a_menu("open the lunch menu"));
+    }
+
+    #[test]
+    fn a_statement_picks_nothing() {
+        assert!(says_how_it_is("man, penguins are so weird"));
+        assert!(says_how_it_is("Honestly, humans are strange."));
+        assert!(!says_how_it_is("the relationship with humans"));
+        assert!(!says_how_it_is("the one I mean is the second one"));
+        assert!(!says_how_it_is("which of them are open?"));
+        assert!(!says_how_it_is("open the one that is blue"));
     }
 }

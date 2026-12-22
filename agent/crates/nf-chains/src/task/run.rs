@@ -389,7 +389,12 @@ pub fn posts_for(
                 .and_then(|c| c.arguments.get("ref").and_then(|v| v.as_str()))
                 .and_then(|r| before.elements.as_ref()?.iter().find(|e| e.r#ref == r));
             if let (Some(e), Some(els)) = (clicked, before.elements.as_ref()) {
-                if !OPTION_ROLES.contains(&e.role.as_str()) {
+                // "Select any profile" and a button "Open Asha profile": the kind was named.
+                let of_kind = matches!(e.role.as_str(), "Button" | "Image" | "Group")
+                    && rest.to_lowercase().split_whitespace().any(|w| {
+                        w.len() > 3 && e.label.to_lowercase().split_whitespace().any(|l| l == w)
+                    });
+                if !of_kind && !OPTION_ROLES.contains(&e.role.as_str()) {
                     notes.push(format!(
                         "it clicked a {} (\"{}\"), which is not one of the options",
                         e.role.to_lowercase(),

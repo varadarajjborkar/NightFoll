@@ -261,6 +261,25 @@ fn asked(text: &str, named: &dyn Fn(&[String]) -> bool) -> bool {
     })
 }
 
+/// Whether something is to be written, sent or filled in.
+pub(crate) fn asks_to_write(request: &str) -> bool {
+    const WRITES: &[&str] = &[
+        "type", "typing", "writ", "say", "tell", "text", "send", "messag", "reply", "repli",
+        "answer", "enter", "fill", "put", "add", "post", "comment", "email", "mail", "ask",
+        "draft", "paste", "insert", "wish", "thank", "invite", "remind", "let", "ping", "respond",
+        "inform",
+    ];
+    hit(&words_of(request), WRITES)
+}
+
+/// Whether `text` may go into a box where one writes to people. Somebody has to be written to, or
+/// the text was said as it is: "make a demo and provide it to me" tells nobody anything.
+pub(crate) fn writes_to_someone(request: &str, text: &str) -> bool {
+    let w = words_of(request);
+    let t = words_of(text);
+    asks_to_write(request) || w.windows(t.len().max(1)).any(|p| p == t.as_slice())
+}
+
 /// Why `call` is not licensed by `request` (the current utterance) or `previous` (the one right
 /// before it), or `None` when it is. A call this check does not look at is always licensed.
 pub(crate) fn unlicensed(
@@ -305,6 +324,20 @@ mod tests {
         assert!(unlicensed(ramble, None, &mute()).is_some());
         assert!(unlicensed("That is not what I would like.", None, &mute()).is_some());
         assert!(unlicensed("The sound is a bit loud right now.", None, &mute()).is_some());
+    }
+
+    #[test]
+    fn nobody_is_written_to_unasked() {
+        let said = "No, I'm asking you clearly just to make a just plan a demo and provide it to me so that I can just see how do you function.";
+        assert!(!writes_to_someone(said, "this is a demo"));
+        assert!(writes_to_someone(
+            "Tell Asha this is a demo",
+            "this is a demo"
+        ));
+        assert!(!asks_to_write("Replace flows to get them."));
+        assert!(writes_to_someone("reply I am late", "late"));
+        assert!(writes_to_someone("uh happy birthday", "happy birthday"));
+        assert!(writes_to_someone("let him know I'm late", "I'm late"));
     }
 
     #[test]

@@ -194,6 +194,65 @@ impl Agent {
         els
     }
 
+    /// Take out words for a message box when nobody was to be written to, with the press on that box.
+    pub(super) fn drop_unasked_message(
+        &self,
+        request: &str,
+        previous: Option<&str>,
+        calls: &mut Vec<ToolCall>,
+        rep: &mut RequestReport,
+    ) {
+        if !self.finish_requests {
+            return;
+        }
+        let els = self.known_elements();
+        let Some(i) = calls.iter().position(|c| c.name == "ui_type") else {
+            return;
+        };
+        let text = calls[i]
+            .arguments
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let press = calls[..i].iter().rposition(|c| c.name == "ui_click");
+        let into = ref_of(&calls[i])
+            .and_then(|r| els.iter().find(|e| e.r#ref == r))
+            .or_else(|| press.and_then(|p| Self::guard_target(&calls[p], &els)))
+            .or_else(|| els.iter().find(|e| e.focused));
+        let to_people = into.is_some_and(|e| {
+            let l = e.label.to_lowercase();
+            ["message", "reply", "comment", "chat"]
+                .iter()
+                .any(|w| l.contains(w))
+        });
+        // "Replace flows to get them": a sentence that was misheard, typed as it is into a box the
+        // plan picked by itself. Dictation goes where the user already is.
+        let squash = |t: &str| -> String {
+            t.to_lowercase()
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect()
+        };
+        let whole = press.is_some()
+            && text.split_whitespace().count() > 2
+            && squash(&text) == squash(request);
+        let misheard = whole && !license::asks_to_write(request);
+        if misheard
+            || to_people
+                && !license::writes_to_someone(request, &text)
+                && !previous.is_some_and(|p| license::writes_to_someone(p, &text))
+        {
+            rep.rules.push("unasked_message".into());
+            rep.refusals
+                .push("typing that: nothing was to be written (license.unlicensed)".into());
+            calls.remove(i);
+            if let Some(p) = press {
+                calls.remove(p);
+            }
+        }
+    }
+
     /// The element a click aims at: by ref, else the one under the point.
     pub(super) fn guard_target<'a>(call: &ToolCall, els: &'a [Element]) -> Option<&'a Element> {
         if let Some(r) = ref_of(call) {

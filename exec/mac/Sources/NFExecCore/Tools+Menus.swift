@@ -11,7 +11,7 @@ enum ControlCenterPanel {
     static func panelRoots() -> [MenuNode] {
         if let o = panelRootsOverride { return o() }
         var roots: [MenuNode] = []
-        for run in AppResolver.fresh(bundleID: MenuBars.controlCenterBundle) {
+        for run in [MenuBars.controlCenterBundle, MenuBars.menuBarAgentBundle].flatMap({ AppResolver.fresh(bundleID: $0) }) {
             roots += AX.windows(of: run.processIdentifier).map { AXMenuNode($0) }
         }
         return roots
@@ -31,7 +31,7 @@ enum ControlCenterPanel {
     static func onScreen() -> Bool {
         if let o = onScreenOverride { return o() }
         if panelRootsOverride != nil { return !tiles(from: panelRoots()).isEmpty }
-        let pids = Set(AppResolver.fresh(bundleID: MenuBars.controlCenterBundle).map(\.processIdentifier))
+        let pids = Set([MenuBars.controlCenterBundle, MenuBars.menuBarAgentBundle].flatMap { AppResolver.fresh(bundleID: $0) }.map(\.processIdentifier))
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
         return list.contains { d in
             guard let pid = d[kCGWindowOwnerPID as String] as? Int32,
@@ -54,12 +54,17 @@ enum ControlCenterPanel {
                               extra: ["extras_seen": .strings(scan.items.map { MenuBars.describe($0) }), "sources": .strings(scan.lines)])
         }
         guard MenuBars.pressStatusItem(scan.items[k]) else { throw ToolFailure(.failed, "could not press the Control Center icon (\(MenuBars.describe(scan.items[k])))") }
+        if let roots = await appears() { return roots }
+        throw ToolFailure(.timeout, "Control Center did not open")
+    }
+
+    private static func appears() async -> [MenuNode]? {
         for _ in 0..<20 {
             try? await Task.sleep(nanoseconds: 100_000_000)
             let roots = panelRoots()
             if onScreen(), !tiles(from: roots).isEmpty { return roots }
         }
-        throw ToolFailure(.timeout, "Control Center did not open")
+        return nil
     }
 
     /// Closes the panel with Escape (the status item would only toggle it), then with the status item if it is still there.
@@ -105,7 +110,13 @@ extension ToolRegistry {
         register("menu_select") { args in
             let path = (args.raw["path"]?.arrayValue ?? []).compactMap { $0.stringValue }
             let (appName, pid) = try MenuBars.target(app: args.string("app"))
-            let chain = try MenuWalker.resolve(path: path, roots: try MenuBars.appBar(pid: pid))
+            let chain: [MenuWalker.Step]
+            do {
+                chain = try MenuWalker.resolve(path: path, roots: try MenuBars.appBar(pid: pid), refresh: !args.dry)
+            } catch let e as ToolFailure where e.extra["already"] == .bool(true) {
+                return ToolOutput("\(path.joined(separator: " > ")): it is so already in \(appName), nothing to change.",
+                                  ["app": .string(appName), "path": .strings(path), "changed": .bool(false)])
+            }
             let titles = chain.map(\.title)
             let label = titles.joined(separator: " > ")
             guard let last = chain.last else { throw ToolFailure(.failed, "missing menu path") }
@@ -144,7 +155,12 @@ extension ToolRegistry {
             switch action {
             case "open":
                 if args.dry { return args.wouldDo("open Control Center") }
-                _ = try await ControlCenterPanel.open()
+                do {
+                    _ = try await ControlCenterPanel.open()
+                } catch let e as ToolFailure where e.code == .timeout {
+                    // The icon took the press and the panel can not be read: said as it is.
+                    return ToolOutput("Pressed the Control Center icon, but I could not check that it opened.", ["open": .bool(true), "verified": .bool(false)])
+                }
                 return ToolOutput("Opened Control Center.", ["open": .bool(true)])
             case "close":
                 if args.dry { return args.wouldDo("close Control Center") }

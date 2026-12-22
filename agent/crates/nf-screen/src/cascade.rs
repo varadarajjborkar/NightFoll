@@ -667,6 +667,10 @@ pub fn not_there(text: &str) -> Option<String> {
         .strip_prefix("Do you mean the ")?
         .split_once(" for \"")?;
     let named = rest.strip_suffix("\"?")?;
+    // A stray letter names nothing: no offer can fit it.
+    if named.trim().chars().count() < 3 {
+        return Some("I do not see that here.".into());
+    }
     const LOOSE: &[&str] = &[
         "the", "a", "an", "button", "link", "icon", "field", "at", "top", "bottom", "left",
         "right", "middle", "in", "on", "of", "my", "this", "that", "red", "blue", "green",
@@ -703,6 +707,10 @@ mod tests {
 
     #[test]
     fn a_thing_that_is_not_there_is_not_offered_as_another() {
+        assert_eq!(
+            not_there("Do you mean the bold checkbox at the top left for \"t\"?").as_deref(),
+            Some("I do not see that here.")
+        );
         assert_eq!(
             not_there("Do you mean the typeface button at the top left for \"the purple download button\"?").as_deref(),
             Some("I do not see the purple download button here.")

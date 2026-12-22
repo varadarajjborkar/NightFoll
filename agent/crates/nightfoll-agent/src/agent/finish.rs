@@ -1222,6 +1222,74 @@ fn belongs_to(e: &Element, list: &[&Element]) -> Option<String> {
         .map(|(_, t)| t)
 }
 
+/// What a switch without a name is for: the text at its left in the same row.
+fn row_name(e: &Element, els: &[Element]) -> Option<String> {
+    if !matches!(e.role.as_str(), "Switch" | "CheckBox") || !e.label.trim().is_empty() {
+        return None;
+    }
+    let (x, y, _, h) = e.frame?;
+    els.iter()
+        .filter(|o| o.role == "StaticText" && !o.label.trim().is_empty())
+        .filter_map(|o| {
+            let (a, b, c, d) = o.frame?;
+            ((b + d / 2 - y - h / 2).abs() < h.max(d) / 2 && a < x)
+                .then(|| ((x - a - c).abs(), o.label.trim().to_string()))
+        })
+        .min_by_key(|(far, _)| *far)
+        .map(|(_, l)| l)
+}
+
+/// The switch under the point of a click, which has no name to be found by.
+fn switch_at<'a>(c: &ToolCall, els: &'a [Element]) -> Option<&'a Element> {
+    let at = |k: &str| c.arguments.get(k).and_then(Value::as_f64);
+    let (x, y) = (at("x")?, at("y")?);
+    els.iter().find(|e| {
+        matches!(e.role.as_str(), "Switch" | "CheckBox")
+            && e.frame.is_some_and(|(a, b, w, h)| {
+                (a as f64..=(a + w) as f64).contains(&x) && (b as f64..=(b + h) as f64).contains(&y)
+            })
+    })
+}
+
+/// Left, top, width and height of an element.
+type Frame = (i64, i64, i64, i64);
+
+/// "The next one", "go back a month" with two icons without a name side by side: the right one
+/// leads on, the left one leads back.
+fn arrow_of_pair<'a>(goal: &str, els: &'a [Element]) -> Option<&'a Element> {
+    let w = words(goal);
+    let has = |l: &[&str]| w.iter().any(|x| l.contains(&x.as_str()));
+    let on = has(&["next", "forward", "following", "later"]);
+    let back = has(&["previous", "back", "earlier", "before"]);
+    if on == back {
+        return None;
+    }
+    let icons: Vec<(&Element, Frame)> = els
+        .iter()
+        .filter(|e| e.role == "Button" && e.enabled && e.label.trim().is_empty())
+        .filter_map(|e| Some((e, e.frame?)))
+        .filter(|(_, f)| f.2 >= 20 && f.3 >= 20 && f.2 <= 60)
+        .collect();
+    let mut pairs = icons.iter().flat_map(|l| {
+        icons
+            .iter()
+            .filter(|r| {
+                let gap = r.1 .0 - (l.1 .0 + l.1 .2);
+                r.1 .1 == l.1 .1
+                    && r.1 .2 == l.1 .2
+                    && r.1 .3 == l.1 .3
+                    && (0..=l.1 .2).contains(&gap)
+            })
+            .map(move |r| (l.0, r.0))
+    });
+    let (left, right) = pairs.next()?;
+    // Three in a row are tools, not arrows.
+    pairs
+        .next()
+        .is_none()
+        .then_some(if on { right } else { left })
+}
+
 /// One line per control or text.
 fn lines(list: &[&Element], area: Option<(i64, i64, i64, i64)>) -> Vec<String> {
     list.iter()
@@ -1339,6 +1407,22 @@ const DICTATES: &[&str] = &[
 ];
 
 impl Agent {
+    /// The app and the window in front: as last reported, else from the context and the screen read.
+    fn front_and_title(&self, els: &[Element]) -> (String, String) {
+        let (mut app, mut title) = self.px.front();
+        if app.is_empty() {
+            app = self.context_snapshot().frontmost_app.unwrap_or_default();
+        }
+        if title.is_empty() {
+            title = els
+                .iter()
+                .find(|e| e.role == "Window")
+                .map(|e| e.label.trim().to_string())
+                .unwrap_or_default();
+        }
+        (app, title)
+    }
+
     /// Text goes into a box that is chosen or has the focus. A plan that presses something and
     /// then types without saying where was made before the new view was seen; one that only types
     /// with no box in focus does not know where it goes. Those calls are held back: the step after
@@ -1436,7 +1520,7 @@ impl Agent {
         }
         // The settings window in front has the pane: no other window is opened for it.
         if let [c] = calls.as_slice() {
-            let (app, title) = self.px.front();
+            let (app, title) = self.front_and_title(&known0);
             let pane = (c.name == "settings_open")
                 .then(|| pane_in_view(request, &format!("{app} {title}"), &known0))
                 .flatten();
@@ -1772,9 +1856,12 @@ impl Agent {
             .any(|e| matches!(e.role.as_str(), "Sheet" | "Dialog"));
         let unfound = rep.calls.is_empty()
             && !to_someone
+            // Words that were not to be written stay unwritten.
+            && !rep.rules.iter().any(|r| r == "unasked_message")
             && (nf_screen::cascade::is_unsure_question(&rep.message)
                 || rep.rules.iter().any(|r| {
-                    r == "unasked_submit_or_repeat"
+                    // "Okay, same error again." asks for nothing: what was held back stays so.
+                    (r == "unasked_submit_or_repeat" && evidence::clearly_asks(goal))
                         || r == "offer_add"
                         || r == "low_confidence_asked"
                         || r == "named_missing"
@@ -1945,7 +2032,7 @@ impl Agent {
             );
             let still = !rep.calls.is_empty() && now == seen;
             let screen = numbered(&now, &seen);
-            let (app, title) = self.px.front();
+            let (app, title) = self.front_and_title(&els);
             let note = if still {
                 "\nThe last step changed nothing on the screen."
             } else {
@@ -1987,6 +2074,21 @@ impl Agent {
                 "have: {} | left: {} | {} {} {}",
                 step.have, step.left, step.next, step.on, step.text
             ));
+            // A setting that is not in view may be in another pane of the same window.
+            if step.next == "none"
+                && !step.left.trim().is_empty()
+                && hint.is_empty()
+                && is_settings(&format!("{app} {title}"))
+                && list
+                    .iter()
+                    .any(|e| matches!(e.role.as_str(), "Row" | "Tab"))
+            {
+                rep.rules.push("finish.other_pane".into());
+                hint = "\nWhat they asked for is not in view. Click the pane (a Row of the list) \
+                        that is most likely to have it."
+                    .to_string();
+                continue;
+            }
             // "Set the quality to ten eighty" and nothing of the kind in view: a person looks
             // behind the gear.
             if step.next == "none" && !step.left.trim().is_empty() && steps_run == 0 && unfound {
@@ -2123,6 +2225,21 @@ impl Agent {
             let nameless = |e: &Element| e.role == "Button" && e.label.trim().is_empty();
             let owned = on
                 .is_some_and(|e| own_button(goal, &self.with_before(goal), e, &els) == Own::Is(e));
+            let arrow = (step.next == "find" || step.next == "click" && on.is_some_and(nameless))
+                .then(|| arrow_of_pair(goal, &els))
+                .flatten()
+                .filter(|a| !pressed.contains(&format!("click|{}", id(a))));
+            let on = match arrow {
+                Some(a) => {
+                    rep.rules.push("finish.arrow".into());
+                    step.next = "click".into();
+                    step.on = 0;
+                    pressed.insert(format!("click|{}", id(a)));
+                    Some(a)
+                }
+                None => on,
+            };
+            let owned = owned || arrow.is_some();
             // Among bins without a name a guess could take the wrong thing away.
             let takes_away = takes_it_away(&words(goal))
                 || COMMITS[0]
@@ -2142,6 +2259,24 @@ impl Agent {
                 step.next = "find".into();
                 step.text = icon_for(&step.left, goal);
             }
+            // A cell is written through the one box of the sheet, once the cell is selected.
+            let boxes: Vec<&Element> = els.iter().filter(|e| is_field(e) && e.enabled).collect();
+            let cell = on.filter(|e| step.next == "type" && matches!(e.role.as_str(), "Cell"));
+            let mut select_cell: Option<String> = None;
+            let mut in_cell = false;
+            let on = match (cell, boxes.as_slice()) {
+                (Some(c), [only]) => {
+                    rep.rules.push("finish.cell_box".into());
+                    in_cell = true;
+                    // "Change travel to three thousand": the number beside the name changes.
+                    let c = value_cell(goal, c, &els).unwrap_or(c);
+                    if pressed.insert(format!("click|{}", id(c))) {
+                        select_cell = Some(c.r#ref.clone());
+                    }
+                    Some(*only)
+                }
+                _ => on,
+            };
             // Text goes into a box, also when the model names the cell or the label it is for.
             if step.next == "type" && on.is_some_and(|e| !is_field(e)) && hint.is_empty() {
                 rep.rules.push("finish.not_a_box".into());
@@ -2194,10 +2329,16 @@ impl Agent {
                 // that has nothing to do with the request is not what was looked for.
                 let other = found
                     .first()
-                    .and_then(|c| Self::guard_target(c, &els))
-                    .filter(|e| e.is_actionable() && !e.label.trim().is_empty())
+                    .and_then(|c| switch_at(c, &els).or_else(|| Self::guard_target(c, &els)))
+                    .and_then(|e| {
+                        let mut e = e.clone();
+                        if let Some(l) = row_name(&e, &els) {
+                            e.label = l;
+                        }
+                        (e.is_actionable() && !e.label.trim().is_empty()).then_some(e)
+                    })
                     .filter(|e| !has_to_do(&self.with_before(goal), e) && !has_to_do(what, e));
-                if let Some(e) = other {
+                if let Some(e) = &other {
                     rep.rules.push("finish.found_other".into());
                     if !hint.is_empty() {
                         break;
@@ -2251,6 +2392,14 @@ impl Agent {
                 let Some(mut c) = self.step_calls(&step, on) else {
                     break;
                 };
+                // The box of a sheet writes into the chosen cell on return.
+                if in_cell {
+                    if let Some(r) = select_cell {
+                        c.insert(0, ToolCall::new("ui_click", json!({ "ref": r })));
+                    }
+                    c.push(ToolCall::new("ui_key", json!({ "chord": "enter" })));
+                    pressed.insert("return".into());
+                }
                 if step.next == "click" {
                     let first =
                         on.and_then(|e| select_first(goal, &self.with_before(goal), e, &els));
@@ -2702,5 +2851,28 @@ mod tests {
             "https://youtube.com"
         ));
         assert!(!is_the_page("open it", "https://youtube.com"));
+    }
+
+    #[test]
+    fn a_switch_is_called_what_its_row_says() {
+        let els = nf_screen::parse_tree(
+            "e1 StaticText \"Start at login\" @360,130,420,24\ne2 Switch \"\" @1240,128,52,28\ne3 StaticText \"Play sound\" @360,190,420,24",
+        );
+        assert_eq!(row_name(&els[1], &els).as_deref(), Some("Start at login"));
+    }
+
+    #[test]
+    fn of_two_arrows_the_right_one_leads_on() {
+        let els = nf_screen::parse_tree(
+            "e1 Button \"\" @480,48,28,28\ne2 Button \"\" @516,48,28,28\ne3 Button \"Month\" @752,46,88,30",
+        );
+        let at = |g: &str| arrow_of_pair(g, &els).map(|e| e.r#ref.clone());
+        assert_eq!(at("Now show me the next one.").as_deref(), Some("e2"));
+        assert_eq!(at("the previous month").as_deref(), Some("e1"));
+        assert_eq!(at("delete it"), None);
+        let tools = nf_screen::parse_tree(
+            "e1 Button \"\" @480,48,28,28\ne2 Button \"\" @516,48,28,28\ne3 Button \"\" @552,48,28,28",
+        );
+        assert!(arrow_of_pair("the next one", &tools).is_none());
     }
 }

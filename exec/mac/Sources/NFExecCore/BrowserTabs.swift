@@ -317,7 +317,13 @@ struct KeyboardTabs {
         }
         var closed: [String] = []
         if targets.isEmpty {
-            try driver.press(BrowserKeys.close)
+            // The tab's own close button: the key goes to whichever window or panel has the keyboard,
+            // and once closed a whole window.
+            if let a = before.active, before.tabs.count > 1, driver.closeTab(a.index) {
+                await pause(220)
+            } else {
+                try driver.press(BrowserKeys.close)
+            }
             closed = [before.active?.title ?? (before.windowTitle.isEmpty ? "the current tab" : before.windowTitle)]
         } else {
             for t in targets {

@@ -18,23 +18,31 @@ enum CoverCheck {
         return behind ? top : nil
     }
 
+    /// A small bubble of the element's own app, such as "Restore pages?" over a corner of the page.
+    /// What lies under it can still be pressed through accessibility.
+    static func isBubble(_ cover: WindowInfo, pid: pid_t, own: CGRect) -> Bool {
+        let area = { (r: CGRect) in r.width * r.height }
+        return cover.pid == pid && area(cover.bounds) < area(own) * 0.25
+    }
+
     static func same(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.width - b.width) < 3 && abs(a.height - b.height) < 3
     }
 
     /// The name of the app whose window covers the element, from the live window list. Only the
     /// windows of regular apps at the normal level count: overlays, the Dock and menus do not.
-    static func coveringApp(_ el: AXUIElement, at point: CGPoint) -> String? {
+    static func coveringApp(_ el: AXUIElement, at point: CGPoint) -> (app: String, bubble: Bool)? {
         var pid: pid_t = 0
         guard AXUIElementGetPid(el, &pid) == .success else { return nil }
         var own: CGRect?
         if let w = AX.attr(el, kAXWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() { own = AX.frame(w as! AXUIElement) }
-        // menu bar, Dock and desktop elements belong to no window
-        guard own != nil else { return nil }
         let regular = WindowKit.list(onScreenOnly: true).filter {
             $0.onScreen && NSRunningApplication(processIdentifier: $0.pid)?.activationPolicy == .regular
         }
-        return covering(point: point, pid: pid, own: own, windows: regular)?.app
+        // menu bar, Dock and desktop elements belong to no window
+        guard let own else { return nil }
+        guard let top = covering(point: point, pid: pid, own: own, windows: regular) else { return nil }
+        return (top.app, isBubble(top, pid: pid, own: own))
     }
 
     /// Who owns what is seen at a point.

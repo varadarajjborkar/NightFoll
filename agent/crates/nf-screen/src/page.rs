@@ -202,16 +202,21 @@ pub fn content_elements(els: &[Element]) -> Vec<Element> {
             }
         }
     }
-    let links: Vec<(i64, i64, i64, i64)> = out
+    // One link read twice is still that link: the first of the two stays.
+    let links: Vec<Element> = out
         .iter()
-        .filter(|e| e.role == "Link")
-        .filter_map(|e| e.frame)
+        .filter(|e| e.role == "Link" && e.frame.is_some())
+        .cloned()
         .collect();
     out.retain(|e| {
         e.role != "Link"
             || (!e.label.trim().to_lowercase().starts_with("skip to ")
-                && e.frame
-                    .is_none_or(|f| links.iter().filter(|x| **x == f).count() < 2))
+                && e.frame.is_none_or(|f| {
+                    let mut same = links.iter().filter(|x| x.frame == Some(f));
+                    let first = same.next();
+                    let twins = same.clone().all(|x| x.label == e.label);
+                    same.next().is_none() || twins && first.is_some_and(|x| x.r#ref == e.r#ref)
+                }))
     });
     out
 }
@@ -340,5 +345,17 @@ mod tests {
         // an app with no web content at all
         let mail = "e1 Window \"Mail\" @0,30,900,600\n e2 SearchField \"\" @600,40,200,24";
         assert_eq!(found(mail).as_deref(), Some("e2"));
+    }
+
+    #[test]
+    fn a_link_read_twice_stays_once() {
+        let els = crate::parse_tree(
+            "e1 WebArea \"News\" @60,188,1320,612\n e2 Link \"A long headline\" @200,231,198,17\n e3 Link \"A long headline\" @200,231,198,17\n e4 Link \"One\" @200,300,90,17\n e5 Link \"Other\" @200,300,90,17",
+        );
+        let refs: Vec<String> = content_elements(&els)
+            .into_iter()
+            .map(|e| e.r#ref)
+            .collect();
+        assert_eq!(refs, ["e2"]);
     }
 }

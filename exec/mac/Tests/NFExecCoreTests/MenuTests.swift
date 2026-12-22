@@ -90,6 +90,23 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(MockNode.pressed, ["Share"])
     }
 
+    func testATitleThatSwitchesIsReadAgainFromTheOpenMenu() throws {
+        MockNode.pressed = []
+        let view = MockNode("View", role: "AXMenuBarItem", kids: [MockNode("Hide Sidebar")])
+        view.lazyKids = [MockNode("Show Sidebar")]
+        let chain = try MenuWalker.resolve(path: ["View", "Show Sidebar"], roots: [view], refresh: true, settle: {})
+        XCTAssertEqual(chain.last?.title, "Show Sidebar")
+        XCTAssertEqual(MockNode.pressed, ["View"])
+        // still shown: nothing is chosen, and other misses open nothing
+        MockNode.pressed = []
+        let shown = MockNode("View", role: "AXMenuBarItem", kids: [MockNode("Hide Sidebar")])
+        XCTAssertThrowsError(try MenuWalker.resolve(path: ["View", "Show Sidebar"], roots: [shown], refresh: true, settle: {})) { e in
+            XCTAssertEqual((e as? ToolFailure)?.extra["already"], .bool(true))
+        }
+        XCTAssertThrowsError(try MenuWalker.resolve(path: ["View", "Banana"], roots: [shown], refresh: true, settle: {}))
+        XCTAssertEqual(MockNode.pressed, ["View"])
+    }
+
     func testResolveDoesNotPressTheLastItem() throws {
         MockNode.pressed = []
         _ = try MenuWalker.resolve(path: ["Edit", "Copy"], roots: bar(), settle: {})

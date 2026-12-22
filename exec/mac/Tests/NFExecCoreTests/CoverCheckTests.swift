@@ -13,6 +13,13 @@ final class CoverCheckTests: XCTestCase {
     let editor = CGRect(x: 0, y: 30, width: 1440, height: 800)
     var windows: [WindowInfo] { [win(1, front, chooser), win(2, back, editor)] }
 
+    func testASmallBubbleOfTheSameAppIsNoWall() {
+        let page = CGRect(x: 60, y: 45, width: 1320, height: 755)
+        XCTAssertTrue(CoverCheck.isBubble(win(3, front, CGRect(x: 1055, y: 125, width: 320, height: 240)), pid: front, own: page))
+        XCTAssertFalse(CoverCheck.isBubble(win(3, back, CGRect(x: 1055, y: 125, width: 320, height: 240)), pid: front, own: page))
+        XCTAssertFalse(CoverCheck.isBubble(win(3, front, chooser), pid: front, own: page))
+    }
+
     func testAnElementUnderAnotherAppsWindowIsCovered() {
         let c = CoverCheck.covering(point: CGPoint(x: 600, y: 300), pid: back, own: editor, windows: windows)
         XCTAssertEqual(c?.app, "Browser")

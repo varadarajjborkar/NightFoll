@@ -1468,8 +1468,43 @@ impl Agent {
             }
             None => tr,
         };
+        // What was heard as something else, or said as a complaint about what was not done.
+        let scrolled_last = self
+            .context_snapshot()
+            .last_call
+            .filter(|c| c.call.name == "ui_scroll" && c.age_s < 60)
+            .and_then(|c| c.call.arguments.get("dy").and_then(Value::as_f64));
+        let wished;
+        let tr = match self
+            .finish_requests
+            .then(|| {
+                asked::heard_address(&tr.text)
+                    .or_else(|| {
+                        scrolled_last.and_then(|dy| {
+                            asked::scroll_again(&tr.text, if dy < 0.0 { -1 } else { 1 })
+                        })
+                    })
+                    .or_else(|| asked::still_wanted(&tr.text))
+            })
+            .flatten()
+        {
+            Some(text) => {
+                rep.rules.push("heard_as".into());
+                wished = Transcript {
+                    text,
+                    words: Vec::new(),
+                    ..tr.clone()
+                };
+                &wished
+            }
+            None => tr,
+        };
         let alone;
-        let tr = match asked::after_talk(&tr.text).or_else(|| asked::scroll_it(&tr.text)) {
+        let tr = match asked::after_talk(&tr.text)
+            .or_else(|| asked::scroll_it(&tr.text))
+            .or_else(|| asked::two_acts(&tr.text).filter(|_| self.finish_requests))
+            .or_else(|| asked::ends_with_act(&tr.text).filter(|_| self.finish_requests))
+        {
             Some(text) => {
                 alone = Transcript {
                     text,
@@ -2089,7 +2124,16 @@ impl Agent {
     /// A failure one replan can fix. A call that may have reached the device (`uncertain`) is
     /// never run again blind, and a screen that is off or locked needs the user.
     fn replan_fixable(s: &PriorStep) -> bool {
+        // A window closed in place of the tab: another try would close one thing more.
+        let window_gone = s
+            .outcome
+            .data
+            .get("window_closed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || s.outcome.summary.contains("a whole window closed");
         !s.outcome.ok
+            && !window_gone
             && !s.outcome.is_uncertain()
             && !s.outcome.needs_the_user()
             && s.outcome.error.as_ref().is_some_and(|e| {
@@ -2514,6 +2558,10 @@ impl Agent {
             }
             Err(e) => {
                 tracing::warn!(error = %e, "planner failed");
+                rep.rules.push(format!(
+                    "planner_failed: {}",
+                    e.to_string().chars().take(160).collect::<String>()
+                ));
                 Err("I could not work that out. Please say it again.".into())
             }
         }
@@ -2652,6 +2700,7 @@ impl Agent {
         if rep.route == Route::Planner {
             let before = calls.len();
             let previous = self.previous_text();
+            self.drop_unasked_message(request, previous.as_deref(), &mut calls, rep);
             calls.retain(
                 |c| match license::unlicensed(request, previous.as_deref(), c) {
                     Some(why) => {
@@ -2880,6 +2929,9 @@ impl Agent {
             if call.name == "ui_click" {
                 self.note_front_before_click(cancel).await;
             }
+            let on = (call.name == "ui_click")
+                .then(|| Self::guard_target(&call, &self.known_elements()).map(|e| e.label.clone()))
+                .flatten();
             let t = Instant::now();
             let idem = self.catalog.get(&call.name).is_some_and(|s| s.idempotent);
             let meta = matches!(call.name.as_str(), "ui_type" | "ui_key")
@@ -2965,6 +3017,22 @@ impl Agent {
                             }
                         }
                     }
+                    // The icon is not in the menu bar: its page in the settings does the same.
+                    let pane =
+                        (call.name == "menubar_click" && !outcome.ok && self.finish_requests)
+                            .then(|| call.arguments.get("item").and_then(Value::as_str))
+                            .flatten()
+                            .filter(|i| matches!(*i, "wifi" | "bluetooth" | "battery" | "sound"));
+                    if let Some(pane) = pane {
+                        let opts = Self::call_opts(cancel, 5000);
+                        let args = json!({ "pane": pane });
+                        if let Ok(o) = self.mcp.call_tool("settings_open", args, opts).await {
+                            if o.ok {
+                                rep.rules.push("menubar_settings".into());
+                                outcome = o;
+                            }
+                        }
+                    }
                     let input_route = InputRouteInfo::from_outcome(&outcome);
                     if let Some(r) = &input_route {
                         // One event per pointer action: which way it reached the app and why.
@@ -2992,6 +3060,7 @@ impl Agent {
                         error_code: outcome.error.as_ref().map(|e| format!("{:?}", e.code)),
                         dry_run: outcome.dry_run(),
                         ms,
+                        on: on.clone(),
                     });
                     let failed = !outcome.ok;
                     if outcome.ok {
@@ -3026,6 +3095,7 @@ impl Agent {
                         error_code: None,
                         dry_run: false,
                         ms,
+                        on: on.clone(),
                     });
                     rep.route = if cancelled {
                         Route::Cancelled
