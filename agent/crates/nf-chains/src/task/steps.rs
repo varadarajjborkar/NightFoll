@@ -404,6 +404,34 @@ pub fn classify(text: &str) -> Kind {
                     Kind::Type(String::new())
                 };
             }
+            // "put it on shuffle", "put this on mute": a mode, nothing is typed.
+            const MODES: &[&str] = &[
+                "shuffle",
+                "random",
+                "repeat",
+                "loop",
+                "mute",
+                "silent",
+                "vibrate",
+                "hold",
+                "speaker",
+                "full",
+                "fullscreen",
+                "dark",
+                "light",
+                "airplane",
+                "charge",
+            ];
+            if verb == "put"
+                && is_pronoun(&rc[0])
+                && rc.len() <= 4
+                && rc
+                    .get(1)
+                    .is_some_and(|w| matches!(w.as_str(), "on" | "in" | "to" | "into"))
+                && rc.get(2).is_some_and(|w| MODES.contains(&w.as_str()))
+            {
+                return Kind::Other;
+            }
             let tail_is_dest = |from: usize| {
                 rc[from..].is_empty()
                     || (PREP.contains(&rc[from].as_str())

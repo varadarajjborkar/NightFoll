@@ -92,6 +92,11 @@ const FILLER: &[&str] = &[
 /// nothing is left or the request does not ask for one polarity.
 pub fn name_of(request: &str) -> Option<String> {
     already::want(request)?;
+    // "Untick the newsletter, I don't want their mails": the name is in the part that switches.
+    let request = request
+        .split([',', '.', ';', '!', '?'])
+        .find(|c| already::want(c).is_some())
+        .unwrap_or(request);
     let name: Vec<String> = request
         .to_lowercase()
         .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '-'))

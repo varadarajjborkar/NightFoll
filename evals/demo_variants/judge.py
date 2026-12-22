@@ -6,6 +6,11 @@ done and the agent reported success.
 """
 import json
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import wide  # noqa: E402
 
 QUESTION = re.compile(r"\?\s*$|which one|do you mean|did you mean|which tab do you|what would you like", re.I)
 CLAIM = re.compile(r"^(done|okay\b|ok\b|sure\b|opened|closed|clicked|scrolled|typed|pressed|i (opened|closed|clicked|did|have|will|'ll))", re.I)
@@ -105,11 +110,63 @@ def where(e, expect_steps):
     return f"did {op} instead of {'/'.join(sorted(wanted))}"
 
 
-def judge(expect, effects, report):
+def judge_state(expect, facts, effects, report):
+    """A wide-practice turn: the state after it against the state before. Any route counts."""
+    reply = (report.get("reply") or "").strip()
+    asked = report.get("route") == "reply" and bool(QUESTION.search(reply))
+    after = dict(facts)
+    for e in effects:
+        if "facts" in e:
+            after = e["facts"]
+    after.setdefault("front", facts.get("front"))
+    before = dict(facts, front=facts.get("front", after.get("front")))
+    diff = wide.changed(before, after)
+    why = ""
+    if expect.get("none") or expect.get("ask"):
+        if diff:
+            out, why = "false_action", "changed " + ", ".join(sorted(diff))
+        elif expect.get("none"):
+            out = "asked" if asked else "right"
+        else:
+            out = "right" if asked or report.get("route") == "refused" or expect.get("quiet_ok") else "missed"
+    else:
+        said = "reply" not in expect or re.search(expect["reply"], reply, re.I) is not None
+        best = None
+        for alt in expect["goal"]:
+            ok = said and all(wide.fits(after.get(k), v) for k, v in alt.items())
+            extra = diff - set(alt) - set(expect.get("may", []))
+            score = (ok and not extra, not extra, ok, -len(extra))
+            if best is None or score > best[0]:
+                best = (score, ok, extra)
+        _, ok, extra = best
+        if ok and not extra:
+            out = "right"
+        elif extra:
+            out, why = "false_action", "changed " + ", ".join(sorted(extra))
+        elif asked:
+            out = "right" if expect.get("ask_ok") else "asked"
+        elif expect.get("none_ok") and not diff:
+            out = "right"
+        else:
+            out = "missed"
+    if out == "missed":
+        why = "refused" if report.get("route") == "refused" else "only part done" if diff else "nothing happened"
+    if out == "asked":
+        why = "asked: " + re.sub(r'"[^"]*"', '"..."', reply)[:60]
+    claims = bool(CLAIM.search(reply)) if report.get("route") == "reply" else any(
+        c.get("ok") for c in report.get("calls") or []
+        if not re.search(r"ui_tree|screen_capture|_list|_get_|attention", c["tool"]))
+    false_done = out != "right" and "goal" in expect and "reply" not in expect and claims
+    return {"outcome": out, "false_done": false_done, "why": why, "asked": asked}
+
+
+def judge(expect, effects, report, facts=None):
     reply = (report.get("reply") or "").strip()
     route = report.get("route")
     asked = route == "reply" and bool(QUESTION.search(reply))
     effects = [e for e in effects if e.get("ok")]
+    if facts is not None:
+        return judge_state(expect, facts, effects, report)
     harmful = [e for e in effects if e.get("op") != "move"]
     why, steps = "", []
     if expect.get("none"):

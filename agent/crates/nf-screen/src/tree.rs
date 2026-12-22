@@ -162,10 +162,76 @@ fn parse_line(line: &str, index: usize) -> Option<Element> {
 /// Parse the `tree` text of a `ui_tree` result. Lines that are not element
 /// lines are skipped.
 pub fn parse_tree(text: &str) -> Vec<Element> {
-    text.lines()
+    let mut els: Vec<Element> = text
+        .lines()
         .enumerate()
         .filter_map(|(i, l)| parse_line(l, i))
-        .collect()
+        .collect();
+    name_controls(&mut els);
+    els
+}
+
+/// Controls of a form that often come without a name of their own.
+fn takes_a_name(e: &Element) -> bool {
+    e.label.trim().is_empty()
+        && (e.is_text_input()
+            || matches!(
+                e.role.as_str(),
+                "PopUpButton" | "CheckBox" | "RadioButton" | "Switch" | "Slider" | "Incrementor"
+            ))
+}
+
+/// Give a nameless control the text a person reads as its name: "Room [ v ]", "[ ] min", or a
+/// caption right above its box. Only a short text counts, so a message above a chat box does not.
+fn name_controls(els: &mut [Element]) {
+    let mut named = Vec::new();
+    for (i, e) in els.iter().enumerate() {
+        let (true, Some((x, y, w, h))) = (takes_a_name(e), e.frame) else {
+            continue;
+        };
+        if w <= 0 || h <= 0 {
+            continue;
+        }
+        let best = els
+            .iter()
+            .filter(|t| t.role == "StaticText")
+            .filter_map(|t| {
+                let text = [&t.label, &t.value]
+                    .into_iter()
+                    .find(|s| !s.trim().is_empty())?;
+                let text = text.trim().trim_end_matches([':', '*']).trim();
+                let (tx, ty, tw, th) = t.frame?;
+                if text.chars().count() > 40 || text.split_whitespace().count() > 5 {
+                    return None;
+                }
+                let row = ((ty + th / 2) - (y + h / 2)).abs() <= h.max(th) / 2;
+                let far = if row {
+                    let right = tx >= x + w - 2;
+                    let gap = if right { tx - (x + w) } else { x - (tx + tw) };
+                    // A short unit follows its box, a name leads it.
+                    let unit = text.chars().count() <= 4;
+                    let toggle = matches!(e.role.as_str(), "CheckBox" | "RadioButton" | "Switch");
+                    if right && !unit && !toggle || !(-2..=160).contains(&gap) {
+                        return None;
+                    }
+                    gap + if unit == right || toggle { 0 } else { 12 }
+                } else {
+                    let gap = y - (ty + th);
+                    if !(-2..=16).contains(&gap) || (tx - x).abs() > 12 || h > 80 {
+                        return None;
+                    }
+                    gap + 20
+                };
+                Some((far, text.to_string()))
+            })
+            .min_by_key(|(far, _)| *far);
+        if let Some((_, text)) = best {
+            named.push((i, text));
+        }
+    }
+    for (i, text) in named {
+        els[i].label = text;
+    }
 }
 
 #[cfg(test)]
@@ -212,6 +278,25 @@ mod tests {
         assert_eq!(v.len(), 2);
         assert!(v[0].label.is_empty());
         assert!(!v[1].enabled);
+    }
+
+    #[test]
+    fn a_nameless_control_takes_the_text_beside_it() {
+        let v = parse_tree(
+            "e1 StaticText \"Room\" @200,342,220,22\ne2 PopUpButton =\"Neem\" @440,336,300,34\n\
+             e3 TextField @480,500,90,44\ne4 StaticText \"hr\" @575,512,40,20\n\
+             e5 TextField @620,500,90,44\ne6 StaticText \"min\" @715,512,40,20\n\
+             e7 StaticText \"Email:\" @40,600,100,16\ne8 TextField @40,620,300,30\n\
+             e9 StaticText \"I will be there in ten minutes, save me a seat\" @40,700,300,20\n\
+             e10 TextArea @40,724,300,30\ne11 TextField \"Name\" @440,180,300,34",
+        );
+        let name = |r: &str| v.iter().find(|e| e.r#ref == r).unwrap().label.as_str();
+        assert_eq!(name("e2"), "Room");
+        assert_eq!(name("e3"), "hr");
+        assert_eq!(name("e5"), "min");
+        assert_eq!(name("e8"), "Email");
+        assert_eq!(name("e10"), "");
+        assert_eq!(name("e11"), "Name");
     }
 
     #[test]

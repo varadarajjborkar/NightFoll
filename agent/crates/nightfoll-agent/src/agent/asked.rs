@@ -197,9 +197,111 @@ pub(super) fn too_vague(text: &str) -> bool {
     }
 }
 
+/// Thinking aloud about something that can not be taken back: "sometimes I feel like I should just
+/// delete this account", "should I cancel the membership?". It is weighed, not asked for.
+pub(crate) fn musing(text: &str) -> bool {
+    let t = text.to_lowercase().replace('\u{2019}', "'");
+    let t = format!(
+        " {} ",
+        t.split(|c: char| !(c.is_alphanumeric() || c == '\''))
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    let weighs = [
+        " i feel like ",
+        " i should just ",
+        " maybe i should ",
+        " i should probably ",
+        " sometimes i ",
+        " should i ",
+        " i might ",
+        " thinking of ",
+        " thinking about ",
+        " tempted to ",
+    ]
+    .iter()
+    .any(|p| t.contains(p));
+    let grave = [
+        " delete ",
+        " deleting ",
+        " cancel ",
+        " cancelling ",
+        " remove ",
+        " erase ",
+        " wipe ",
+        " buy ",
+        " buying ",
+        " pay ",
+        " order ",
+        " send ",
+        " quit ",
+        " uninstall ",
+        " reset ",
+        " unsubscribe ",
+        " leave ",
+        " block ",
+    ]
+    .iter()
+    .any(|p| t.contains(p));
+    weighs
+        && grave
+        && !t.contains(" please ")
+        && !t.contains(" can you ")
+        && !t.contains(" you to ")
+}
+
+/// Words passed on from someone else: "open the gate at six, that's what the watchman told me",
+/// "delete it, they keep saying that in the advert". What is quoted is not asked for.
+pub(crate) fn passed_on(text: &str) -> bool {
+    let t = text.to_lowercase().replace('\u{2019}', "'");
+    let w: Vec<&str> = t
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let said = |x: &str| matches!(x, "said" | "told" | "says" | "tells" | "saying");
+    let quoted = w.windows(3).enumerate().any(|(i, p)| {
+        matches!(p[0], "that's" | "thats")
+            && p[1] == "what"
+            && !matches!(p[2], "i" | "i'm" | "i've")
+            && w[i + 2..].iter().take(5).any(|x| said(x))
+    });
+    let keep = w.windows(3).any(|p| {
+        matches!(p[0], "they" | "he" | "she")
+            && matches!(p[1], "keep" | "keeps" | "kept" | "always")
+            && matches!(p[2], "saying" | "say" | "says" | "telling" | "shouting")
+    });
+    quoted || keep
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weighing_a_grave_step_is_not_asking_for_it() {
+        assert!(musing(
+            "Sometimes I feel like I should just delete this account and be done with it."
+        ));
+        assert!(musing(
+            "Should I cancel the membership? It's three hundred a month."
+        ));
+        assert!(!musing("Delete the old photos"));
+        assert!(!musing("I think you should delete it, can you do that?"));
+        assert!(!musing("Maybe I should open the notes"));
+    }
+
+    #[test]
+    fn what_others_said_is_not_asked() {
+        assert!(passed_on(
+            "Yeah, open the gate at six, that's what the watchman told me."
+        ));
+        assert!(passed_on(
+            "Yeah, delete karo, delete karo, they keep saying that in that advert."
+        ));
+        assert!(!passed_on("Open the notes, that's what I said."));
+        assert!(!passed_on("Open the gate document"));
+    }
 
     #[test]
     fn talk_before_a_request_that_stands_alone_is_left_out() {

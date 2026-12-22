@@ -1,5 +1,6 @@
 mod actionguard;
 mod appfix;
+mod arrange;
 mod asked;
 mod attention;
 mod board;
@@ -10,11 +11,13 @@ mod closetop;
 mod dictation;
 mod digest;
 mod evidence;
+mod finish;
 mod followup;
 mod guard;
 mod history;
 mod license;
 mod macintents;
+mod menus;
 mod named;
 mod owntabs;
 mod perception;
@@ -23,6 +26,7 @@ mod place;
 mod plain;
 mod pointer;
 mod pointrec;
+mod question;
 mod repair;
 mod salience;
 mod scrollfix;
@@ -319,6 +323,20 @@ pub struct Agent {
     guards: actionguard::GuardState,
     /// The tabs this agent opened, for "the previous tab".
     own_tabs: owntabs::OwnTabs,
+    /// Questions are answered from what can be read, on a path that runs no action.
+    answer_questions: bool,
+    /// A request goes on until the screen shows it, not only through its first plan.
+    finish_requests: bool,
+    /// The last commands and how each went are part of what the model reads.
+    rolling_log: bool,
+    /// Typing held back until the box it belongs in has been seen.
+    held: Mutex<Vec<ToolCall>>,
+    /// The last window layout made.
+    arranged: Mutex<arrange::Last>,
+    /// The menus of the app in front, as last read.
+    menus: Mutex<menus::Menus>,
+    /// The last answers given, for the follow-up question.
+    answered: Mutex<Vec<(Instant, String, String)>>,
 }
 
 #[cfg(feature = "mock")]
@@ -507,6 +525,13 @@ impl Agent {
             heard,
             clicked_in: Mutex::new(None),
             ask_gate: false,
+            answer_questions: false,
+            finish_requests: false,
+            rolling_log: false,
+            held: Mutex::default(),
+            arranged: Mutex::default(),
+            menus: Mutex::default(),
+            answered: Mutex::default(),
             place: Mutex::new(None),
             last_said: Mutex::new(None),
             turns: followup::Turns::default(),
@@ -1378,6 +1403,8 @@ impl Agent {
         } else {
             self.pipeline(&tr, click, &trace, &cancel, &mut rep, started)
                 .await;
+            self.finish_request(&tr, &trace, &cancel, &mut rep, started)
+                .await;
         }
         self.say_plainly(&mut rep);
         self.say_what_came_forward(&tr.text, &mut rep).await;
@@ -1465,6 +1492,16 @@ impl Agent {
             Self::refuse_plainly(rep, "Okay, I did nothing.");
             return;
         }
+        if self.finish_requests && asked::musing(&tr.text) {
+            rep.rules.push("musing".into());
+            rep.route = Route::Ignored;
+            return;
+        }
+        if self.finish_requests && asked::passed_on(&tr.text) {
+            rep.rules.push("passed_on".into());
+            rep.route = Route::Ignored;
+            return;
+        }
         if asked::too_vague(&tr.text) {
             rep.rules.push("too_vague".into());
             let q = "What would you like to see?".to_string();
@@ -1489,6 +1526,29 @@ impl Agent {
         if ack {
             rep.rules.push("acknowledgement:no_action".into());
         }
+        // A question is answered, or left to the person it was for. The fast path keeps the
+        // ones it has a rule for.
+        if pre.is_none()
+            && !ack
+            && !self.sal_pending()
+            && self.answers(&tr.text)
+            && !matches!(
+                self.fast.decide(&tr.text, &self.context_snapshot()),
+                Decision::Match(_)
+            )
+        {
+            if self.answer_question(tr, trace, cancel, rep).await {
+                return;
+            }
+            // No judgement from the model: a complaint still gets no action.
+            if nf_chains::gate::is_complaint(&tr.text) {
+                rep.rules.push("complaint:no_action".into());
+                rep.route = Route::Reply;
+                rep.message = "Okay.".into();
+                rep.reply = Some(rep.message.clone());
+                return;
+            }
+        }
         // A search goes to the place the user is in, or to the site they name.
         if pre.is_none() && !ack && self.place_search(tr, trace, cancel, rep, started).await {
             return;
@@ -1504,6 +1564,24 @@ impl Agent {
             p => Some(p),
         }
         .flatten();
+        // "And Daybook too", "do the same for this one": the last act on another app.
+        let pre = match pre {
+            None if !ack && click.is_none() => match self.turned_back(&tr.text, rep) {
+                Some(c) => Some(c),
+                None => self.same_again(tr, cancel, rep).await,
+            },
+            p => p,
+        };
+        // Two or more apps to be seen together.
+        let pre = match pre {
+            None if !ack && click.is_none() => self.arrange_said(tr, cancel, rep).await,
+            p => p,
+        };
+        // "Save it", "show the sidebar": a command of the app in front, by its title.
+        let pre = match pre {
+            None if !ack && click.is_none() => self.menu_command(tr, cancel, rep).await,
+            p => p,
+        };
         // "The second one" of the list in view: the click on that ref.
         let pre = pre.or_else(|| click.map(|c| vec![c]));
         // "Go to Chrome", "switch to Comet" with that app installed or running: focus it. The
@@ -1751,7 +1829,7 @@ impl Agent {
                             rep.rules.push("ref_fast".into());
                             (vec![call], Route::Fast)
                         } else {
-                            match self.plan(tr, trace, cancel, rep, &[], false).await {
+                            match self.plan_or_take_yes(tr, trace, cancel, rep).await {
                                 Ok(Some(calls)) => (calls, Route::Planner),
                                 Ok(None) => {
                                     self.record_reply(tr, rep);
@@ -1787,6 +1865,17 @@ impl Agent {
             })
         {
             self.read_machine(cancel, None).await;
+        }
+        let mut calls = calls;
+        self.hold_blind_typing(&mut calls, &tr.text, cancel, rep)
+            .await;
+        if calls.is_empty()
+            && rep
+                .rules
+                .iter()
+                .any(|r| r == "look_before_typing" || r == "look_first" || r.starts_with("held."))
+        {
+            return;
         }
         let steps = self
             .authorize_and_run(calls, &tr.text, true, trace, cancel, rep, started)
@@ -2085,6 +2174,14 @@ impl Agent {
         } else {
             block
         };
+        // What is not on the screen may be a command in the app's menus.
+        let block = match (
+            block,
+            self.menu_line(&self.with_before(&tr.text), cancel).await,
+        ) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        };
         // Screen digest and tool retrieval (off unless NIGHTFOLL_DIGEST says otherwise).
         let dg = if stale {
             None
@@ -2196,6 +2293,9 @@ impl Agent {
                     && acts
                     && !self.sal_pending()
                     && !evidence::clearly_asks(&tr.text)
+                    && !(self.finish_requests
+                        && (evidence::names_option(&tr.text, &self.px.last_elements())
+                            || evidence::fills_a_box(&tr.text, &self.px.last_elements())))
                 {
                     // While a task is under way the words are read as part of it, and either
                     // judge can let the action through.
@@ -2223,10 +2323,27 @@ impl Agent {
                 if out.calls.is_empty() {
                     let raw = out.reply.unwrap_or_default();
                     let evidence = format!(
-                        "{} {}",
+                        "{} {} {}",
                         ctx.snapshot_line.as_deref().unwrap_or(""),
-                        ctx.context_block.as_deref().unwrap_or("")
+                        ctx.context_block.as_deref().unwrap_or(""),
+                        question::window_text(&self.px.last_elements())
                     );
+                    // "Rent is getting ridiculous" got "I can't help with that": a refusal of
+                    // something nobody asked for is not said.
+                    if self.ask_gate
+                        && prior.is_empty()
+                        && !self.sal_pending()
+                        && tone::is_refusal(&raw)
+                        && !evidence::clearly_asks(&tr.text)
+                    {
+                        let chain = self.under_way();
+                        let asked = self.planner.asks(&tr.text, chain.as_deref()).await;
+                        if matches!(asked, Some((false, _))) {
+                            rep.rules.push("reply_silent".into());
+                            rep.route = Route::Ignored;
+                            return Ok(None);
+                        }
+                    }
                     let text = match tone::judge(&raw, &tr.text, &evidence) {
                         tone::Verdict::Say(t) => t,
                         tone::Verdict::Silent => {
@@ -3091,8 +3208,14 @@ impl Agent {
             .clone();
         let mut keep = Vec::with_capacity(calls.len());
         let mut note: Option<String> = None;
+        // "And Daybook too" asks for what the request before it asked for.
+        let asked = if self.finish_requests && followup::carries_on(request) {
+            self.with_before(request)
+        } else {
+            request.to_string()
+        };
         for call in calls {
-            if let guard::Guard::Drop(msg) = guard::check(request, &call, &apps) {
+            if let guard::Guard::Drop(msg) = guard::check(&asked, &call, &apps) {
                 rep.refusals.push(format!(
                     "{}: not asked for (guard.destructive)",
                     nf_safety::describe_call(&call)
@@ -3354,6 +3477,8 @@ impl Agent {
     }
 
     fn remember(&self, request: &str, steps: &[PriorStep]) {
+        self.menus_changed();
+        self.note_arranged(steps);
         self.note_entities(steps);
         if self.cfg.context.machine && !steps.is_empty() {
             let recs: Vec<ActionRec<'_>> = steps
@@ -3454,6 +3579,15 @@ impl Agent {
         } else {
             parts.join(" ")
         };
+        // "Is the Wi-Fi on?" read a setting: what it says is the answer.
+        if !rep.calls.is_empty()
+            && rep
+                .calls
+                .iter()
+                .all(|c| c.ok == Some(true) && c.tool.contains("_get_"))
+        {
+            rep.reply = Some(rep.message.clone());
+        }
         if let Some(e) = rep
             .floor
             .iter()

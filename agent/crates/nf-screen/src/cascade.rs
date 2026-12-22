@@ -660,9 +660,60 @@ pub fn ask(ev: &Evidence<'_>) -> Ask {
     Ask { question, choices }
 }
 
+/// What to say in place of a question of [`ask`] that offers one thing which has no word in common
+/// with what was named: "the purple download button" is not the typeface button, it is not there.
+pub fn not_there(text: &str) -> Option<String> {
+    let (offer, rest) = text
+        .strip_prefix("Do you mean the ")?
+        .split_once(" for \"")?;
+    let named = rest.strip_suffix("\"?")?;
+    const LOOSE: &[&str] = &[
+        "the", "a", "an", "button", "link", "icon", "field", "at", "top", "bottom", "left",
+        "right", "middle", "in", "on", "of", "my", "this", "that", "red", "blue", "green",
+        "yellow", "purple", "orange", "pink", "black", "white", "gray", "grey", "big", "small",
+        "page", "window", "one",
+    ];
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() > 1 && !LOOSE.contains(w))
+            .map(str::to_string)
+            .collect()
+    };
+    let (o, n) = (words(offer), words(named));
+    let near = |a: &str, b: &str| {
+        a == b || (a.len() > 3 && b.len() > 3 && (a.starts_with(&b[..4]) || b.starts_with(&a[..4])))
+    };
+    if n.is_empty() || n.len() > 4 || o.iter().any(|a| n.iter().any(|b| near(a, b))) {
+        return None;
+    }
+    Some(format!("I do not see {named} here."))
+}
+
+/// Whether `text` is a question of [`ask`]: the thing was not found, rather than found twice.
+pub fn is_unsure_question(text: &str) -> bool {
+    text.starts_with("I could not tell which one \"")
+        || text.starts_with("Do you mean the ")
+        || (text.starts_with("For \"") && text.contains("\", do you mean "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thing_that_is_not_there_is_not_offered_as_another() {
+        assert_eq!(
+            not_there("Do you mean the typeface button at the top left for \"the purple download button\"?").as_deref(),
+            Some("I do not see the purple download button here.")
+        );
+        assert!(not_there(
+            "Do you mean the Downloads link at the top for \"the download button\"?"
+        )
+        .is_none());
+        assert!(not_there("Which one do you mean?").is_none());
+    }
+
     use crate::tree::parse_tree;
 
     const REGION: Option<(f64, f64, f64, f64)> = Some((0.0, 0.0, 1000.0, 800.0));

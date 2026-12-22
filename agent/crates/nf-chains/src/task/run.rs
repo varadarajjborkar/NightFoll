@@ -265,6 +265,16 @@ pub fn posts_for(
                 &mut posts,
                 &mut change,
             );
+            // "Open my rainy day playlist" is a press in the app; no title will say its name.
+            if posts.is_empty() && calls.iter().any(|c| c.name == "ui_click") {
+                return Expect {
+                    posts,
+                    change,
+                    notes,
+                    reads,
+                    trust: true,
+                };
+            }
             if posts.is_empty() {
                 notes.push("no open call ran".into());
             }

@@ -98,6 +98,7 @@ fn opened_a_panel(summary: &str) -> bool {
         || summary.contains("AXMenuExtra")
         || summary.contains("in the menu bar")
         || summary.starts_with("Opened Control Center")
+        || (summary.starts_with("Opened the ") && summary.contains(" menu in "))
 }
 
 /// Whether the words mean a find bar and the window shows one.

@@ -385,7 +385,18 @@ pub(crate) fn check(request: &str, call: &ToolCall, apps: &AppIndex) -> Guard {
     } else {
         CLOSE_VERBS
     };
-    if !has_verb(&ws, verbs) {
+    // "Take Roomtalk off the dock", "I don't want Ledgerbird in the dock", "swap out Safari in
+    // the dock": the Dock is named, and what should go from it.
+    let off_the_dock = k == Kind::Dock
+        && ws.iter().any(|w| w == "dock")
+        && (ws
+            .iter()
+            .any(|w| matches!(w.as_str(), "off" | "out" | "away" | "rid" | "swap" | "gone"))
+            || ws.windows(2).any(|p| {
+                matches!(p[0].as_str(), "don't" | "dont" | "not" | "t")
+                    && matches!(p[1].as_str(), "want" | "need")
+            }));
+    if !has_verb(&ws, verbs) && !off_the_dock {
         return Guard::Drop(describe(k, call));
     }
     // A verb is there. A call aimed at an app needs that app, or "this"/"it", in the request.
@@ -547,6 +558,26 @@ pub(crate) fn detect_host_apps() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_is_taken_off_the_dock_in_any_words() {
+        let apps = AppIndex::new(["Roomtalk", "Ledgerbird", "Notes"]);
+        let call = |a: &str| ToolCall::new("dock_remove", serde_json::json!({ "app": a }));
+        for (t, a) in [
+            ("Uh, take Roomtalk off the dock.", "Roomtalk"),
+            (
+                "I don't want, uh, Ledgerbird sitting in the dock.",
+                "Ledgerbird",
+            ),
+        ] {
+            assert_eq!(check(t, &call(a), &apps), Guard::Allow, "{t}");
+        }
+        assert!(matches!(
+            check("Put Notes in the dock", &call("Notes"), &apps),
+            Guard::Drop(_)
+        ));
+    }
+
     use serde_json::json;
 
     fn idx() -> AppIndex {

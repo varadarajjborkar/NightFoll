@@ -396,13 +396,95 @@ pub(crate) fn closed_count<'a>(done: impl Iterator<Item = (&'a str, &'a str)>) -
 
 /// Verbs that open a command.
 const COMMAND_VERBS: &[&str] = &[
-    "open", "close", "click", "select", "choose", "scroll", "type", "write", "search", "find",
-    "play", "pause", "resume", "send", "go", "switch", "show", "hide", "turn", "set", "increase",
-    "decrease", "raise", "lower", "reduce", "minimise", "minimize", "maximise", "maximize", "mute",
-    "unmute", "press", "hit", "move", "drag", "copy", "paste", "delete", "remove", "quit",
-    "reload", "refresh", "zoom", "put", "add", "create", "make", "take", "start", "stop", "launch",
-    "focus", "save", "rename", "message", "reply", "check", "read", "tap", "skip", "like",
-    "download", "install", "empty", "lock",
+    "open",
+    "close",
+    "click",
+    "select",
+    "choose",
+    "scroll",
+    "type",
+    "write",
+    "search",
+    "find",
+    "play",
+    "pause",
+    "resume",
+    "send",
+    "go",
+    "switch",
+    "show",
+    "hide",
+    "turn",
+    "set",
+    "increase",
+    "decrease",
+    "raise",
+    "lower",
+    "reduce",
+    "minimise",
+    "minimize",
+    "maximise",
+    "maximize",
+    "mute",
+    "unmute",
+    "press",
+    "hit",
+    "move",
+    "drag",
+    "copy",
+    "paste",
+    "delete",
+    "remove",
+    "quit",
+    "reload",
+    "refresh",
+    "zoom",
+    "put",
+    "add",
+    "create",
+    "make",
+    "take",
+    "start",
+    "stop",
+    "launch",
+    "focus",
+    "save",
+    "rename",
+    "message",
+    "reply",
+    "check",
+    "read",
+    "tap",
+    "skip",
+    "like",
+    "download",
+    "install",
+    "empty",
+    "lock",
+    "subscribe",
+    "unsubscribe",
+    "follow",
+    "unfollow",
+    "archive",
+    "rotate",
+    "crop",
+    "enable",
+    "disable",
+    "undo",
+    "redo",
+    "print",
+    "filter",
+    "bookmark",
+];
+/// Verbs that are as often the name of a thing ("the call was great"): a request when what they
+/// act on follows at once ("sort these by price").
+const LOOSE_VERBS: &[&str] = &[
+    "sort", "flag", "star", "mark", "share", "call", "book", "cancel", "change", "drop", "get",
+    "give", "let", "pin", "swap", "fill",
+];
+const DETERMINERS: &[&str] = &[
+    "the", "this", "that", "these", "those", "it", "my", "all", "a", "an", "me", "them", "him",
+    "her", "us",
 ];
 /// Sounds and lead-ins that may stand before the verb.
 const LEAD_INS: &[&str] = &[
@@ -422,6 +504,59 @@ const FRAMES: &[&str] = &[
     "let's",
     "please",
 ];
+
+/// Whether a dialog is open and the utterance holds the whole name of a button, of two words or more: "not now,
+/// remind me about this later" over a dialog with "Remind Me Later".
+pub(crate) fn names_option(utterance: &str, els: &[nf_screen::Element]) -> bool {
+    let split = |t: &str| -> Vec<String> {
+        t.to_lowercase()
+            .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let said = split(utterance);
+    let open = els
+        .iter()
+        .any(|e| matches!(e.role.as_str(), "Sheet" | "Dialog" | "Popover"));
+    open && els
+        .iter()
+        .filter(|e| e.role == "Button" && e.enabled)
+        .any(|e| {
+            let l = split(&e.label);
+            let mut rest = said.iter();
+            l.len() >= 2 && l.len() <= 6 && l.iter().all(|w| rest.any(|x| x == w))
+        })
+}
+
+/// "And the email is devika at example dot org" over a form with a box "Email": what goes into a
+/// box is said, not remarked.
+pub(crate) fn fills_a_box(utterance: &str, els: &[nf_screen::Element]) -> bool {
+    let split = |t: &str| -> Vec<String> {
+        t.to_lowercase()
+            .replace("'s", " is")
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let said = split(utterance);
+    let boxes: Vec<Vec<String>> = els
+        .iter()
+        .filter(|e| e.enabled && e.is_text_input())
+        .map(|e| split(&e.label))
+        .collect();
+    // One box alone is a search or a chat; a form has more.
+    boxes.len() > 1
+        && said.iter().enumerate().any(|(i, w)| {
+            w.len() > 3
+                && !matches!(w.as_str(), "your" | "search" | "with" | "this" | "that")
+                && boxes.iter().flatten().any(|b| b == w)
+                && said.get(i + 1).is_some_and(|n| n == "is")
+                && said.len() > i + 2
+                && !utterance.trim_end().ends_with('?')
+        })
+}
 
 /// Whether the words plainly ask for an action: a command clause ("close that tab"), a polite
 /// frame with a verb ("could you open it"), what was not done ("you didn't open it") or a correction ("no, the other one"). Such a request
@@ -443,7 +578,14 @@ pub(crate) fn clearly_asks(utterance: &str) -> bool {
                 .filter(|w| !w.is_empty())
                 .collect();
             let at = w.iter().position(|x| !LEAD_INS.contains(x));
-            let command = at.is_some_and(|i| COMMAND_VERBS.contains(&w[i]) && w.len() > i + 1);
+            let command = at.is_some_and(|i| {
+                w.get(i + 1).is_some_and(|next| {
+                    // "like when we were in college" compares; "like this one" asks.
+                    let compares = w[i] == "like" && !DETERMINERS.contains(next);
+                    (COMMAND_VERBS.contains(&w[i]) && !compares)
+                        || (LOOSE_VERBS.contains(&w[i]) && DETERMINERS.contains(next))
+                })
+            });
             let text = format!(" {} ", w.join(" "));
             let framed = FRAMES.iter().any(|f| {
                 text.split_once(&format!(" {f} ")).is_some_and(|(_, rest)| {
@@ -458,7 +600,15 @@ pub(crate) fn clearly_asks(utterance: &str) -> bool {
                     && w.len() > i + 2
                     && said_no
             });
+            // "Timer for one hour": the thing first, then how it is to be set.
+            let thing = at.is_some_and(|i| {
+                matches!(w[i], "timer" | "alarm" | "reminder")
+                    && w.get(i + 1)
+                        .is_some_and(|n| matches!(*n, "for" | "at" | "in" | "to"))
+                    && w.len() > i + 2
+            });
             command
+                || thing
                 || framed
                 || again
                 || text.contains(" the other one ")
@@ -470,6 +620,10 @@ pub(crate) fn clearly_asks(utterance: &str) -> bool {
 const GOES_ON: &[&str] = &[
     "further", "farther", "more", "next", "previous", "back", "down", "up", "again", "another",
     "instead", "same", "first", "second", "third", "fourth", "last", "top", "bottom", "one",
+];
+/// Words that take note of what was just done.
+const NODS: &[&str] = &[
+    "right", "oh", "ah", "hmm", "great", "nice", "cool", "perfect", "good", "wow",
 ];
 /// Openings of a remark about how things are.
 const REMARK_OPENERS: &[&str] = &[
@@ -494,7 +648,7 @@ pub(crate) fn moves_on<'a>(utterance: &str, labels: impl Iterator<Item = &'a str
     let mut said = words(utterance);
     let lead = said
         .iter()
-        .take_while(|w| LEAD_INS.contains(&w.as_str()))
+        .take_while(|w| LEAD_INS.contains(&w.as_str()) || NODS.contains(&w.as_str()))
         .count();
     said.drain(..lead);
     let remark = said
@@ -768,6 +922,28 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_for_a_box_of_the_form_is_asked_for() {
+        let form = nf_screen::parse_tree(
+            "e1 TextField \"Your name\" @10,10,200,30\ne2 TextField \"Email\" @10,60,200,30",
+        );
+        assert!(fills_a_box(
+            "And the email is devika at example dot org.",
+            &form
+        ));
+        assert!(!fills_a_box("Is the email right?", &form));
+        assert!(!fills_a_box("That email was long", &form));
+        assert!(!fills_a_box("And the email is long", &form[..1]));
+        assert!(clearly_asks(
+            "Timer for one hour and, uh, no sorry, one and a half hours."
+        ));
+        assert!(!clearly_asks("The timer is nearly done"));
+        assert!(!clearly_asks(
+            "Yeah, on repeat, like when we were in college."
+        ));
+        assert!(clearly_asks("Okay, like this video"));
+    }
 
     fn check(u: &str, said: &str, seen: &[&str]) -> Verdict {
         let said = vec![said.to_string()];

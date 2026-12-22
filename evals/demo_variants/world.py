@@ -24,6 +24,7 @@ class El:
     icon: str = ""
     tree: bool = True
     draw: str = ""      # text drawn on the screenshot when it differs from the label
+    flags: str = ""     # "focused", "selected", as the real readers print them
 
 
 @dataclass
@@ -45,17 +46,29 @@ class Screen:
     def tree(self, first=1):
         """(tree text, {ref: element})."""
         lines, refs, n = [], {}, first
-        for e in self.els:
+        for i, e in enumerate(self.els):
             if not e.tree:
                 continue
             ref, n = f"e{n}", n + 1
             refs[ref] = e
-            s = " " * e.depth + f"{ref} {e.role}"
-            if e.label:
-                s += ' "' + e.label.replace('"', "'") + '"'
+            # the real readers write AXCheckBox as "CheckBox"
+            role = "CheckBox" if e.role == "Checkbox" else e.role
+            s = " " * e.depth + f"{ref} {role}"
+            label = e.label
+            if not label and not e.value and e.role in ("Row", "Cell"):
+                # as the Mac reader does: a bare row is named by the first texts in it
+                texts = []
+                for c in self.els[i + 1:]:
+                    if c.depth <= e.depth or len(texts) == 4:
+                        break
+                    if c.role in ("StaticText", "TextField", "Cell") and (c.value or c.label) not in ("", *texts):
+                        texts.append(c.value or c.label)
+                label = " | ".join(texts)
+            if label:
+                s += ' "' + label.replace('"', "'") + '"'
             if e.value:
                 s += ' ="' + e.value.replace('"', "'") + '"'
-            lines.append(s + " @" + ",".join(map(str, e.frame)))
+            lines.append(s + " @" + ",".join(map(str, e.frame)) + (f" [{e.flags}]" if e.flags else ""))
         return "\n".join(lines), refs
 
 
@@ -254,7 +267,7 @@ def menubar(s, popover):
 def build(spec, say="", front=True):
     p = spec.get("p") or {}
     s = BUILDERS[spec["name"]](p, say)
-    if front:
+    if front and p.get("os") != "windows":
         menubar(s, p.get("popover"))
     return s
 

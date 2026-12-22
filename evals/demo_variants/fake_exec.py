@@ -13,6 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import world as W  # noqa: E402
+import wide  # noqa: E402  (registers the "ui" screen)
 
 SPEC = json.loads((HERE.parent.parent / "spec" / "tools.json").read_text())["tools"]
 TOOLS = {t["name"]: t for t in SPEC if "macos" in t["platforms"]}
@@ -29,7 +30,10 @@ class Box:
     front = None
     behind = []
     refs = {}
+    read = {}     # ref: key as of the last read of the screen (a real ref keeps to its element)
     focus = None
+    facts = None  # the state of a wide-practice turn (wide.py); None on the older screens
+    screen = None
 
 
 HARD = os.environ.get("NF_HARD") == "1"
@@ -45,20 +49,30 @@ def sync():
         Box.turn, Box.focus = c["turn"], None
         Box.front = copy.deepcopy(c["world"]["front"])
         Box.behind = copy.deepcopy(c["world"].get("behind") or [{"name": "terminal"}])
+        Box.facts = copy.deepcopy(c["world"].get("facts"))
+        if Box.facts is not None:
+            wide.FACTS = Box.facts
+            Box.facts.setdefault("front", W.build(Box.front).app)
     return c
 
 
 def screens():
     say = sync().get("say", "")
+    wide.FOCUS = Box.focus
     front = W.build(Box.front, say)
     behind = [W.build(b, say, front=False) for b in Box.behind]
     if HARD:
         W.harden(front, say)
     _, Box.refs = front.tree()
+    Box.screen = front
     return front, behind
 
 
 def log(tool, args, ok, **effect):
+    if Box.facts is not None:
+        if ok:
+            wide.apply(Box, Box.screen, tool, args, effect)
+        effect["facts"] = Box.facts
     with open(os.environ["NF_LOG"], "a") as f:
         f.write(json.dumps({"turn": Box.turn, "tool": tool, "args": args, "ok": ok, **effect}) + "\n")
 
@@ -94,6 +108,11 @@ def at_point(front, behind, x, y):
 def resolve(front, behind, a, ref="ref", x="x", y="y"):
     r = a.get(ref)
     if r:
+        if Box.facts is not None and r in Box.read:
+            e = front.find(Box.read[r])
+            if e is not None and e.key:
+                return e, "front", None
+            return None, "none", fail("not_found", f"element '{r}' is gone; call ui_tree again")
         if r in Box.refs:
             return Box.refs[r], "front", None
         for b in behind:
@@ -126,8 +145,12 @@ def bring(app):
             spec = Box.behind.pop(i)
             Box.behind.insert(0, Box.front)
             Box.front = spec
+            if Box.facts is not None:
+                Box.facts["front"] = b.app
             return b.app
     name = {"chrome": "Google Chrome"}.get(app.lower(), app)
+    if Box.facts is not None:
+        Box.facts["front"] = name
     Box.behind.insert(0, Box.front)
     if name in ("Google Chrome", "Safari", "Comet"):
         Box.front = {"name": "start", "p": {"app": name, "tabs": ["New Tab"]}}
@@ -203,7 +226,7 @@ def pointer(tool, a):
             Box.focus = focus
             if focus == "findbox":
                 Box.front.setdefault("p", {})["findbar"] = True
-        if chord == "cmd+w":
+        if chord == "cmd+w" and (front.tabs or Box.facts is None):
             return tab_close(tool, {})
         log(tool, a, True, op="key", chord=chord, app=front.app, focus=Box.focus)
         return done(f"Pressed {a.get('chord')}.")
@@ -274,7 +297,7 @@ def render(front, behind):
             continue
         text = e.draw or e.label
         fill = COLORS.get(e.color)
-        if e.role in ("ScrollArea", "WebArea", "Toolbar", "Group"):
+        if e.role in ("ScrollArea", "WebArea", "Toolbar", "Group", "SplitGroup", "Outline", "Table", "List", "Pane", "Tree"):
             d.rectangle([x, y, x + w, y + h], outline=(205, 205, 205))
             continue
         if e.key == "popover":
@@ -288,7 +311,11 @@ def render(front, behind):
             d.ellipse([cx - r * .35, cy - r * .5, cx + r * .35, cy + r * .1], fill=(255, 255, 255))
             d.text((x + 20, y + h - 26) if w < 200 else (x + 70, cy - 8), text, fill=ink, font=font)
             continue
-        if e.role in ("Button", "TextField", "TextArea", "Link", "Checkbox", "RadioButton", "Image"):
+        if e.role in ("Sheet", "Dialog", "Menu"):
+            d.rounded_rectangle([x, y, x + w, y + h], 10, fill=bar, outline=(120, 120, 120))
+            continue
+        if e.role in ("Button", "TextField", "TextArea", "Link", "Checkbox", "RadioButton", "Image", "Switch",
+                      "PopUpButton", "ComboBox", "Slider", "MenuItem", "Edit", "Tab"):
             d.rounded_rectangle([x, y, x + w, y + h], 6, fill=fill, outline=(150, 150, 150))
         if fill and sum(fill) < 450:
             ink = (255, 255, 255)
@@ -360,8 +387,39 @@ def draw_icon(d, icon, x, y, w, h, ink):
         d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=ink, width=3)
 
 
+def read_wide(front, tool, a):
+    """Read-only answers that come from the state of a wide-practice screen."""
+    f, menus = Box.facts, getattr(front, "p", {}).get("menus")
+    if tool == "menu_list" and menus is not None:
+        node, _ = wide.menu_path(menus, a.get("path") or [])
+        if isinstance(node, dict):
+            return done(f"{len(node)} items", items=list(node))
+        return fail("not_found", "no such menu")
+    if tool == "audio_get_volume":
+        return done(f"Volume is {f.get('volume', 50)}%.", volume=f.get("volume", 50), muted=f.get("muted", False))
+    if tool == "display_get_brightness":
+        return done(f"Brightness is {f.get('brightness', 50)}%.", brightness=f.get("brightness", 50))
+    if tool == "display_get_dark_mode":
+        return done("ok", dark_mode=f.get("dark", False))
+    if tool == "system_get_toggle":
+        names = [a["feature"]] if a.get("feature") else ["wifi", "bluetooth", "do_not_disturb", "airplane_mode"]
+        return done(", ".join(f"{n} is {'on' if f.get(n) else 'off'}" for n in names),
+                    **{"enabled": bool(f.get(names[0]))})
+    if tool == "dock_list":
+        pinned = f.get("dock") or []
+        return done(f"{len(pinned)} apps pinned to the Dock.", apps=pinned,
+                    items=[{"name": n, "section": "apps", "position": i + 1} for i, n in enumerate(pinned)])
+    if tool == "file_search":
+        q = wide.norm(a.get("query", "")).split()
+        hits = [p for p in f.get("_disk") or [] if q and all(w in wide.norm(p) for w in q)]
+        return done(f"{len(hits)} files", files=hits, results=[{"path": p, "name": p.split("/")[-1]} for p in hits])
+    return None
+
+
 def run(tool, a):
     front, behind = screens()
+    if tool in ("ui_tree", "attention_read"):
+        Box.read = {r: e.key for r, e in Box.refs.items()}
     if tool == "ui_tree":
         text, _ = front.tree()
         n = len(text.splitlines())
@@ -384,13 +442,19 @@ def run(tool, a):
         return done(f"{len(ws)} windows", windows=ws)
     if tool == "app_list_running":
         names = list(dict.fromkeys(apps() + ["Finder"]))
-        return done(f"{len(names)} apps", apps=names)
+        # as the Mac reader answers: every app with its state, and which one is in front
+        return done(f"{len(names)} apps running; {front.app} is in front.", frontmost=front.app,
+                    apps=[{"name": n, "frontmost": n == front.app, "hidden": False} for n in names])
     if tool == "browser_tab_list":
         src = front if front.tabs else next((b for b in behind if b.tabs), front)
         tabs = [{"index": i + 1, "title": t, "url": "", "active": i == src.cur} for i, t in enumerate(src.tabs)]
         return done(f"{len(tabs)} tabs", tabs=tabs)
     if tool.startswith("ui_"):
         return pointer(tool, a)
+    if Box.facts is not None:
+        answer = read_wide(front, tool, a)
+        if answer:
+            return answer
     if tool == "browser_open_url":
         return open_url(a)
     if tool == "browser_tab_close":

@@ -345,6 +345,8 @@ pub fn resolve(text: &str) -> Resolved {
     }
     let is_action = |idx: &[usize]| acts(&norm_of(&ws, idx));
     let mut kept: Vec<Vec<usize>> = Vec::new();
+    // The verb of the last clause taken back: "open the notes, no wait, the thesis" still opens.
+    let mut dropped: Option<usize> = None;
     let mut cancelled = false;
     let mut negated = false;
     for (pos, it) in items.iter().enumerate() {
@@ -357,9 +359,21 @@ pub fn resolve(text: &str) -> Resolved {
                     if !acts {
                         continue;
                     }
+                    // "Swap A for B, I mean remove one and add the other" explains, and needs
+                    // the names said before.
+                    if let Some(Item::Seg(s)) = next {
+                        let w = norm_of(&ws, s);
+                        if w.iter()
+                            .any(|x| matches!(x.as_str(), "one" | "other" | "both" | "them"))
+                        {
+                            continue;
+                        }
+                    }
                 }
-                if kept.iter().any(|s| is_action(s)) {
+                if let Some(s) = kept.iter().rev().find(|s| is_action(s)) {
                     cancelled = true;
+                    let v = action_verb(&norm_of(&ws, s));
+                    dropped = s.iter().copied().find(|&i| Some(&ws[i].norm) == v.as_ref());
                 }
                 kept.clear();
             }
@@ -382,7 +396,34 @@ pub fn resolve(text: &str) -> Resolved {
         return Resolved::Unchanged;
     }
     let rest: Vec<&Vec<usize>> = kept.iter().filter(|s| is_action(s)).collect();
+    let said = |lead: &str| {
+        let t = kept
+            .iter()
+            .flat_map(|s| s.iter().map(|&i| ws[i].raw.as_str()))
+            .collect::<Vec<_>>()
+            .join(" ");
+        Resolved::Run(format!("{lead}{t}"))
+    };
     if rest.is_empty() {
+        let first = kept
+            .iter()
+            .flatten()
+            .map(|&i| ws[i].norm.as_str())
+            .find(|w| {
+                !matches!(
+                    *w,
+                    "uh" | "um" | "umm" | "okay" | "ok" | "and" | "so" | "sorry" | "no"
+                )
+            });
+        match (first, dropped) {
+            // The thing was corrected, not the wish: the verb goes on with the new thing.
+            (Some("the" | "my" | "a" | "an" | "his" | "her" | "their"), Some(v)) => {
+                return said(&format!("{} ", ws[v].raw));
+            }
+            // "Don't save it, just throw the changes away."
+            (Some("just" | "only" | "instead"), _) => return said(""),
+            _ => {}
+        }
         return if cancelled || negated {
             Resolved::Nothing
         } else {
@@ -504,5 +545,23 @@ mod tests {
         ] {
             assert_eq!(resolve(t), Resolved::Unchanged, "{t}");
         }
+    }
+
+    #[test]
+    fn a_corrected_thing_keeps_the_verb() {
+        let run = |t: &str| resolve(t);
+        assert_eq!(
+            run("Open lecture seven notes, um, no wait, the thesis, the older draft."),
+            Resolved::Run("Open the thesis, the older draft.".into())
+        );
+        assert_eq!(
+            run("No no, don't save it, just throw the changes away."),
+            Resolved::Run("just throw the changes away.".into())
+        );
+        assert_eq!(
+            run("Swap out Safari for Comet, I mean remove one and add the other."),
+            Resolved::Unchanged
+        );
+        assert_eq!(run("Send this message, no no wait."), Resolved::Nothing);
     }
 }

@@ -209,7 +209,7 @@ impl Agent {
     ) -> Option<Vec<nf_screen::Element>> {
         let att = self.att_read(cancel, Some(rep), reuse).await?;
         let w = att.attended()?;
-        let els = Attention::elements_in(w);
+        let els = att.attended_elements();
         if !els.is_empty() {
             return Some(els);
         }
@@ -239,12 +239,7 @@ impl Agent {
 
     /// The elements of the attended window as last read (no executor call).
     pub(super) fn att_elements(&self) -> Vec<nf_screen::Element> {
-        self.att
-            .lock()
-            .att
-            .attended()
-            .map(|w| w.elements.clone())
-            .unwrap_or_default()
+        self.att.lock().att.attended_elements()
     }
 
     /// Words worth biasing speech recognition towards: visible labels, window titles and running

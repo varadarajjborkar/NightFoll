@@ -140,6 +140,21 @@ impl Agent {
         if self.opens_app_in_front(&tr.text, cancel).await {
             return SalOut::Pass;
         }
+        // "Select all of it and make it bold": two acts, and the Bold button is only the second.
+        let low = tr.text.to_lowercase();
+        if [
+            "select all",
+            "select everything",
+            "highlight all",
+            "select the whole",
+        ]
+        .iter()
+        .any(|p| {
+            low.split_once(p)
+                .is_some_and(|(_, rest)| rest.contains(" and "))
+        }) {
+            return SalOut::Pass;
+        }
         // "in system settings", "the settings app": the OS is named, it wins the ladder.
         if self.sal.is_scoped(&tr.text) {
             return SalOut::Pass;
@@ -179,6 +194,8 @@ impl Agent {
             return SalOut::Pass;
         }
         // A sentence with no verb is a name only when it is short ("Me Jet"); a long one is talk.
+        let bare_long = matches!(u.verbs.first(), Some(nf_digest::Verb::Bare))
+            && tr.text.split_whitespace().count() > 7;
         if matches!(u.verbs.first(), Some(nf_digest::Verb::Bare)) && u.words.len() > 4 {
             return SalOut::Pass;
         }
@@ -190,9 +207,37 @@ impl Agent {
         let Some(mut els) = self.px_elements_req(cancel, rep, self.gate_reuse()).await else {
             return SalOut::Pass;
         };
+        // "Yeah, new card, new phone, everything is new for them": the screen is read for the
+        // planner, but a name inside such a sentence is no pick.
+        if bare_long {
+            return SalOut::Pass;
+        }
         // A result, a video or an item is looked for in the content, never in the bars.
-        if nf_screen::content_kind(&tr.text).is_some() {
+        if let Some(kind) = nf_screen::content_kind(&tr.text) {
+            // The page of a search: its box holds what was searched.
+            let results = els.iter().any(|e| e.role == "WebArea")
+                && nf_screen::page_search_box(&els)
+                    .is_some_and(|i| !els[i].value.trim().is_empty())
+                && matches!(kind, "result" | "results");
             els = nf_screen::content_elements(&els);
+            let mut heads = nf_screen::headline_links(&els);
+            if results && u.ordinal.is_some() && heads.is_empty() {
+                heads = self
+                    .scroll_to_headlines(cancel, rep)
+                    .await
+                    .unwrap_or_default();
+                if heads.is_empty() {
+                    let said = "I do not see the results on this page.".to_string();
+                    rep.route = Route::Reply;
+                    rep.message.clone_from(&said);
+                    rep.reply = Some(said);
+                    rep.rules.push("no_results_in_view".into());
+                    return SalOut::Handled;
+                }
+            }
+            if u.ordinal.is_some() && !heads.is_empty() && !matches!(kind, "link" | "links") {
+                els = heads;
+            }
         }
         // "the yellow one": a colour is only in the pixels, so unless a label says it, a name
         // match cannot tell which is meant.
@@ -239,6 +284,18 @@ impl Agent {
                 {
                     return SalOut::Pass;
                 }
+                // "Switch it back to light": "back" says how, it is not the Back button.
+                if c.span.trim().eq_ignore_ascii_case("back")
+                    && tr.text.to_lowercase().contains(" back to ")
+                    && !tr.text.to_lowercase().trim_start().starts_with("go ")
+                {
+                    return SalOut::Pass;
+                }
+                // "open Chrome and go to wikipedia.org" in Chrome: its menu button is called
+                // "Chrome" too, and it is not what they name.
+                if self.is_the_front_app(&c.span, &tr.text) {
+                    return SalOut::Pass;
+                }
                 // "close Wi-Fi" closes what is open; it is no click on the thing called Wi-Fi.
                 if closes_something_else(&tr.text, &els, &c.r#ref) {
                     return SalOut::Pass;
@@ -268,6 +325,58 @@ impl Agent {
             }
             _ => SalOut::Pass,
         }
+    }
+
+    /// Whether the name said is the app in front and no kind of control goes with it.
+    fn is_the_front_app(&self, name: &str, text: &str) -> bool {
+        let control = text
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| {
+                matches!(
+                    w,
+                    "button" | "icon" | "menu" | "tab" | "link" | "click" | "press" | "tap"
+                )
+            });
+        let front = self.px.front().0;
+        let apps = self.fast.resolver().apps().clone();
+        !control
+            && !front.is_empty()
+            && apps
+                .names_for(&front)
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// The first screen of a results page may hold no result: a summary, a map or shop tiles
+    /// stand above them. It is scrolled down until headlines show, a few screens at most.
+    async fn scroll_to_headlines(
+        &self,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<Vec<nf_screen::Element>> {
+        for _ in 0..5 {
+            let out = self
+                .mcp
+                .call_tool(
+                    "ui_scroll",
+                    json!({ "dy": 480 }),
+                    Self::call_opts(cancel, 2500),
+                )
+                .await;
+            if cancel.is_cancelled() || !out.is_ok_and(|o| o.ok) {
+                return None;
+            }
+            self.px.bump();
+            Self::nap(Duration::from_millis(450), cancel).await;
+            let els = self.px_elements_req(cancel, rep, None).await?;
+            let heads = nf_screen::headline_links(&nf_screen::content_elements(&els));
+            if !heads.is_empty() {
+                rep.rules.push("scrolled_to_results".into());
+                return Some(heads);
+            }
+        }
+        None
     }
 
     /// "open <app>" for the app already in front: nothing on its own screen that bears its name
@@ -431,8 +540,12 @@ impl Agent {
         let Some(mut els) = self.px_elements_req(cancel, rep, self.gate_reuse()).await else {
             return (None, false);
         };
-        if nf_screen::content_kind(&tr.text).is_some() {
+        if let Some(kind) = nf_screen::content_kind(&tr.text) {
             els = nf_screen::content_elements(&els);
+            let heads = nf_screen::headline_links(&els);
+            if u.ordinal.is_some() && !heads.is_empty() && !matches!(kind, "link" | "links") {
+                els = heads;
+            }
         }
         let w = &self.sal.weights;
         let list = rank_elements(&u, &els, &self.sal.named(), w);

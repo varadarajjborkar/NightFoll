@@ -356,7 +356,40 @@ impl Attention {
     /// The window the user means with "it", "this" or "here": the best visible window that is
     /// not the host. `None` when only the host (or nothing) is visible.
     pub fn attended(&self) -> Option<&WindowView> {
-        self.visible().next()
+        let first = self.visible().next()?;
+        Some(self.under_bubble(first).unwrap_or(first))
+    }
+
+    /// The window a small one of the same app lies on. A browser's "Restore pages?" is a window
+    /// of its own; what the user looks at and means is still the page behind it.
+    fn under_bubble(&self, small: &WindowView) -> Option<&WindowView> {
+        let area = |r: &Rect| r.w * r.h;
+        self.visible().find(|big| {
+            big.id != small.id
+                && big.pid == small.pid
+                && area(&small.bounds) > 0.0
+                && area(&small.bounds) * 4.0 < area(&big.bounds)
+                && small.bounds.overlap(&big.bounds) > 0.6 * area(&small.bounds)
+        })
+    }
+
+    /// The elements of the attended window, then those of the small windows that lie on it, each
+    /// led by a `Dialog`, so that they can be named and closed and are not taken for the page.
+    pub fn attended_elements(&self) -> Vec<nf_screen::Element> {
+        let Some(main) = self.attended() else {
+            return Vec::new();
+        };
+        let mut out = Self::elements_in(main);
+        for w in self.visible().filter(|w| w.id != main.id) {
+            if self.under_bubble(w).is_some_and(|m| m.id == main.id) {
+                let mut els = Self::elements_in(w);
+                if let Some(root) = els.first_mut() {
+                    root.role = "Dialog".into();
+                }
+                out.extend(els);
+            }
+        }
+        out
     }
 
     /// The elements of `w` that lie in its window. A tree can name things outside it (scrolled
@@ -536,6 +569,34 @@ mod tests {
             .map(|e| e.r#ref)
             .collect();
         assert_eq!(kept, ["e1", "e3"]);
+    }
+
+    #[test]
+    fn a_small_window_of_the_same_app_does_not_hide_the_page_under_it() {
+        let read = |pid: i64| {
+            Attention::build(
+                Snapshot::from_value(&json!({
+                    "front": {"app": "Google Chrome"},
+                    "windows": [
+                        {"id": 1, "pid": pid, "app": "Google Chrome", "title": "Restore pages?", "x": 1054, "y": 125, "w": 320, "h": 238, "visible": 1.0, "focused": true},
+                        {"id": 2, "pid": 7, "app": "Google Chrome", "title": "desk lamps", "x": 60, "y": 45, "w": 1320, "h": 755, "visible": 0.9},
+                    ],
+                    "trees": [
+                        {"window": 1, "tree": "e1 Window \"Restore pages?\" @1054,125,320,238\n e2 Link \"usage statistics\" @1254,238,89,20"},
+                        {"window": 2, "tree": "e9 WebArea \"desk lamps\" @60,188,1320,612\n e10 Link \"Best desk lamps\" @120,300,500,50"},
+                    ],
+                })),
+                Inputs::default(),
+            )
+        };
+        let a = read(7);
+        assert_eq!(a.attended().unwrap().title, "desk lamps");
+        let els = a.attended_elements();
+        let refs: Vec<&str> = els.iter().map(|e| e.r#ref.as_str()).collect();
+        assert_eq!(refs, ["e9", "e10", "e1", "e2"]);
+        assert_eq!(els[2].role, "Dialog");
+        // A small window of another app is its own.
+        assert_eq!(read(8).attended().unwrap().title, "Restore pages?");
     }
 
     #[test]

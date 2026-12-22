@@ -34,6 +34,22 @@ pub(super) fn by_colour(request: &str, calls: &mut [ToolCall], els: &[Element]) 
     let Some(c) = colour(request) else {
         return false;
     };
+    // "The blue bicycle one" where something is called Blue Bicycle: a name, not a colour.
+    let said: Vec<String> = request
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    let titled = said.windows(2).any(|p| {
+        p[0] == c
+            && els
+                .iter()
+                .any(|e| e.label.to_lowercase().contains(&format!("{c} {}", p[1])))
+    });
+    if titled {
+        return false;
+    }
     let mut clicks = calls.iter_mut().filter(|c| c.name == "ui_click");
     let (Some(click), None) = (clicks.next(), clicks.next()) else {
         return false;
@@ -281,7 +297,7 @@ mod tests {
     use super::*;
     use nf_screen::parse_tree;
 
-    const CHATS: &str = "e1 Window \"Chats\" @0,0,900,700\n e2 Row \"Priya Sharma | ok\" @0,100,300,60\n e3 Row \"Aryan Bains | hi\" @0,160,300,60\n e4 Button \"New chat\" @0,20,40,40\n e5 TextField \"Search\" @0,60,300,30\n e6 Button \"\" @400,20,40,40\n e7 Row \"Club | Meher: see you\" @0,220,300,60";
+    const CHATS: &str = "e1 Window \"Chats\" @0,0,900,700\n e2 Row \"Priya Sharma | ok\" @0,100,300,60\n e3 Row \"Aryan Sethi | hi\" @0,160,300,60\n e4 Button \"New chat\" @0,20,40,40\n e5 TextField \"Search\" @0,60,300,30\n e6 Button \"\" @400,20,40,40\n e7 Row \"Club | Meher: see you\" @0,220,300,60";
 
     fn click(r: &str) -> ToolCall {
         ToolCall::new("ui_click", json!({ "ref": r }))
@@ -323,7 +339,7 @@ mod tests {
     fn what_carries_the_name_fits_however_it_was_heard() {
         for (said, r) in [
             ("click on Priya", "e2"),
-            ("Now click Ryan Bains.", "e3"),
+            ("Now click Ryan Sethi.", "e3"),
             ("click on Arian", "e3"),
             ("Click the Search field.", "e5"),
         ] {
@@ -334,12 +350,12 @@ mod tests {
     #[test]
     fn the_one_element_with_the_whole_name_is_clicked_instead() {
         assert_eq!(
-            judged("click on Aryan Bains", click("e2")),
+            judged("click on Aryan Sethi", click("e2")),
             Named::Instead("e3".into())
         );
         // a control beside the name is not the name
         assert_eq!(
-            judged("click the button next to Aryan Bains", click("e4")),
+            judged("click the button next to Aryan Sethi", click("e4")),
             Named::Fits
         );
     }

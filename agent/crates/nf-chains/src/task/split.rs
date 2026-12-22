@@ -375,6 +375,27 @@ pub fn expand_create(piece: &str) -> Option<Vec<String>> {
     ])
 }
 
+/// "bigger, like the whole screen": "like" compares, it is not the press on a heart.
+fn compares(piece: &str) -> bool {
+    let w: Vec<String> = piece.split_whitespace().map(super::steps::clean).collect();
+    matches!(w.as_slice(), [first, next, ..] if first == "like"
+        && matches!(next.as_str(), "a" | "an" | "in" | "on" | "the" | "maybe" | "when" | "really" | "before"))
+        && !w.iter().any(|x| {
+            matches!(
+                x.trim_end_matches('s'),
+                "video"
+                    | "post"
+                    | "comment"
+                    | "photo"
+                    | "picture"
+                    | "song"
+                    | "tweet"
+                    | "reel"
+                    | "one"
+            )
+        })
+}
+
 fn split_pieces(text: &str, names_with_and: &[String]) -> Option<Vec<String>> {
     // Quoted text is content: it is kept whole, whatever words are inside it.
     let (text, quotes) = hide_quotes(text);
@@ -396,7 +417,7 @@ fn split_pieces(text: &str, names_with_and: &[String]) -> Option<Vec<String>> {
     let mut steps: Vec<(String, bool)> = Vec::new(); // (text, has_verb)
     let mut first_verb: Option<String> = None;
     for (sep, piece) in pieces(&guarded) {
-        let verb = lead_verb(&piece);
+        let verb = lead_verb(&piece).filter(|_| !compares(&piece));
         // "save", "close" or "send" alone is a step when it follows another one ("type hi, send")
         let alone = !steps.is_empty()
             && verb.as_deref().is_some_and(|v| SINGLE_OK.contains(&v))
@@ -636,6 +657,15 @@ mod tests {
 
     fn split(t: &str) -> Option<Vec<String>> {
         split_steps(t, &["Pages and Numbers".to_string()])
+    }
+
+    #[test]
+    fn a_comparison_is_not_a_step() {
+        assert_eq!(
+            split("Uh, could you make this window bigger, like the whole screen?"),
+            None
+        );
+        assert!(split("Open the first post, like the video and scroll down").is_some());
     }
 
     #[test]

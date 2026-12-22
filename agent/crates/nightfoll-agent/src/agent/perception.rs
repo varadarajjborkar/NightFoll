@@ -42,7 +42,7 @@ struct PxInner {
 /// Perception state of one agent.
 pub(super) struct Px {
     /// The executor offers `perception_poll` and the config allows it.
-    stream: bool,
+    pub(super) stream: bool,
     inner: Mutex<PxInner>,
 }
 

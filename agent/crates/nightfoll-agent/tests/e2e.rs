@@ -845,7 +845,11 @@ async fn an_expired_ref_rereads_the_screen_and_plans_again() {
         "{names:?}"
     );
     assert_eq!(
-        names.last().map(String::as_str),
+        // What came to the front is read last, and that is no action.
+        names
+            .iter()
+            .rfind(|n| *n != "app_list_running")
+            .map(String::as_str),
         Some("ui_click"),
         "{names:?}"
     );

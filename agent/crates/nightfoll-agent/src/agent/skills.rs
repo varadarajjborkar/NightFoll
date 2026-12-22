@@ -52,7 +52,7 @@ impl Drafts {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    fn recent(&self, ttl: Duration) -> Option<Draft> {
+    pub(super) fn recent(&self, ttl: Duration) -> Option<Draft> {
         let g = self.last.lock().unwrap_or_else(|e| e.into_inner());
         g.as_ref()
             .filter(|(t, _)| t.elapsed() <= ttl)
@@ -109,6 +109,15 @@ impl Agent {
         {
             h(line);
         }
+    }
+
+    /// The offer to add to a draft is no longer open.
+    pub(super) fn drop_offer(&self) {
+        *self
+            .drafts
+            .pending_add
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// "Add that to the message?" for a short dictation-like sentence said right after the agent

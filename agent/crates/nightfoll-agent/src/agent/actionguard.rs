@@ -186,7 +186,7 @@ impl Agent {
         (at.elapsed() <= Duration::from_secs(60) && is_yes(&tr.text)).then_some(calls)
     }
 
-    fn known_elements(&self) -> Vec<Element> {
+    pub(super) fn known_elements(&self) -> Vec<Element> {
         let mut els = self.px.shown();
         if els.is_empty() {
             els = self.px.last_elements();
@@ -195,7 +195,7 @@ impl Agent {
     }
 
     /// The element a click aims at: by ref, else the one under the point.
-    fn guard_target<'a>(call: &ToolCall, els: &'a [Element]) -> Option<&'a Element> {
+    pub(super) fn guard_target<'a>(call: &ToolCall, els: &'a [Element]) -> Option<&'a Element> {
         if let Some(r) = ref_of(call) {
             return els.iter().find(|e| e.r#ref == r);
         }

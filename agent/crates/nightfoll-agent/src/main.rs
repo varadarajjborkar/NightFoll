@@ -333,6 +333,11 @@ async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
     )
     .await?;
     // The model is asked whether anything was asked before it acts; NIGHTFOLL_ASK_GATE=0 is off.
+    agent.set_answer_questions(std::env::var("NIGHTFOLL_ANSWER").map_or(true, |v| v != "0"));
+    // A request goes on until the screen shows it; NIGHTFOLL_FINISH=0 stops after the first plan.
+    agent.set_finish_requests(std::env::var("NIGHTFOLL_FINISH").map_or(true, |v| v != "0"));
+    // The last commands as a chat, under test: NIGHTFOLL_ROLLING=1 turns it on.
+    agent.set_rolling_log(std::env::var("NIGHTFOLL_ROLLING").is_ok_and(|v| v == "1"));
     agent.set_ask_gate(std::env::var("NIGHTFOLL_ASK_GATE").map_or(true, |v| v != "0"));
     Ok(agent)
 }

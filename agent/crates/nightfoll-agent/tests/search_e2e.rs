@@ -10,7 +10,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 const BOX: &str = "e1 Window \"Rolodex\" @0,0,900,700\n e2 SearchField \"Search\" @50,10,200,30";
-const ALL: &str = "\n e3 Row \"Mum\" @0,100,300,60\n e4 Row \"Priya Sharma\" @0,160,300,60\n e5 Row \"Aryan Bains\" @0,220,300,60";
+const ALL: &str = "\n e3 Row \"Mum\" @0,100,300,60\n e4 Row \"Priya Sharma\" @0,160,300,60\n e5 Row \"Aryan Sethi\" @0,220,300,60";
 const LEFT: &str = "\n e3 Row \"Priya Sharma\" @0,100,300,60";
 
 async fn typed_and_sent(filters: bool) -> (usize, usize) {

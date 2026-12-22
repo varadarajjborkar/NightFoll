@@ -75,12 +75,13 @@ def run_case(case, a, cfg, tmp):
             effects = [e for e in map(json.loads, logf.read_text().splitlines()) if e["turn"] == i]
             if not t.get("score", True):
                 continue
-            v = judge(t["expect"], effects, report)
+            facts = t["world"].get("facts")
+            v = judge(t["expect"], effects, report, facts)
             out.append({"id": case["id"], "turn": i, "split": case["split"], "family": case["family"],
                         "tags": case.get("tags", []), "kind": t["kind"], "say": t["say"], **v,
                         "harness_error": any(e.get("op") == "harness_error" for e in effects),
                         "route": report.get("route"), "reply": report.get("reply"),
-                        "effects": [{k: v for k, v in e.items() if k != "turn"} for e in effects],
+                        "effects": [{k: v for k, v in e.items() if k not in ("turn", "facts")} for e in effects],
                         "ms": round(report.get("total_ms", 0))})
     finally:
         p.kill()

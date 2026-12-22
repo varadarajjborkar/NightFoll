@@ -387,6 +387,9 @@ pub struct RequestReport {
     /// What the per-action guards decided in words ("Dark mode is already on, so I left it.").
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub guards: Vec<String>,
+    /// What each look after a step found: what is there, what is left, the next step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<String>,
     /// The log block of a multi-step task: one line per step with its action, check and evidence.
     pub task: Option<String>,
 }
@@ -417,6 +420,7 @@ impl RequestReport {
             pointer: Vec::new(),
             attention: None,
             guards: Vec::new(),
+            looks: Vec::new(),
             task: None,
         }
     }

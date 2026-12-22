@@ -216,10 +216,55 @@ pub fn content_elements(els: &[Element]) -> Vec<Element> {
     out
 }
 
+/// The headlines of a page that lists things: links that hold a heading, top to bottom. "The first
+/// result" is one of these, not a chip, an account button or a link of the footer. Empty when the
+/// page has fewer than two.
+pub fn headline_links(els: &[Element]) -> Vec<Element> {
+    let holds = |a: (i64, i64, i64, i64), b: (i64, i64, i64, i64)| {
+        a.0 <= b.0 + 2 && a.1 <= b.1 + 2 && a.0 + a.2 + 2 >= b.0 + b.2 && a.1 + a.3 + 2 >= b.1 + b.3
+    };
+    let heads: Vec<(i64, i64, i64, i64)> = els
+        .iter()
+        .filter(|e| e.role == "Heading" && !e.label.trim().is_empty())
+        .filter_map(|e| e.frame)
+        .filter(|f| f.2 > 20 && f.3 > 8)
+        .collect();
+    let mut out: Vec<Element> = els
+        .iter()
+        .filter(|e| e.role == "Link" && !e.label.trim().is_empty())
+        .filter(|e| {
+            e.frame
+                .is_some_and(|f| heads.iter().any(|h| holds(f, *h) || holds(*h, f)))
+        })
+        .cloned()
+        .collect();
+    out.sort_by_key(|e| e.frame.map_or((0, 0), |f| (f.1, f.0)));
+    out.dedup_by(|a, b| a.label == b.label);
+    if out.len() < 2 {
+        out.clear();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::parse_tree;
+
+    #[test]
+    fn a_result_is_a_link_that_holds_a_headline() {
+        let v = parse_tree(
+            "e1 WebArea \"q\" @60,188,1320,612\n\
+             \x20 e2 Link \"Images\" @90,200,60,30\n\
+             \x20 e3 Link \"Sign in\" @1300,200,60,30\n\
+             \x20 e4 Link \"Best desk lamps of the year\" @120,300,500,50\n\
+             \x20\x20 e5 Heading \"Best desk lamps of the year\" @120,322,480,26\n\
+             \x20 e6 Link \"Lamps for a small desk\" @120,460,500,50\n\
+             \x20\x20 e7 Heading \"Lamps for a small desk\" @120,482,480,26",
+        );
+        let got: Vec<String> = headline_links(&v).into_iter().map(|e| e.r#ref).collect();
+        assert_eq!(got, ["e4", "e6"]);
+    }
 
     // A results page read before its results: the bars, the hidden skip links, a button of the
     // page and a popover of the browser over it (the tree of a real Chrome, trial of 22 Dec).

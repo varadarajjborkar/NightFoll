@@ -144,7 +144,7 @@ impl Agent {
             }
         };
         // A complaint or a question about the agent is never a command, on any route.
-        if nf_chains::gate::is_complaint(&tr.text) {
+        if nf_chains::gate::is_complaint(&tr.text) && !self.answers(&tr.text) {
             let mut rep = RequestReport::new(Trace::new().id().to_string(), tr.text.clone());
             rep.rules.push("complaint:no_action".into());
             rep.route = Route::Reply;

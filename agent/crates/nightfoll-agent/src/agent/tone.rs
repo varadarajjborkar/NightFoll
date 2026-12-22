@@ -553,6 +553,16 @@ fn clause_is_request(clause: &str) -> bool {
     let Some(first) = w.get(i).map(String::as_str) else {
         return false;
     };
+    // "Penguins are so weird": a thing and what it is like. "Man," calls nobody to do anything.
+    if w.get(i + 1).is_some_and(|n| {
+        matches!(
+            n.as_str(),
+            "is" | "are" | "was" | "were" | "looks" | "look" | "seems" | "seem"
+        )
+    }) || (w.len() == 1 && matches!(first, "man" | "dude" | "bro" | "wow" | "god" | "damn"))
+    {
+        return false;
+    }
     // "Like why would they?" is a filler and a question, "like it" is a request.
     if first == "like" {
         return !w.get(i + 1).is_some_and(|n| {
@@ -710,6 +720,14 @@ pub(crate) fn judge(reply: &str, transcript: &str, evidence: &str) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remark_about_a_thing_is_no_request() {
+        assert!(!asks_for_action("man, penguins are so weird"));
+        assert!(!asks_for_action("The lamps look cheap"));
+        assert!(asks_for_action("man, close that tab"));
+        assert!(asks_for_action("open the page"));
+    }
 
     #[test]
     fn an_apology_or_a_promise_is_only_an_acknowledgement() {

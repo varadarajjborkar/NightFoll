@@ -30,7 +30,7 @@ does not spoil the later label, and the user can switch windows "by hand") and i
 ## Fast set
 
 `fast_dev.jsonl` is a small cut of the dev variations over the failure groups of the seed baseline, for use
-between full rounds (under 5 minutes of laptop time). It has no tab-counting case: that family is held out.
+between full rounds (under 5 minutes of laptop time).
 
 ## Held-out set
 
@@ -42,6 +42,20 @@ table is shared (`run.py --quiet`).
 the user's words, small type, and a dark theme on about half the windows. Its numbers are a separate series.
 
 The agent is run with an empty HOME, because it reads browser bookmarks and other personal files under it.
+
+## Wide set
+
+Everyday requests outside the families above (windows, dock, files, menus, forms, dialogs, timers, questions,
+dictation, asking and holding back). `wide_families.py` holds the screens and sessions, `wide_gen.py` writes
+`wide_dev.jsonl` (kept in git), `wide.py` is the engine: screens are data, actions change a small state, and
+the judge compares the state after a turn, so any route to the goal counts and any other change is a false
+action. `test_wide.py` replays a right and a wrong scripted run for every turn. A second set of 12 families
+lives outside git in `~/nightfoll-data/demo_variants/heldout2/`; only its total is shared.
+
+```
+python3 evals/demo_variants/wide_gen.py && python3 evals/demo_variants/test_wide.py
+python3 evals/demo_variants/run.py --agent <copy> --cases evals/demo_variants/wide_dev.jsonl --out r.jsonl
+```
 
 ## Weaknesses
 

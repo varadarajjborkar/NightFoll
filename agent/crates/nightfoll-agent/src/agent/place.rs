@@ -165,6 +165,48 @@ fn without_this_place(mut ask: SearchAsk, place: &Place) -> SearchAsk {
     ask
 }
 
+/// "search the shop for teapots" with a box "Search the shop": the words before "for" say where,
+/// when the box or the page carries them or they are only a word for such a place.
+fn without_the_box_name(mut ask: SearchAsk, shown: &str) -> SearchAsk {
+    const PLACES: &[&str] = &[
+        "shop",
+        "store",
+        "catalog",
+        "catalogue",
+        "site",
+        "page",
+        "list",
+    ];
+    const SMALL: &[&str] = &["the", "this", "my", "in", "on", "all", "through", "your"];
+    let words: Vec<&str> = ask.query.split_whitespace().collect();
+    let Some(k) = words
+        .iter()
+        .position(|w| w.eq_ignore_ascii_case("for"))
+        .filter(|k| (1..=4).contains(k) && k + 1 < words.len())
+    else {
+        return ask;
+    };
+    let shown = shown.to_lowercase();
+    let shown: Vec<&str> = shown
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let names: Vec<String> = words[..k]
+        .iter()
+        .map(|w| w.to_lowercase())
+        .filter(|w| !SMALL.contains(&w.as_str()))
+        .collect();
+    if !names.is_empty()
+        && names
+            .iter()
+            .all(|w| shown.contains(&w.as_str()) || PLACES.contains(&w.as_str()))
+    {
+        ask.query = words[k + 1..].join(" ");
+        ask.in_box = true;
+    }
+    ask
+}
+
 /// The calls that search in the box `e`: the query alone, then return.
 fn in_box_calls(e: &nf_screen::Element, query: &str, platform: Platform) -> Vec<ToolCall> {
     let select = if platform == Platform::MacOs {
@@ -440,6 +482,7 @@ impl Agent {
             (None, None) => return false,
         };
         let mut place = self.current_place(cancel).await;
+        let mut box_name = String::new();
         // The page itself says what it is and whether it can be searched, address or not.
         if self.cfg.perception.enabled {
             self.px_poll(cancel, Some(rep)).await;
@@ -447,7 +490,9 @@ impl Agent {
                 .px_elements_req(cancel, rep, None)
                 .await
                 .unwrap_or_default();
-            place.has_box = page_search_box(&els).is_some();
+            let at = page_search_box(&els);
+            place.has_box = at.is_some();
+            box_name = at.map(|i| els[i].label.clone()).unwrap_or_default();
             for w in els.iter().filter(|e| e.role == "WebArea") {
                 place.title = format!("{} {}", place.title, w.label);
             }
@@ -457,6 +502,11 @@ impl Agent {
             return false;
         }
         let ask = without_this_place(ask, &place);
+        let ask = if place.has_box {
+            without_the_box_name(ask, &format!("{box_name} {}", place.title))
+        } else {
+            ask
+        };
         let target = search_where(&tr.text, &ask, &place);
         let calls = match &target {
             Where::Elsewhere => return false,
@@ -492,6 +542,37 @@ impl Agent {
         if steps.iter().any(|s| !s.outcome.ok) {
             self.finish_message(rep);
             return true;
+        }
+        // A page that was still loading puts a new box in place of the one that took the words
+        // (Wikipedia does): they are typed once more, into the box that is there now.
+        let lost = matches!(target, Where::Here)
+            && self.cfg.perception.enabled
+            && steps.iter().any(|s| {
+                s.call.name == "ui_type"
+                    && s.outcome.data.get("value_changed").and_then(Value::as_bool) == Some(false)
+            });
+        if lost {
+            Self::nap(Duration::from_millis(900), cancel).await;
+            self.px.bump();
+            let els = self
+                .px_elements_req(cancel, rep, None)
+                .await
+                .unwrap_or_default();
+            let empty = page_search_box(&els)
+                .map(|i| &els[i])
+                .filter(|e| !e.value.to_lowercase().contains(&ask.query.to_lowercase()));
+            // The title names what was searched: it worked, whatever the box says.
+            let there = els.iter().any(|e| {
+                e.role == "WebArea" && e.label.to_lowercase().contains(&ask.query.to_lowercase())
+            });
+            if let Some(e) = empty.filter(|_| !there) {
+                rep.rules.push("place_search:typed_again".into());
+                let again = in_box_calls(e, &ask.query, self.platform);
+                let steps = self
+                    .authorize_and_run(again, &tr.text, false, trace, cancel, rep, started)
+                    .await;
+                self.remember(&tr.text, &steps);
+            }
         }
         let mut changed = !self.cfg.perception.enabled || matches!(target, Where::Site(_));
         for _ in 0..8 {
@@ -563,6 +644,15 @@ impl Agent {
             .vision_click(BOX_ON_PAGE, trace, cancel, rep, started)
             .await;
         if found.is_none() || rep.calls.last().is_none_or(|c| c.ok != Some(true)) {
+            // Nothing said it is to be searched on this page: the web is searched, as a person
+            // would from a page without a box.
+            if ask.place.is_empty() && !ask.in_box && !cancel.is_cancelled() {
+                rep.rules.push("place_search:web_instead".into());
+                rep.reply = None;
+                rep.message.clear();
+                return site_search_url("google", &ask.query)
+                    .map(|url| vec![ToolCall::new("browser_open_url", json!({ "url": url }))]);
+            }
             let q = format!(
                 "I could not find a search box on this page, so I did not search for {}.",
                 ask.query
@@ -721,6 +811,26 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_of_the_box_is_not_part_of_the_query() {
+        let q = |said: &str, shown: &str| {
+            without_the_box_name(search_ask(said).expect("a search"), shown).query
+        };
+        assert_eq!(
+            q("Search the shop for teapots.", "Search the shop"),
+            "teapots"
+        );
+        assert_eq!(
+            q("search my recipes for lemon rice", "Search recipes"),
+            "lemon rice"
+        );
+        assert_eq!(
+            q("search the meaning of life for beginners", "Search"),
+            "the meaning of life for beginners"
+        );
+        assert_eq!(q("search shoes for running", "Search"), "shoes for running");
+    }
 
     fn on(app: &str, url: &str, title: &str, said: &str) -> Where {
         let url = (!url.is_empty()).then_some(url);

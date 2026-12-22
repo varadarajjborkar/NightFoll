@@ -111,11 +111,18 @@ enum UITree {
 
     static func build(root: AXUIElement, maxDepth: Int, maxNodes: Int) -> (text: String, count: Int, truncated: Bool) {
         var lines: [String] = []
-        var count = 0
-        var truncated = false
-        func walk(_ el: AXUIElement, depth: Int, indent: Int) {
-            if count >= maxNodes { truncated = true; return }
+        var walk = TreeWalk(maxDepth: maxDepth, maxNodes: maxNodes)
+        func step(_ el: AXUIElement, depth: Int, raw: Int, indent: Int, page: CGRect?, box: CGRect?, named: String) {
+            guard walk.enter() else { return }
             var n = read(el)
+            // What is scrolled out of the page is not on the screen: it takes no place in the list.
+            if let page, let f = n.frame, TreeWalk.outOfSight(f, page: page) { return }
+            // Neither is what a panel of the page clips away: a long side panel took every place of
+            // the list, and the results beside it were never read.
+            if let page, let f = n.frame, TreeWalk.clippedAway(f, box: box ?? page, page: page) { return }
+            // The text of a link says what the link says.
+            if page != nil, n.role == "AXStaticText", !named.isEmpty, n.value == named { return }
+            let page = n.role == "AXWebArea" ? (n.frame.map { f in page.map { $0.intersection(f) } ?? f } ?? page) : page
             if n.label.isEmpty, n.value.isEmpty, aggregating.contains(n.role), let agg = aggregateLabel(n) { n.label = agg }
             let role = n.role.hasPrefix("AX") ? String(n.role.dropFirst(2)) : n.role
             let hasText = !n.label.isEmpty || !n.value.isEmpty
@@ -133,14 +140,79 @@ enum UITree {
                 if n.selected { flags.append("selected") }
                 if !flags.isEmpty { line += " [\(flags.joined(separator: ","))]" }
                 lines.append(line)
-                count += 1
+                walk.count += 1
                 nextIndent += 1
             }
-            if depth >= maxDepth { if !n.children.isEmpty { truncated = true }; return }
-            for c in n.children { walk(c, depth: depth + 1, indent: nextIndent) }
+            let below = TreeWalk.below(depth, shown: show)
+            guard walk.descends(depth: below, raw: raw + 1) else {
+                if !n.children.isEmpty { walk.truncated = true }
+                return
+            }
+            let inner = n.frame.flatMap { $0.width > 20 && $0.height > 20 ? $0 : nil } ?? box
+            let says = TreeWalk.saysItsText.contains(n.role) ? n.label : ""
+            for c in n.children {
+                step(c, depth: below, raw: raw + 1, indent: nextIndent, page: page, box: page == nil ? nil : inner, named: says)
+            }
         }
-        walk(root, depth: 0, indent: 0)
-        return (lines.joined(separator: "\n"), count, truncated)
+        step(root, depth: 0, raw: 0, indent: 0, page: nil, box: nil, named: "")
+        return (lines.joined(separator: "\n"), walk.count, walk.truncated)
+    }
+}
+
+/// How far a walk of the tree goes. The depth asked for counts what is listed: a web page wraps
+/// its text in dozens of nameless groups, and when each of them counted, a results page was read
+/// down to its header and no further. The walk itself is bounded by visits and time.
+struct TreeWalk {
+    let maxDepth: Int
+    let maxNodes: Int
+    var count = 0
+    var truncated = false
+    private var visits = 0
+    private let started = DispatchTime.now()
+
+    static let maxRaw = 90
+    static let maxVisits = 6000
+    static let maxSeconds = 1.2
+
+    init(maxDepth: Int, maxNodes: Int) {
+        self.maxDepth = maxDepth
+        self.maxNodes = maxNodes
+    }
+
+    /// Whether one more element is read; `false` marks the tree as cut.
+    mutating func enter() -> Bool {
+        visits += 1
+        let seconds = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1e9
+        if count >= maxNodes || visits > Self.maxVisits || seconds > Self.maxSeconds {
+            truncated = true
+            return false
+        }
+        return true
+    }
+
+    /// The listed depth of the children: a wrapper that is not listed adds none.
+    static func below(_ depth: Int, shown: Bool) -> Int { shown ? depth + 1 : depth }
+
+    func descends(depth: Int, raw: Int) -> Bool { depth <= maxDepth && raw <= Self.maxRaw }
+
+    /// An element of a page with a size that lies wholly outside of what the window shows of it.
+    static func outOfSight(_ f: CGRect, page: CGRect) -> Bool {
+        f.width > 0 && f.height > 0 && !f.intersects(page)
+    }
+
+    static let takesText: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+
+    /// Roles whose label is the text inside them.
+    static let saysItsText: Set<String> = ["AXLink", "AXButton", "AXHeading"]
+
+    /// What a scrolling panel hides: the browser gives it no height at the lower edge of the panel
+    /// or no width at its right edge, and a line or two at the top of the page. A wrapper without a
+    /// size stands at the start of its parent, so it is still walked through.
+    static func clippedAway(_ f: CGRect, box: CGRect, page: CGRect) -> Bool {
+        let below = f.height < 1 && f.minY >= box.maxY - 1
+        let beside = f.width < 1 && f.height >= 1 && f.minX >= box.maxX - 1
+        let above = f.height > 0 && f.height < 4 && f.maxY <= page.minY + 4
+        return below || beside || above
     }
 }
 
@@ -242,6 +314,10 @@ extension ToolRegistry {
                     let canPress = refAX && actions.contains(kAXPressAction as String)
                     if canPress, let f = frame { AgentCursor.shared.showAction(at: CGPoint(x: f.midX, y: f.midY)) }
                     if canPress, AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
+                        // A press through accessibility does not put the cursor in a box, a click does.
+                        if TreeWalk.takesText.contains(AX.string(el, kAXRoleAttribute) ?? "") {
+                            AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                        }
                         return ToolOutput("Clicked \(ref).", ["ref": .string(ref), "route": .string("AXPress"), "input_route": .string(InputRoute.ax.rawValue)])
                     }
                 }

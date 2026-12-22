@@ -35,6 +35,6 @@ pub use context::{
 };
 pub use error::PlannerError;
 pub use inline::parse_inline_tool_calls;
-pub use planner::{PlanOutput, PlanRequest, Planner, PriorStep};
+pub use planner::{Answer, NextStep, PlanOutput, PlanRequest, Planner, PriorStep};
 pub use sse::{SseDecoder, StreamAccumulator};
 pub use tools::{ToolSet, ToolSetOptions};
