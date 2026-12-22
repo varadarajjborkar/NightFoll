@@ -1,0 +1,41 @@
+name: publish
+
+# Runs only in the private copy of this repository: what lands on its main branch goes on to the public one.
+# Only commits that continue the public history pass. Nothing is ever forced.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+
+jobs:
+  publish:
+    if: github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Send main to the public repository
+        env:
+          KEY: ${{ secrets.PUBLIC_DEPLOY_KEY }}
+          TARGET: git@github.com:${{ github.repository_owner }}/NightFoll.git
+        run: |
+          install -m 700 -d ~/.ssh
+          (umask 077; printf '%s\n' "$KEY" > ~/.ssh/publish)
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/publish -o IdentitiesOnly=yes"
+          git remote add public "$TARGET"
+          git fetch --quiet public main
+          if ! git merge-base --is-ancestor public/main HEAD; then
+            echo "::error::This main does not continue the public history, so nothing was sent."
+            exit 1
+          fi
+          git push public HEAD:main

@@ -10,8 +10,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# In the private copy the checks would only run twice.
 jobs:
   style:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -23,6 +25,7 @@ jobs:
         run: python3 scripts/check_style.py
 
   agent-core:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
