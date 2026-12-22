@@ -90,6 +90,9 @@ protocol CursorRenderer: AnyObject {
     /// Shows `text` under the cursor at `p` (the cursor appears there if it is hidden) and keeps it for
     /// about `holdMs`. Never waits and never moves the user's pointer.
     func showCaption(_ text: String, at p: CGPoint, holdMs: Int)
+    /// Shows (at `p` when the cursor is hidden) or removes the "working" mark. A glide, a pulse or a
+    /// caption removes it too: the first sign of the answer replaces it. Never waits.
+    func busy(_ on: Bool, at p: CGPoint)
 }
 
 /// The renderer used when no overlay is installed (library default, tests, dry runs).
@@ -103,6 +106,7 @@ final class NullCursorRenderer: CursorRenderer {
     func touch(idleMs: Int) {}
     func hide() { position = nil }
     func showCaption(_ text: String, at p: CGPoint, holdMs: Int) { if position == nil { position = p } }
+    func busy(_ on: Bool, at p: CGPoint) { if on, position == nil { position = p } }
 }
 
 /// Timing of the cursor's motion, pure so it is unit tested.
@@ -168,6 +172,17 @@ public final class AgentCursor: @unchecked Sendable {
         guard !text.isEmpty else { return }
         let r = renderer
         r.showCaption(text, at: r.position ?? Mouse.location(), holdMs: max(c.idleFadeMs, 2600))
+    }
+
+    /// Longest the "working" mark stays with nothing else said.
+    static let busyMs = 30_000
+
+    /// Something loading under the cursor while what was said is being worked on. Follows the cursor
+    /// setting, not the caption one: with no caption there is all the more need for it.
+    func busy(_ on: Bool) {
+        guard config.enabled else { return }
+        let r = renderer
+        r.busy(on, at: r.position ?? Mouse.location())
     }
 
     /// Where the pointer of a gesture starts: the agent cursor when it has been shown, else the real pointer.

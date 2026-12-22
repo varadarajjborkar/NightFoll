@@ -145,9 +145,17 @@ impl Agent {
         if !self.cfg.compose.enabled {
             return;
         }
+        // Words sent with return (a search, a sent message) are no longer a draft.
         let typed = steps
             .iter()
             .rev()
+            .take_while(|s| {
+                !(s.call.name == "ui_key"
+                    && matches!(
+                        s.call.arguments.get("chord").and_then(|c| c.as_str()),
+                        Some("return" | "enter")
+                    ))
+            })
             .find(|s| s.outcome.ok && s.call.name == "ui_type")
             .and_then(|s| s.call.arguments.get("text").and_then(|t| t.as_str()));
         if let Some(t) = typed {

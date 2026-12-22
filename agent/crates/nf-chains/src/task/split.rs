@@ -93,6 +93,10 @@ fn lead_verb(piece: &str) -> Option<String> {
             i += 1;
             continue;
         }
+        if starts_with_go_ahead(&ws[i..]) {
+            i += 2;
+            continue;
+        }
         // "this time please close ...", "one more time, close ...": a lead-in, not a step.
         if matches!(w, "this" | "next" | "one") && ws.get(i + 1).is_some_and(|n| n == "time") {
             i += 2;
@@ -112,6 +116,17 @@ fn lead_verb(piece: &str) -> Option<String> {
     None
 }
 
+/// "go ahead and press it", "go on, press it": permission to start, never a step. "Go on" with
+/// words after it is a place ("go on YouTube").
+fn starts_with_go_ahead(ws: &[String]) -> bool {
+    ws.first().is_some_and(|w| w == "go")
+        && match ws.get(1).map(String::as_str) {
+            Some("ahead") => true,
+            Some("on") => ws.len() == 2,
+            _ => false,
+        }
+}
+
 /// Whether every word is a lead word (so a verb-like lead word before them is only a lead).
 fn is_lead_chain(ws: &[String]) -> bool {
     ws.iter()
@@ -120,12 +135,23 @@ fn is_lead_chain(ws: &[String]) -> bool {
 
 /// How many words a piece has once the lead words are gone.
 fn body_words(piece: &str) -> usize {
-    piece
+    let ws: Vec<String> = piece
         .split_whitespace()
         .map(clean)
         .filter(|w| !w.is_empty())
-        .skip_while(|w| LEAD.contains(&w.as_str()) && !COMMAND_VERBS.contains(&w.as_str()))
-        .count()
+        .collect();
+    let mut i = 0;
+    while i < ws.len() {
+        let w = ws[i].as_str();
+        if starts_with_go_ahead(&ws[i..]) {
+            i += 2;
+        } else if LEAD.contains(&w) && !COMMAND_VERBS.contains(&w) {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    ws.len() - i
 }
 
 /// Raw pieces of the text with the separator that came before each.
@@ -187,8 +213,87 @@ fn pieces(text: &str) -> Vec<(String, String)> {
     out
 }
 
+/// "click on Ana then Ben Shah and then Cleo in that order" is one click for each name.
+pub fn click_list(text: &str) -> Option<Vec<String>> {
+    let ws: Vec<&str> = text.split_whitespace().collect();
+    let lc: Vec<String> = ws.iter().map(|w| clean(w)).collect();
+    let v = lc
+        .iter()
+        .position(|w| matches!(w.as_str(), "click" | "tap" | "select"))?;
+    if lc[..v].iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "open" | "close" | "type" | "send" | "scroll" | "search"
+        )
+    }) {
+        return None;
+    }
+    let mut from = v + 1;
+    while lc
+        .get(from)
+        .is_some_and(|w| matches!(w.as_str(), "on" | "the" | "first"))
+    {
+        from += 1;
+    }
+    let end = (from..ws.len())
+        .find(|&i| ws[i].ends_with(['.', '?', '!']))
+        .map_or(ws.len(), |i| i + 1);
+    let mut items: Vec<Vec<&str>> = vec![Vec::new()];
+    let mut i = from;
+    while i < end {
+        if lc[i] == "then" {
+            if let Some(last) = items.last_mut() {
+                while last.last().is_some_and(|w| clean(w) == "and") {
+                    last.pop();
+                }
+            }
+            items.push(Vec::new());
+        } else if let Some(last) = items.last_mut() {
+            last.push(ws[i].trim_end_matches([',', '.', '?', '!']));
+        }
+        i += 1;
+    }
+    let mut ordered = false;
+    if let Some(last) = items.last_mut() {
+        for tail in [
+            "in the same order",
+            "in that order",
+            "in this order",
+            "in order",
+            "one by one",
+            "one after the other",
+        ] {
+            let n = tail.split(' ').count();
+            if last.len() > n
+                && last[last.len() - n..]
+                    .iter()
+                    .map(|w| clean(w))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    == tail
+            {
+                last.truncate(last.len() - n);
+                ordered = true;
+                break;
+            }
+        }
+    }
+    let names = items
+        .iter()
+        .all(|it| (1..=4).contains(&it.len()) && !COMMAND_VERBS.contains(&clean(it[0]).as_str()));
+    (names && (items.len() >= 3 || (items.len() == 2 && ordered))).then(|| {
+        items
+            .iter()
+            .map(|it| format!("click on {}", it.join(" ")))
+            .collect()
+    })
+}
+
 /// The steps of a request that clearly holds several, or `None` for a single request.
 pub fn split_steps(text: &str, names_with_and: &[String]) -> Option<Vec<String>> {
+    if let Some(v) = click_list(text) {
+        return Some(v);
+    }
     let base = split_pieces(text, names_with_and);
     let pieces = base
         .clone()
@@ -531,6 +636,52 @@ mod tests {
 
     fn split(t: &str) -> Option<Vec<String>> {
         split_steps(t, &["Pages and Numbers".to_string()])
+    }
+
+    #[test]
+    fn names_joined_by_then_are_one_click_each() {
+        assert_eq!(
+            split("Could you please click on Ana Rao then Ben and then Cleo in the same order?"),
+            Some(vec![
+                "click on Ana Rao".into(),
+                "click on Ben".into(),
+                "click on Cleo".into()
+            ])
+        );
+        assert_eq!(
+            split("click on me chat and then mama and then Dev in that order.").map(|v| v.len()),
+            Some(3)
+        );
+        for single in [
+            "click on Ben then scroll down",
+            "click the then and now playlist",
+        ] {
+            assert!(
+                split(single).is_none_or(|v| !v.iter().any(|s| s == "click on scroll down")),
+                "{single}"
+            );
+        }
+    }
+
+    #[test]
+    fn go_ahead_is_a_lead_in_and_not_a_step() {
+        for one in [
+            "So go ahead and tap on Choir roster.",
+            "Go ahead and press the orange box.",
+            "Okay so go ahead and select the Music profile.",
+            "Go ahead, close this tab",
+            "Go on and hit Export report",
+        ] {
+            assert_eq!(split(one), None, "{one}");
+        }
+        assert_eq!(
+            split("go ahead and open Notes and type hello").map(|v| v.len()),
+            Some(2)
+        );
+        assert_eq!(
+            split("go on YouTube and search for lofi").map(|v| v.len()),
+            Some(2)
+        );
     }
 
     #[test]

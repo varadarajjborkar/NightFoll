@@ -84,23 +84,27 @@ fn acted(mock: &MockExecutor) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_remark_is_read_like_any_other_utterance() {
-    // No classifier stands in front of the planner: a remark is not dropped, whatever it says.
+async fn a_remark_is_read_and_a_complaint_is_only_acknowledged() {
     let mock = browser();
     let a = agent(mock.clone(), |_| {}).await;
+    // A remark that does not judge the agent still reaches the planner.
+    let said = "I think the chain is not ready yet and that is fine";
+    let r = say(&a, said).await;
+    assert!(
+        r.planner.is_some() || r.rules.iter().any(|x| x == "model_unreachable"),
+        "{said}: {}",
+        r.render()
+    );
+    // A complaint or a question about the agent is never a command and never gets a claim.
     for said in [
-        "I think the chain is not ready yet and that is fine",
         "it keeps opening the wrong thing and I do not know why",
         "you did that wrong",
-        "that is not what I meant",
+        "why is it so slow today",
+        "this is really not working, what is going on",
     ] {
         let r = say(&a, said).await;
-        assert_ne!(r.route, Route::Ignored, "{said}: {}", r.render());
-        assert!(
-            r.planner.is_some() || r.route == Route::Error,
-            "{said}: {}",
-            r.render()
-        );
+        assert!(r.planner.is_none(), "{said}: {}", r.render());
+        assert_eq!(r.message, "Okay.", "{said}");
     }
     assert!(acted(&mock).is_empty(), "{:?}", acted(&mock));
 }

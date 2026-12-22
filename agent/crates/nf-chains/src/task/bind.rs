@@ -209,13 +209,15 @@ pub fn strip_place(q: &str) -> String {
 /// before it ("type this buy milk" is the text "buy milk"), a search that says where.
 pub fn planner_text(kind: &super::steps::Kind, said: &str, bound: Option<&Binding>) -> String {
     use super::steps::Kind;
+    let clean = nf_screen::without_hesitation(said);
     match kind {
+        Kind::Open(a) if said.contains(" dot ") => format!("open {a}"),
         Kind::Type(t) if !t.trim().is_empty() => format!("type {}", t.trim()),
         Kind::Search(q) => match bound {
             Some(Binding::Site { name, .. }) if !names_other(said, bound) => {
                 format!("search for {} on {name}", q.trim())
             }
-            _ => said.to_string(),
+            _ => clean.clone(),
         },
         _ => said.to_string(),
     }

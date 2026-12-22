@@ -14,6 +14,9 @@ use serde_json::{json, Value};
 const OPEN: &str = r"(?:do one thing open|kindly open|just open|open up|open|show me|show|bring up|pull up|click on|click|press|tap|hit|go to|launch|start)(?: up)?";
 /// Words after a status item name that say "the icon at the top", not the settings pane.
 const CUE: &str = r"(?P<cue>icon|button|menu|panel|tray|widget|item|menu bar icon|menu bar item|menu bar menu|in the menu bar|on the menu bar|at the top|in the top bar|on the top bar|from the menu bar)";
+/// Where a menu bar item is said to be, after its name.
+const PLACE: &str = r"(?: (?:which|that) (?:is|you can see)(?: there| up there)?(?: on (?:the|my) screen)?)?(?: (?:at|on|in) the (?:very )?top(?: (?:left|right))?(?: hand)?(?: corner| side)?(?: of (?:the|my) screen)?| (?:at|on|in) the (?:top )?(?:left|right) corner)?";
+const TOP: &str = r" (?:at|on|in) the (?:very )?top(?: (?:left|right))?(?: hand)?(?: corner| side)?(?: of (?:the|my) screen)?";
 const MENU_VERBS: &str = r"(?:open|show me|show|go to|pull down|pull up|bring up|display|click on|click|press|tap|hit|select|choose)(?: on)?";
 
 fn menu_call(path: Vec<String>) -> Built {
@@ -69,7 +72,7 @@ pub(crate) fn guirules(r: &mut Vec<Rule>) {
         "gui.extra",
         0,
         View::Plain,
-        &format!(r"{OPEN} (?:the |my )?(?P<x>[a-z][a-z ]{{2,30}}?)(?: {CUE})?"),
+        &format!(r"(?:{OPEN}|select|choose)(?: on)? (?:the |my )?(?P<x>[a-z][a-z ]{{2,30}}?)(?:(?P<at>{TOP}){PLACE}| {CUE}{PLACE})?"),
         |c, env| {
             if env.platform != Platform::MacOs {
                 return Built::Skip;
@@ -80,8 +83,9 @@ pub(crate) fn guirules(r: &mut Vec<Rule>) {
             if id == "control_center" {
                 return one("control_center", json!({"action": "open"}));
             }
-            // any other status item needs a cue word, or it is a settings pane or an app
-            if c.name("cue").is_none() {
+            // any other status item needs a cue word or its place at the top, or it is a
+            // settings pane or an app
+            if c.name("cue").is_none() && c.name("at").is_none() {
                 return Built::Skip;
             }
             one("menubar_click", json!({"item": id}))
@@ -171,7 +175,10 @@ pub(crate) fn guirules(r: &mut Vec<Rule>) {
         "gui.apple_menu",
         0,
         View::Plain,
-        &format!(r"{MENU_VERBS} (?:the |my )?apple (?:logo|icon|button|symbol)"),
+        // The verb may be left out ("on the Apple logo"), and where it is may be said after.
+        &format!(
+            r"(?:i mean )?(?:(?:could|can|would) you )?(?:please )?(?:{MENU_VERBS} |on )(?:on )?(?:the |my )?apple (?:logo|icon|button|symbol){PLACE}"
+        ),
         |_, env| {
             if env.platform == Platform::MacOs {
                 menu_call(vec!["Apple".into()])

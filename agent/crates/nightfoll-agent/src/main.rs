@@ -321,7 +321,7 @@ async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
             args: cfg.executor.args.clone(),
         }
     };
-    Agent::new(
+    let mut agent = Agent::new(
         cfg,
         AgentOptions {
             platform,
@@ -331,7 +331,10 @@ async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
             previous_installed,
         },
     )
-    .await
+    .await?;
+    // The model is asked whether anything was asked before it acts; NIGHTFOLL_ASK_GATE=0 is off.
+    agent.set_ask_gate(std::env::var("NIGHTFOLL_ASK_GATE").map_or(true, |v| v != "0"));
+    Ok(agent)
 }
 
 fn print_report(r: &nightfoll_agent::RequestReport, json: bool) {
@@ -747,7 +750,14 @@ mod voice {
                         // `nf_voice::script`): nothing to act on, so ask for it again.
                         eprintln!("{}", unreadable_line(&t.raw_text));
                     }
+                    if t.ended {
+                        agent.show_busy(true).await;
+                    }
                     if !t.is_final || text.is_empty() {
+                        // nothing was made out: stop showing that it is being worked on
+                        if t.is_final {
+                            agent.show_busy(false).await;
+                        }
                         continue;
                     }
                     eprintln!("{}", heard_line(&t.raw_text, text, final_ms(&t), &t.corrections));
@@ -769,6 +779,7 @@ mod voice {
                         }
                         let said = req.text.clone();
                         {
+                            agent.show_busy(true).await;
                             let fut = agent.handle(req);
                             tokio::pin!(fut);
                             // the stream can end (last WAV) while a request still runs
@@ -800,6 +811,7 @@ mod voice {
                                 }
                             };
                             eprintln!("result for utterance #{n} \"{said}\":");
+                            agent.show_busy(false).await;
                             print_report(&rep, json);
                             // What was heard while a task ran runs now, one at a time, in order.
                             for q in agent.take_queued() {

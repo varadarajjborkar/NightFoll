@@ -1,0 +1,33 @@
+# NightFoll agent config inside the nf-mac test VM. Installed to /Users/lume/nf/config.toml.
+# The models are on the RTX 4060 laptop (VM NAT reaches the LAN); the executor path is the guest copy.
+[planner]
+base_url = "http://192.168.1.20:8080"
+model = "poodle"
+thinking = false
+timeout_ms = 90000          # the laptop is shared with other jobs: slow answers are not failures in the test bed
+connect_timeout_ms = 3000
+retries = 2
+retry_backoff_ms = 250
+health_timeout_ms = 3000
+soft_timeout_ms = 0          # no early second request, it only adds load
+
+[grounder]
+base_url = "http://192.168.1.20:8081"
+model = "holo"
+timeout_ms = 30000
+connect_timeout_ms = 3000
+retries = 2
+retry_backoff_ms = 250
+health_timeout_ms = 3000
+
+[executor]
+path = "/Users/lume/nf/bin/nf-exec-mac"
+
+[cursor]
+agent_cursor = false
+
+[devices]
+default = "host"
+
+[devices.phone]
+enabled = false

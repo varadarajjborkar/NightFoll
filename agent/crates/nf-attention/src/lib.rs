@@ -16,7 +16,10 @@ mod video;
 pub use ask::{parse_ask, parse_referent, Ask, Referent, Verb};
 pub use decide::{looks_like_label, plan_open, Fast, OpenPlan};
 pub use label::{label_score, name_words, pick_hits, score, Hit};
-pub use model::{visible_fractions, AppState, Attention, Inputs, Rect, Snapshot, WindowView};
+pub use model::{
+    same_app_name, visible_fractions, within, AppState, Attention, Inputs, Rect, Snapshot,
+    WindowView,
+};
 pub use social::{
     comments_open, like_in_view, parse_social, plan_social, save_in_view, verified, Social,
     SocialPlan, SocialStep, Verify,

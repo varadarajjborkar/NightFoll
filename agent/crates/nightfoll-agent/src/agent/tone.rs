@@ -371,6 +371,14 @@ pub(crate) fn polish(reply: &str, transcript: &str) -> String {
     if is_remark(transcript) {
         return "Okay. What would you like me to do?".into();
     }
+    // An apology or a promise says nothing: a short acknowledgement stands for it.
+    let low = reply.to_lowercase();
+    if ["i'm sorry", "i am sorry", "sorry", "i apologi"]
+        .iter()
+        .any(|p| low.starts_with(p))
+    {
+        return "Okay.".into();
+    }
     if !is_refusal(reply) {
         return reply.to_string();
     }
@@ -702,6 +710,16 @@ pub(crate) fn judge(reply: &str, transcript: &str, evidence: &str) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_apology_or_a_promise_is_only_an_acknowledgement() {
+        for reply in [
+            "I'm sorry for the frustration. I'll do exactly what you ask.",
+            "Sorry, I can't fix that.",
+        ] {
+            assert_eq!(polish(reply, "get it right"), "Okay.", "{reply}");
+        }
+    }
 
     #[test]
     fn narration_before_a_request_is_dropped_and_narration_alone_is_kept_whole() {

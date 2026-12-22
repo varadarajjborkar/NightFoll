@@ -135,13 +135,8 @@ async fn the_last_one_of_the_list_in_view() {
     let a = agent(m.clone()).await;
     // A read of the screen shows the list (the click below also reads it).
     say(&a, "click on Mum").await;
-    // The click changed the screen, so the list is said by name, not by the old ref.
-    let rep = say(&a, "open the last one").await;
-    assert!(
-        rep.rules.iter().any(|r| r == "ref_store:list"),
-        "{:?}",
-        rep.rules
-    );
+    // The click changed the screen, so the list is counted on the screen as it is now.
+    say(&a, "open the last one").await;
     let c = clicks(&m);
     assert_eq!(c.len(), 2, "{c:?}");
     assert_eq!(c[1]["ref"], "e5");

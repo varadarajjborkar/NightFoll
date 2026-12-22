@@ -351,7 +351,7 @@ fn join_clean(v: &[String]) -> String {
 fn earlier_section(mem: &Memory, now: u64, request: &str) -> Option<String> {
     let turns: Vec<_> = mem.turns(now).collect();
     let folded = mem.folded();
-    if turns.is_empty() && folded == 0 {
+    if turns.is_empty() && folded == 0 && mem.pinned(now).is_none() {
         return None;
     }
     let mut s = String::from("earlier requests:\n");
@@ -365,6 +365,18 @@ fn earlier_section(mem: &Memory, now: u64, request: &str) -> Option<String> {
             clean(&t.outcome, 50),
             if t.ok { "" } else { " (failed)" }
         );
+    }
+    // An older request that did not go through stays word for word (the goal never falls off).
+    if let Some(p) = mem.pinned(now) {
+        if !turns.iter().skip(skip).any(|t| t.n == p.n) {
+            let _ = writeln!(
+                s,
+                "- not done yet, {}: \"{}\" -> {}",
+                ago(now.saturating_sub(p.at)),
+                clean(&p.request, 80),
+                clean(&p.outcome, 40)
+            );
+        }
     }
     let older = folded as usize + skip;
     if older > 0 {
@@ -821,6 +833,50 @@ mod tests {
             with.text
         );
         assert!(with.text.contains("touched:"));
+    }
+
+    #[test]
+    fn an_unfinished_request_older_than_the_window_is_still_shown_verbatim() {
+        let mut me = Memory::new(MemoryConfig {
+            keep_turns: 3,
+            ..Default::default()
+        });
+        let call = ToolCall::new("app_open", json!({"app": "Notes"}));
+        me.record(
+            900,
+            "send the invoice to Priya",
+            &[ActionRec {
+                call: &call,
+                ok: false,
+            }],
+            "failed",
+        );
+        for (i, app) in ["Slack", "Figma", "Mail", "Safari", "Maps"]
+            .iter()
+            .enumerate()
+        {
+            let c = ToolCall::new("app_open", json!({ "app": app }));
+            me.record(
+                910 + i as u64,
+                &format!("open {app}"),
+                &[ActionRec { call: &c, ok: true }],
+                "Opened",
+            );
+        }
+        let out = render(
+            &machine(),
+            &me,
+            &[],
+            "and now close the other window",
+            940,
+            &RenderOpts::default(),
+        );
+        assert!(
+            out.text
+                .contains("not done yet, just now: \"send the invoice to Priya\""),
+            "{}",
+            out.text
+        );
     }
 
     #[test]

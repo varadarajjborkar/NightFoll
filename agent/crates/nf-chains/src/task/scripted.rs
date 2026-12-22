@@ -270,11 +270,8 @@ impl<'a> Scripted<'a> {
             self.act(&mut calls, "ui_click", json!({"ref": b.r#ref}))
                 .await;
             self.act(&mut calls, "ui_type", json!({"text": q})).await;
-            let after = self.tree().await;
-            if !after.iter().any(|e| e.role == "ListItem") {
-                self.act(&mut calls, "ui_key", json!({"chord": "return"}))
-                    .await;
-            }
+            self.act(&mut calls, "ui_key", json!({"chord": "return"}))
+                .await;
             return StepDone {
                 calls,
                 did: format!("searched for {q}"),

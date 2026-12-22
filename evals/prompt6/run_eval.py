@@ -91,11 +91,11 @@ def classify(case, rep):
     return "asked", reply
 
 
-def run_case(case, agent, config, env, timeout):
+def run_case(case, agent, config, env, timeout, yes=True):
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(case["state"], f)
         sp = f.name
-    base = [agent, "--config", config, "--mock", "--mock-state", sp, "--yes", "--json"]
+    base = [agent, "--config", config, "--mock", "--mock-state", sp] + (["--yes"] if yes else []) + ["--json"]
     e = dict(os.environ)
     e.update(env)
     try:
@@ -105,7 +105,8 @@ def run_case(case, agent, config, env, timeout):
                                timeout=timeout, env=e)
         else:
             p = subprocess.run(base + ["run", "--text", case["text"]], capture_output=True,
-                               text=True, timeout=timeout, env=e)
+                               text=True, timeout=timeout, env=e,
+                               stdin=None if yes else subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return {"route": "error", "message": "timeout"}
     finally:

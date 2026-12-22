@@ -146,14 +146,14 @@ async fn an_unsure_point_on_the_planner_ref_route_goes_through_the_cascade() {
     assert_eq!(r.route, Route::Reply, "{}", r.render());
     assert!(clicks(&m).is_empty());
     // the first pass and two crops of the vote (the third could not change it: the crops gave no
-    // point, so three of four can no longer agree), then a question that names the spot
+    // point, so three of four can no longer agree), then a question a person can answer
     assert_eq!(g.requests().len(), 3);
     assert!(
-        r.message.to_lowercase().contains("do you mean"),
+        r.message.contains("could not tell which one"),
         "{}",
         r.message
     );
-    assert!(r.message.contains("the spot I found"), "{}", r.message);
+    assert!(!r.message.contains("spot"), "{}", r.message);
 }
 
 #[tokio::test]
@@ -183,7 +183,7 @@ async fn a_planner_guess_of_coordinates_reaches_the_cascade_too() {
     assert!(clicks(&m).is_empty());
     assert_eq!(g.requests().len(), 3);
     assert!(
-        r.message.to_lowercase().contains("do you mean"),
+        r.message.contains("could not tell which one"),
         "{}",
         r.message
     );

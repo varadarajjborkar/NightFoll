@@ -21,6 +21,7 @@ members = [
     "crates/nf-safety",
     "crates/nf-input",
     "crates/nf-chains",
+    "crates/nf-guard",
     "crates/nf-testkit",
     "crates/nf-voice",
     "crates/nightfoll-agent",
@@ -74,6 +75,7 @@ nf-osterms = { path = "crates/nf-osterms" }
 nf-safety = { path = "crates/nf-safety" }
 nf-input = { path = "crates/nf-input" }
 nf-chains = { path = "crates/nf-chains" }
+nf-guard = { path = "crates/nf-guard" }
 nf-testkit = { path = "crates/nf-testkit" }
 
 [workspace.lints.rust]

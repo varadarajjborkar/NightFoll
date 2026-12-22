@@ -58,6 +58,15 @@ fn codes(r: &RequestReport) -> Vec<(String, FloorAction)> {
         .collect()
 }
 
+/// The rule codes of a report: they are logged, and the reply says the reason in words.
+fn said_why(r: &RequestReport) -> String {
+    r.floor
+        .iter()
+        .map(|e| e.code.clone())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[tokio::test]
 async fn secure_field_refuses_typing_and_never_logs_the_text() {
     let model = MockOpenAi::start().await;
@@ -67,7 +76,7 @@ async fn secure_field_refuses_typing_and_never_logs_the_text() {
     let a = agent(mock.clone(), &model, Answer::No, |_| {}).await;
     let r = say(&a, "put the word hunter2 into that box for me").await;
     assert_eq!(r.route, Route::Refused, "{}", r.render());
-    assert!(r.message.contains("floor.secure_field"), "{}", r.message);
+    assert!(said_why(&r).contains("floor.secure_field"), "{}", r.message);
     assert!(mock.state().typed.is_empty());
     assert_eq!(
         codes(&r),
@@ -162,7 +171,7 @@ async fn a_second_drift_is_refused_not_replanned_again() {
     assert!(mock.state().gestures.is_empty(), "{}", r.render());
     assert_eq!(model.requests().len(), 2, "re-plan once, never twice");
     assert_eq!(r.route, Route::Refused, "{}", r.render());
-    assert!(r.message.contains("floor.target_drift"), "{}", r.message);
+    assert!(said_why(&r).contains("floor.target_drift"), "{}", r.message);
 }
 
 #[tokio::test]
@@ -197,7 +206,7 @@ async fn protected_surfaces_refuse_clicks_and_typing_unless_named() {
         if refused {
             assert_eq!(r.route, Route::Refused, "{front}: {}", r.render());
             assert!(
-                r.message.contains("floor.protected_surface"),
+                said_why(&r).contains("floor.protected_surface"),
                 "{}",
                 r.message
             );
@@ -221,7 +230,7 @@ async fn privacy_pane_is_protected_by_window_title() {
     let a = agent(mock.clone(), &model, Answer::No, |_| {}).await;
     let r = say(&a, "press the button under the cursor for me").await;
     assert_eq!(r.route, Route::Refused, "{}", r.render());
-    assert!(r.message.contains("floor.protected_surface"));
+    assert!(said_why(&r).contains("floor.protected_surface"));
 }
 
 #[tokio::test]
@@ -330,7 +339,7 @@ async fn user_input_that_never_stops_gives_up() {
     a.input_tracker().set_source(src);
     let r = say(&a, "press the button under the cursor for me").await;
     assert_eq!(r.route, Route::Refused, "{}", r.render());
-    assert!(r.message.contains("floor.user_active"), "{}", r.message);
+    assert!(said_why(&r).contains("floor.user_active"), "{}", r.message);
     assert!(mock.state().gestures.is_empty());
 }
 
@@ -410,7 +419,7 @@ async fn proposals_ship_off_and_ask_only_when_switched_on() {
     let r = say(&a, "send the email to Ana now").await;
     assert_eq!(r.route, Route::Refused, "{}", r.render());
     assert!(
-        r.message.contains("floor.confirm.send_message"),
+        said_why(&r).contains("floor.confirm.send_message"),
         "{}",
         r.message
     );
@@ -508,6 +517,11 @@ async fn instant_actions_stay_instant_and_wifi_airplane_still_ask() {
             )],
         );
         let mock = MockExecutor::new();
+        // The switch is in the other state than the one asked, so the call is a change (one
+        // already in the asked state is answered "already", before any question).
+        mock.with_state(|s| {
+            s.toggles.insert(feature.to_string(), !enabled);
+        });
         let a = agent(mock.clone(), &model, Answer::No, |_| {}).await;
         let said = format!(
             "flip the {} setting for me right now",
@@ -594,7 +608,7 @@ async fn emptying_the_trash_and_purchases_ask_by_default() {
                         && e.code.starts_with("floor.confirm.")));
             } else {
                 assert_eq!(r.route, Route::Refused, "{request}: {}", r.render());
-                assert!(r.message.contains("floor.confirm."), "{}", r.message);
+                assert!(said_why(&r).contains("floor.confirm."), "{}", r.message);
                 assert!(mock.state().gestures.is_empty());
             }
         }

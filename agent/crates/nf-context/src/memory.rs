@@ -157,6 +157,8 @@ pub struct Memory {
     prev_tab: Option<(String, String)>,
     offer: Option<Offer>,
     digest: VecDeque<Digest>,
+    /// The newest request that did not go through and left the window: the goal stays verbatim.
+    pinned: Option<TurnRec>,
 }
 
 /// Most folded turns kept as one-line digests.
@@ -293,6 +295,7 @@ impl Memory {
             prev_tab: None,
             offer: None,
             digest: VecDeque::new(),
+            pinned: None,
         }
     }
 
@@ -473,6 +476,17 @@ impl Memory {
     /// turns), bounded in count and age, so a long session never grows the prompt.
     fn fold(&mut self, t: TurnRec) {
         self.folded += 1;
+        // A request that did not go through is still the goal: it stays word for word until the
+        // same request succeeds.
+        if t.ok {
+            if let Some(p) = &self.pinned {
+                if same_goal(&p.request, &t.request) {
+                    self.pinned = None;
+                }
+            }
+        } else if t.request != "[hidden]" {
+            self.pinned = Some(t.clone());
+        }
         if t.request == "[hidden]" {
             return;
         }
@@ -492,6 +506,13 @@ impl Memory {
         while self.digest.len() > DIGEST_MAX {
             self.digest.pop_front();
         }
+    }
+
+    /// The unfinished request that left the window, while it is younger than the digest lines.
+    pub fn pinned(&self, now: u64) -> Option<&TurnRec> {
+        self.pinned
+            .as_ref()
+            .filter(|t| now.saturating_sub(t.at) <= DIGEST_TTL)
     }
 
     /// Number of one-line digests held.
@@ -653,6 +674,17 @@ impl Memory {
     }
 }
 
+/// Two requests ask for the same thing: most content words of the shorter are in the other.
+fn same_goal(a: &str, b: &str) -> bool {
+    let (wa, wb) = (content_words(a), content_words(b));
+    let (short, long) = if wa.len() <= wb.len() {
+        (&wa, &wb)
+    } else {
+        (&wb, &wa)
+    };
+    !short.is_empty() && short.iter().filter(|w| long.contains(w)).count() * 10 >= short.len() * 7
+}
+
 fn top(m: &BTreeMap<String, u32>, min: u32) -> Vec<(&String, u32)> {
     let mut v: Vec<(&String, u32)> = m
         .iter()
@@ -718,6 +750,38 @@ mod tests {
 
     fn rec(m: &mut Memory, now: u64, req: &str, c: &ToolCall) {
         m.record(now, req, &[ActionRec { call: c, ok: true }], "done");
+    }
+
+    #[test]
+    fn a_request_that_failed_stays_word_for_word_after_it_leaves_the_window() {
+        let mut m = Memory::new(MemoryConfig {
+            keep_turns: 2,
+            ..Default::default()
+        });
+        let c = call("app_open", json!({"app": "Notes"}));
+        m.record(
+            100,
+            "send the invoice to Priya",
+            &[ActionRec {
+                call: &c,
+                ok: false,
+            }],
+            "failed",
+        );
+        for (i, app) in ["Slack", "Figma", "Mail"].iter().enumerate() {
+            let c = call("app_open", json!({"app": app}));
+            rec(&mut m, 110 + i as u64, &format!("open {app}"), &c);
+        }
+        let p = m.pinned(200).expect("pinned");
+        assert_eq!(p.request, "send the invoice to Priya");
+        // the same request done later unpins it
+        let c = call("app_open", json!({"app": "Mail"}));
+        rec(&mut m, 130, "send the invoice to Priya", &c);
+        for (i, app) in ["Notes", "Safari"].iter().enumerate() {
+            let c = call("app_open", json!({"app": app}));
+            rec(&mut m, 140 + i as u64, &format!("open {app}"), &c);
+        }
+        assert!(m.pinned(200).is_none());
     }
 
     #[test]

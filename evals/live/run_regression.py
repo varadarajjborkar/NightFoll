@@ -4,7 +4,8 @@ Each case runs as its own request (`nightfoll-agent --mock --yes --json run`), s
 is used and nothing touches the machine; the planner and grounder are the real model hosts from the
 agent config. A case passes when the route or first tool is one of `expect` and every key in `args`
 matches the first call with that tool ("*x*" means contains x, case-insensitive). With
-"anywhere": true the expected tool may be at any step of the plan. Usage:
+"anywhere": true the expected tool may be at any step of the plan. A case's own "state" is the
+mock machine it starts on (turning Wi-Fi off needs a machine with Wi-Fi on). Usage:
   python3 -I evals/live/run_regression.py [--agent PATH] [--out results.jsonl]
 """
 
@@ -12,6 +13,7 @@ import argparse
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -24,6 +26,15 @@ def match(want, got):
     if isinstance(want, str) and want.startswith("*") and want.endswith("*"):
         return isinstance(got, str) and want[1:-1].lower() in got.lower()
     return want == got
+
+
+def key(c):
+    """One name for a key that has two: "esc" is Escape and "enter" is Return on both systems."""
+    return "+".join({"esc": "escape", "enter": "return"}.get(k, k) for k in str(c).lower().split("+"))
+
+
+def same_arg(k, want, got):
+    return match(want, got) or (k == "chord" and isinstance(want, str) and got is not None and key(want) == key(got))
 
 
 def outcome(rep):
@@ -47,9 +58,16 @@ def main():
     rows = [json.loads(line) for line in open(a.cases) if line.strip()]
     passed, results = 0, []
     for c in rows:
-        extra = ["--mock-state", a.mock_state] if a.mock_state else []
-        p = subprocess.run([a.agent, "--mock", *extra, "--yes", "--json", "run", "--text", c["text"]],
-                           capture_output=True, text=True, timeout=120)
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            state = a.mock_state
+            if c.get("state"):
+                base = json.loads(Path(state).read_text()) if state else {}
+                json.dump({**base, **c["state"]}, f)
+                f.flush()
+                state = f.name
+            extra = ["--mock-state", state] if state else []
+            p = subprocess.run([a.agent, "--mock", *extra, "--yes", "--json", "run", "--text", c["text"]],
+                               capture_output=True, text=True, timeout=120)
         rep = {}
         for line in p.stdout.splitlines():
             try:
@@ -64,7 +82,7 @@ def main():
             ok = any(x["tool"] in c["expect"] for x in calls)
         if ok and c["args"]:
             first = next((x for x in calls if x["tool"] in c["expect"]), None)
-            ok = first is not None and all(match(v, first["args"].get(k)) for k, v in c["args"].items())
+            ok = first is not None and all(same_arg(k, v, first["args"].get(k)) for k, v in c["args"].items())
         passed += ok
         r = {"source": c["source"], "text": c["text"], "ok": ok, "got": got,
              "calls": [(x["tool"], x["args"]) for x in calls], "reply": rep.get("reply"),

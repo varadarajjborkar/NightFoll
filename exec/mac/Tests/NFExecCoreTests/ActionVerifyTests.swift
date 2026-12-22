@@ -194,4 +194,22 @@ final class ActionVerifyTypeTests: XCTestCase {
         XCTAssertEqual(typed, 1)
         XCTAssertNil(none, "with no observer the text is typed and nothing is said")
     }
+
+    func testTheFieldMustHoldTheTypedText() async throws {
+        XCTAssertTrue(ActionVerify.holds("Hello world", in: "hello   world and more"))
+        XCTAssertTrue(ActionVerify.holds("hi\n", in: "hi"))
+        XCTAssertFalse(ActionVerify.holds("hello world", in: "hello"))
+        XCTAssertFalse(ActionVerify.holds("", in: "anything"))
+        let o = ScriptedObserver()
+        o.focused = ["", "hello"]
+        ActionVerify.observerOverride = o
+        let partial = try await ActionVerify.typeChecked(intended: "hello world") {}
+        XCTAssertEqual(partial, ActionVerify.TypeOutcome(changed: true, holds: false))
+        let o2 = ScriptedObserver()
+        o2.focused = ["", "hello world"]
+        ActionVerify.observerOverride = o2
+        let full = try await ActionVerify.typeChecked(intended: "hello world") {}
+        XCTAssertEqual(full, ActionVerify.TypeOutcome(changed: true, holds: true))
+        ActionVerify.observerOverride = nil
+    }
 }

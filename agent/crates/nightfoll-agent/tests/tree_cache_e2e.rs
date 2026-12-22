@@ -69,7 +69,9 @@ fn count(mock: &MockExecutor, tool: &str) -> usize {
 #[tokio::test]
 async fn a_quiet_screen_is_read_once_and_a_change_reads_it_again() {
     let mock = MockExecutor::from_state(state(true));
-    let a = agent(mock.clone(), None, 8000).await;
+    // A model that answers: one that cannot be reached is waited for, past the age of the tree.
+    let model = MockOpenAi::start().await;
+    let a = agent(mock.clone(), Some(&model), 8000).await;
     // Reads without acting on the screen: asking for a thing that is not there.
     for _ in 0..3 {
         a.handle(Transcript::from_text("click on Zebra Quartz"))

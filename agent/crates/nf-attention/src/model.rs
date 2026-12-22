@@ -268,6 +268,24 @@ pub struct Attention {
     pub(crate) inputs: Inputs,
 }
 
+/// Whether the centre of `e` is inside `b`. An element with no frame, or a window whose bounds
+/// were not read, passes: there is nothing to compare.
+pub fn within(b: &Rect, e: &nf_screen::Element) -> bool {
+    let Some((x, y, w, h)) = e.frame else {
+        return true;
+    };
+    if b.w <= 0.0 || b.h <= 0.0 {
+        return true;
+    }
+    let (cx, cy) = (x as f64 + w as f64 / 2.0, y as f64 + h as f64 / 2.0);
+    cx >= b.x - 2.0 && cx <= b.x + b.w + 2.0 && cy >= b.y - 2.0 && cy <= b.y + b.h + 2.0
+}
+
+/// Whether two names mean the same app ("Chrome" and "Google Chrome").
+pub fn same_app_name(a: &str, b: &str) -> bool {
+    same_app(a, b)
+}
+
 fn same_app(a: &str, b: &str) -> bool {
     let (a, b) = (a.trim().to_lowercase(), b.trim().to_lowercase());
     !a.is_empty()
@@ -339,6 +357,16 @@ impl Attention {
     /// not the host. `None` when only the host (or nothing) is visible.
     pub fn attended(&self) -> Option<&WindowView> {
         self.visible().next()
+    }
+
+    /// The elements of `w` that lie in its window. A tree can name things outside it (scrolled
+    /// out of a page, or read from another window), and none of those may be pointed at.
+    pub fn elements_in(w: &WindowView) -> Vec<nf_screen::Element> {
+        w.elements
+            .iter()
+            .filter(|e| within(&w.bounds, e))
+            .cloned()
+            .collect()
     }
 
     /// The visible browser window to act on for "the browser" and "the tab".
@@ -483,6 +511,31 @@ mod tests {
     fn win(app: &str, title: &str, z: usize, visible: f64) -> Value {
         json!({"id": z + 1, "pid": 100 + z, "app": app, "title": title, "x": 0, "y": 0,
                "w": 1000, "h": 700, "visible": visible, "z": z})
+    }
+
+    #[test]
+    fn a_front_window_keeps_its_place_with_no_tree_and_drops_what_lies_outside_it() {
+        let snap = Snapshot::from_value(&json!({
+            "front": {"app": "Google Chrome"},
+            "windows": [
+                {"id": 1, "pid": 1, "app": "Google Chrome", "title": "Choose", "x": 210, "y": 40, "w": 1020, "h": 760, "visible": 1.0, "focused": true},
+                {"id": 2, "pid": 2, "app": "Code", "title": "project", "x": 0, "y": 30, "w": 1440, "h": 800, "visible": 0.3},
+            ],
+            "trees": [{"window": 2, "tree": "e20 Row \"project\" @60,119,120,22"}],
+        }));
+        let a = Attention::build(snap, Inputs::default());
+        let w = a.attended().unwrap();
+        assert_eq!(w.app, "Google Chrome");
+        assert!(Attention::elements_in(w).is_empty());
+        let mut chrome = w.clone();
+        chrome.elements = nf_screen::parse_tree(
+            "e1 Button \"Inside\" @300,300,100,40\ne2 Button \"Outside\" @60,119,120,22\ne3 Group \"nowhere\"",
+        );
+        let kept: Vec<String> = Attention::elements_in(&chrome)
+            .into_iter()
+            .map(|e| e.r#ref)
+            .collect();
+        assert_eq!(kept, ["e1", "e3"]);
     }
 
     #[test]

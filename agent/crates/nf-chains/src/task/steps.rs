@@ -474,6 +474,12 @@ pub fn classify(text: &str) -> Kind {
             }
             if r.is_empty() {
                 Kind::Other
+            } else if let Some(a) = nf_screen::search_ask(text) {
+                if let Some(address) = nf_screen::spoken_address(&a.query) {
+                    return Kind::Open(address);
+                }
+                let q = a.query.strip_prefix("the ").unwrap_or(&a.query);
+                Kind::Search(super::bind::strip_place(q))
             } else {
                 // the place at the end ("on twitter") says where, it is not searched for
                 Kind::Search(super::bind::strip_place(&r.join(" ")))

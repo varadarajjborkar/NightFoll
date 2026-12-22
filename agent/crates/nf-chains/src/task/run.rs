@@ -576,6 +576,11 @@ fn may_replan(
     if typed_nowhere {
         return true;
     }
+    // A click that left no trace is not made again: nothing read from the screen says the second
+    // one would do what the first did not.
+    if !left_trace && !done.calls.is_empty() && done.calls.iter().all(|c| c.name == "ui_click") {
+        return false;
+    }
     let safe_again = matches!(
         step.kind,
         Kind::Open(_)

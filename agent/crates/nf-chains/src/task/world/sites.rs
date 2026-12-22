@@ -66,14 +66,26 @@ pub fn pricing_rows(domain: &str) -> Vec<String> {
     ]
 }
 
+/// The results of a social search once it is sent: the account of that name first. None of
+/// them is one of the suggestions, so picking a suggestion is not picking a result.
+pub fn social_results(q: &str) -> Vec<String> {
+    let t = title_case(q);
+    vec![
+        t.clone(),
+        format!("{t} Community"),
+        format!("{t} Daily"),
+        format!("Ask {t}"),
+    ]
+}
+
 /// Suggestions a social app shows while a query is typed.
 pub fn suggestions(q: &str) -> Vec<String> {
     let t = title_case(q);
     vec![
-        t.clone(),
         format!("{t} news"),
         format!("{t} live"),
         format!("{t} india"),
+        format!("{t} today"),
     ]
 }
 

@@ -129,10 +129,24 @@ impl Scene {
     }
 
     /// The search field: the topmost, leftmost one.
+    /// In a window that shows a page, the page's own field; never the address bar.
     pub fn search(&self) -> Option<usize> {
+        if let Some(i) = crate::page::page_search_box(&self.els) {
+            return Some(i);
+        }
+        // A field that is a search box by its place and shape but not by its name.
+        let page = crate::page::page_elements(&self.els);
+        if page.is_none() && self.els.iter().any(crate::page::is_address_field) {
+            return None;
+        }
+        let on_page = |i: usize| {
+            page.as_ref()
+                .is_none_or(|p| p.iter().any(|e| e.r#ref == self.els[i].r#ref))
+        };
         self.an
             .of(Affordance::SearchField)
             .into_iter()
+            .filter(|&i| !crate::page::is_address_field(&self.els[i]) && on_page(i))
             .min_by_key(|&i| {
                 self.els[i]
                     .frame
@@ -683,7 +697,12 @@ impl Runner {
                         return Self::click(&e.r#ref, "open the search");
                     }
                 }
-                if self.phase != Phase::KeyTried && self.phase != Phase::VisionTried {
+                // the find shortcut searches the text of a page, not the site: never for a page
+                let web = sc
+                    .els
+                    .iter()
+                    .any(|e| e.role == "WebArea" || crate::page::is_address_field(e));
+                if !web && self.phase != Phase::KeyTried && self.phase != Phase::VisionTried {
                     self.phase = Phase::KeyTried;
                     return Self::call(
                         "ui_key",

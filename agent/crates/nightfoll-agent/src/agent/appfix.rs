@@ -196,6 +196,29 @@ pub(crate) fn fix_calls(
     Ok(n)
 }
 
+/// Endings that make a dotted word a web address.
+const ENDINGS: &[&str] = &[
+    "com", "org", "net", "io", "app", "dev", "ai", "in", "co", "garden", "me", "edu", "gov",
+];
+
+/// "ledgerly.app" said as it is written: an address, whatever its ending looks like.
+pub(crate) fn is_address(spoken: &str) -> bool {
+    !spoken.contains(char::is_whitespace)
+        && spoken.rsplit_once('.').is_some_and(|(name, end)| {
+            !name.is_empty() && ENDINGS.contains(&end.to_lowercase().as_str())
+        })
+}
+
+/// Whether a call opens a web address or a site everyone knows: no row of a list is meant by it.
+pub(crate) fn opens_a_site(calls: &[ToolCall]) -> bool {
+    calls.iter().filter(|c| c.name == "app_open").any(|c| {
+        c.arguments
+            .get("app")
+            .and_then(Value::as_str)
+            .is_some_and(|a| is_address(a) || nf_fastpath::lookup_site(a, true).is_some())
+    })
+}
+
 /// Whether a call opens a name that no installed or running app answers to. These calls would
 /// fail with "not found" and cost a planner round; with a browser up they open the site instead.
 pub(crate) fn opens_unknown(calls: &[ToolCall], apps: &AppIndex) -> bool {
@@ -207,7 +230,17 @@ fn unknown_open<'a>(c: &'a ToolCall, running: &[String], apps: &AppIndex) -> Opt
         return None;
     }
     let spoken = c.arguments.get("app").and_then(Value::as_str)?.trim();
-    (!spoken.is_empty() && !is_app(spoken, running, apps)).then_some(spoken)
+    // A dotted address is an app only when an installed one is called by its stem.
+    let known = if is_address(spoken) {
+        let stem = spoken.rsplit_once('.').map_or("", |(n, _)| n);
+        apps.installed_names()
+            .iter()
+            .chain(running)
+            .any(|n| sq(n) == sq(spoken) || sq(n) == sq(stem))
+    } else {
+        is_app(spoken, running, apps)
+    };
+    (!spoken.is_empty() && !known).then_some(spoken)
 }
 
 /// A name no index entry knows, but that an installed or running app answers to by sound,
@@ -244,9 +277,12 @@ pub(crate) fn open_as_sites(calls: &mut [ToolCall], running: &[String], apps: &A
 
 fn site_call(spoken: &str, browser: Option<&Value>) -> ToolCall {
     let site = nf_fastpath::lookup_site(spoken, true).map(|h| h.domain);
-    let url =
+    let url = if is_address(spoken) {
+        format!("https://{}", spoken.to_lowercase())
+    } else {
         crate::machine_ctx::make_offer(&crate::machine_ctx::title_case(spoken), site.as_deref(), 0)
-            .site_url;
+            .site_url
+    };
     let mut args = serde_json::json!({ "url": url });
     if let (Some(b), Some(o)) = (browser, args.as_object_mut()) {
         o.insert("browser".into(), b.clone());
@@ -306,6 +342,17 @@ mod tests {
 
     fn running(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_said_address_opens_as_a_site() {
+        let mut calls = vec![ToolCall::new("app_open", json!({"app": "ledgerly.app"}))];
+        assert!(opens_unknown(&calls, &idx()));
+        assert!(opens_a_site(&calls));
+        let r = running(&["Google Chrome", "Finder"]);
+        assert_eq!(fix_open_names(&mut calls, &r, &idx()), 0);
+        assert_eq!(open_as_sites(&mut calls, &r, &idx()), 1);
+        assert_eq!(calls[0].arguments["url"], "https://ledgerly.app");
     }
 
     #[test]

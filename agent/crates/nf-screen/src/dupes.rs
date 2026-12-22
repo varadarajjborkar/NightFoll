@@ -52,6 +52,35 @@ fn preview(e: &Element) -> String {
     }
 }
 
+/// Choices that would be read out the same are told apart by where they are, by their order
+/// among themselves: top to bottom, or left to right when they share a row.
+fn tell_apart(choices: &mut [Choice], els: &[Element]) {
+    let said: Vec<String> = choices.iter().map(|c| c.spoken.clone()).collect();
+    for i in 0..said.len() {
+        let same: Vec<(usize, (i64, i64, i64, i64))> = (0..said.len())
+            .filter(|j| said[*j] == said[i])
+            .filter_map(|j| {
+                let e = els.iter().find(|e| e.r#ref == choices[j].r#ref)?;
+                e.frame.map(|f| (j, f))
+            })
+            .collect();
+        if same.len() < 2 {
+            continue;
+        }
+        let Some(&(_, me)) = same.iter().find(|(j, _)| *j == i) else {
+            continue;
+        };
+        let row = same
+            .iter()
+            .all(|(_, f)| (f.1 - me.1).abs() <= me.3.max(1) / 2);
+        let key = |f: &(i64, i64, i64, i64)| if row { (f.0, f.1) } else { (f.1, f.0) };
+        let n = same.iter().filter(|(_, f)| key(f) < key(&me)).count();
+        let end = if row { "from the left" } else { "from the top" };
+        let place = ["first", "second", "third", "fourth"][n.min(3)];
+        choices[i].spoken = format!("{}, {place} {end}", said[i]);
+    }
+}
+
 /// Every element that bears the same name as `chosen` (the chosen one first), in reading order,
 /// when there are at least two in different places. Empty when the name is unique or generic.
 pub fn same_name(els: &[Element], chosen_ref: &str) -> Vec<Choice> {
@@ -79,7 +108,7 @@ pub fn same_name(els: &[Element], chosen_ref: &str) -> Vec<Choice> {
         return Vec::new();
     }
     group.sort_by_key(|e| e.frame.map_or((i64::MAX, i64::MAX), |f| (f.1, f.0)));
-    group
+    let mut out: Vec<Choice> = group
         .iter()
         .map(|e| {
             let pv = preview(e);
@@ -93,13 +122,16 @@ pub fn same_name(els: &[Element], chosen_ref: &str) -> Vec<Choice> {
                 label: e.label.clone(),
             }
         })
-        .collect()
+        .collect();
+    tell_apart(&mut out, els);
+    out
 }
 
 /// Choices for the elements with these refs (the ones a match found equally good), in the order
 /// given.
 pub fn choices_of(els: &[Element], refs: &[String]) -> Vec<Choice> {
-    refs.iter()
+    let mut out: Vec<Choice> = refs
+        .iter()
         .filter_map(|r| els.iter().find(|e| &e.r#ref == r))
         .map(|e| {
             let pv = preview(e);
@@ -113,7 +145,9 @@ pub fn choices_of(els: &[Element], refs: &[String]) -> Vec<Choice> {
                 label: e.label.clone(),
             }
         })
-        .collect()
+        .collect();
+    tell_apart(&mut out, els);
+    out
 }
 
 /// The list the user sees: the rows of the busiest list role, top to bottom (at least three).

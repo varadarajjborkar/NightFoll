@@ -1,0 +1,16 @@
+[package]
+name = "nf-guard"
+description = "Per-action guards: already-set check, loop guard, identity check, read-back, confidence gate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nf-core-types.workspace = true
+nf-screen.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

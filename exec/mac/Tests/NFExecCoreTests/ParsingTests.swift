@@ -281,3 +281,12 @@ final class WindowChoiceTests: XCTestCase {
         XCTAssertThrowsError(try BrowserAX.select(tabs, index: nil, match: "reddit dot com"))
     }
 }
+
+final class FrameSanityTests: XCTestCase {
+    func testAFrameNoScreenHasIsDropped() {
+        XCTAssertNotNil(CGRect(x: -40, y: -75, width: 800, height: 600).sane)
+        XCTAssertNil(CGRect(x: CGFloat.infinity, y: 0, width: 1, height: 1).sane)
+        XCTAssertNil(CGRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: 1).sane)
+        XCTAssertNil(CGRect(x: 0, y: CGFloat.nan, width: 1, height: 1).sane)
+    }
+}

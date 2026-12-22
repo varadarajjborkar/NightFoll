@@ -31,6 +31,8 @@ clap.workspace = true
 nf-config.workspace = true
 nf-board.workspace = true
 nf-screen.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+nf-guard.workspace = true
 nf-digest.workspace = true
 nf-attention.workspace = true
 nf-chains.workspace = true

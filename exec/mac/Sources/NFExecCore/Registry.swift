@@ -155,6 +155,12 @@ public enum ExecServer {
         await server.onNotification(CaptionNotification.self) { message in
             AgentCursor.shared.caption(message.params.text)
         }
+        await server.onNotification(BusyNotification.self) { message in
+            AgentCursor.shared.busy(message.params.on)
+        }
+        await server.onNotification(HostNotification.self) { message in
+            HostWindows.shared.show(message.params.visible)
+        }
         try await server.start(transport: StdioTransport())
         await server.waitUntilCompleted()
     }

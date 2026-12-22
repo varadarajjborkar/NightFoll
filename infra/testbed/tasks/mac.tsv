@@ -1,0 +1,5 @@
+s1	common	textedit_type	open TextEdit and type hello from the test bed
+s2	common	textedit_save	open TextEdit and type saved by the test bed|save it to the Documents folder as nf-test.txt and close it
+s3	common	safari_search	open Safari and search for penguin
+s4	common	safari_first	open Safari and search for penguin|open the first result
+s5	common	notes_note	open Notes and create a note that says buy milk

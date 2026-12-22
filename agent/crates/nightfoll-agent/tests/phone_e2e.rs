@@ -1182,8 +1182,9 @@ async fn a_long_complaint_about_the_agent_is_read_and_never_becomes_a_tap() {
     let remark = "But and once again it it doesn't even understand that for some reason. I don't know. At one point I I ask it to open um YouTube it does. But when it when I ask it to click on the sec uh I mean while opening the screen obviously it s sorts of feels like he's reading it, but whereas here if I'm click trying to click it, uh I mean asking it to click it on the screen for shots, it's not. I don't know what's the issue, whether it's reading the screen or not or what I I I don't know. But yeah, anyways.";
     let before = r.planner.requests().len();
     let rep = say(&r, remark).await;
-    assert_ne!(rep.route, Route::Ignored, "{}", rep.render());
-    assert_eq!(r.planner.requests().len(), before + 1, "{}", rep.render());
+    // heard and acknowledged; a complaint is not sent to the planner
+    assert_eq!(rep.route, Route::Reply, "{}", rep.render());
+    assert_eq!(r.planner.requests().len(), before, "{}", rep.render());
     assert!(rep.calls.is_empty(), "{}", rep.render());
     assert_eq!(r.phone.state().taps.len(), taps, "no tap");
     assert!(r.phone.state().swipes.is_empty(), "no swipe");

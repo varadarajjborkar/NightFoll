@@ -52,6 +52,19 @@ struct CaptionNotification: MCP.Notification {
     struct Parameters: Hashable, Codable, Sendable { var text: String }
 }
 
+/// The agent is working on what was said (`notifications/nightfoll/busy`).
+struct BusyNotification: MCP.Notification {
+    static let name = "notifications/nightfoll/busy"
+    struct Parameters: Hashable, Codable, Sendable { var on: Bool }
+}
+
+/// Whether the terminal the agent runs in is looked at (`notifications/nightfoll/host`): only for
+/// a request that names it.
+struct HostNotification: MCP.Notification {
+    static let name = "notifications/nightfoll/host"
+    struct Parameters: Hashable, Codable, Sendable { var visible: Bool }
+}
+
 /// Where the label sits relative to the cursor image, pure so it is tested without a screen.
 enum CaptionPlacement {
     /// Extra gap between the label image and the "NightFoll" pill (the image has its own transparent border).

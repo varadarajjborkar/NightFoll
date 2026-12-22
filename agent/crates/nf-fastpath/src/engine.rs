@@ -157,6 +157,26 @@ impl FastPath {
         self.rules.len()
     }
 
+    /// "Open Chrome", "launch the Notes app": an open verb followed by nothing but the name of an
+    /// app on this machine. Such a request means the app, whatever words the window in front
+    /// shows; text there counts only when the request says to click or press it, or names a
+    /// kind of control ("open the Chrome link").
+    pub fn bare_app_open(&self, text: &str) -> Option<String> {
+        static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let re = RE.get_or_init(|| {
+            regex::Regex::new(
+                r"(?i)^(?:open|launch|start)(?: up)? (?:the )?(?P<a>[a-z0-9][a-z0-9 .+#'-]{0,40}?)(?: app| application)?(?: for me| again| now| first| right away| real quick)*$",
+            )
+            .expect("bare app open pattern")
+        });
+        let norm = crate::norm::normalize(text);
+        let a = re.captures(&norm)?.name("a")?.as_str().trim();
+        self.resolver()
+            .apps()
+            .is_installed(a)
+            .then(|| a.to_string())
+    }
+
     /// "Go to Chrome", "switch to Comet", "go to the Comment browser": the app that name is, when
     /// it is an installed or running app (never snapped to a look-alike). The fast path itself
     /// leaves "switch to X" to the planner because X may be a tab or a pane; the agent uses this to

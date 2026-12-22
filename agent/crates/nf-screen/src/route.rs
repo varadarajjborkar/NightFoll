@@ -68,7 +68,7 @@ const NOUNS: &[&str] = &[
 ];
 const DROP: &[&str] = &[
     "the", "a", "an", "my", "that", "this", "on", "up", "of", "for", "please", "one", "ones",
-    "and", "then", "to", "in", "from", "here", "there", "list", "screen", "uh", "um",
+    "and", "then", "to", "in", "from", "here", "there", "list", "screen", "uh", "um", "quickly",
 ];
 
 fn singular(w: &str) -> &str {
@@ -258,6 +258,42 @@ const CHROME: &[&str] = &[
     "ok",
 ];
 
+/// Kinds of thing that live in the content of a window, never in its toolbar or tab bar.
+fn content_noun(n: &str) -> bool {
+    matches!(
+        n,
+        "chat"
+            | "conversation"
+            | "thread"
+            | "message"
+            | "contact"
+            | "email"
+            | "mail"
+            | "file"
+            | "folder"
+            | "item"
+            | "row"
+            | "entry"
+            | "result"
+    )
+}
+
+/// A request for the nth or any of a kind of content ("the first result", "the second chat"),
+/// and a control that is not of that kind (a toolbar button, a tab): the kind it asked for.
+/// `None` when the request is not that, or the control could be one.
+pub fn content_mismatch(request: &str, e: &Element) -> Option<String> {
+    let t = parse_target(request, false)?;
+    let noun = t.noun.as_deref().filter(|n| content_noun(n))?;
+    t.quant?;
+    if !t.name.is_empty() || !e.is_actionable() {
+        return None;
+    }
+    let kind = role_pool(Some(noun)).contains(&e.role.as_str())
+        || (matches!(noun, "result" | "item" | "entry")
+            && matches!(e.role.as_str(), "Link" | "Hyperlink"));
+    (!kind).then(|| noun.to_string())
+}
+
 fn role_pool(noun: Option<&str>) -> &'static [&'static str] {
     match noun {
         Some(
@@ -332,8 +368,56 @@ fn name_score(name: &[String], e: &Element) -> u32 {
 /// choice is a question, not a pick (a lone match, or one that leads by this much, is acted on).
 pub const TOP2_MARGIN: u32 = 15;
 
-/// Match a target against the elements of the focused window.
+/// Words that tell apart things bearing one name and are not part of the name ("Varad, the
+/// yellow one", "the main account"). The tree does not say colours or rank, so they never rule
+/// an element in; they only must not rule the name out.
+const QUALIFIERS: &[&str] = &[
+    "bar", "box", "logo", "red", "orange", "yellow", "green", "blue", "purple", "violet", "pink",
+    "brown", "black", "white", "grey", "gray", "colour", "color", "coloured", "colored", "main",
+    "primary", "default", "which", "is", "shown", "visible",
+];
+
+/// Kinds with no role of their own: only the label can say that an element is one.
+fn label_only_kind(n: &str) -> bool {
+    matches!(n, "profile" | "account" | "user")
+}
+
+/// A card is large both ways; a row of a list or a toolbar button is not.
+fn is_card(e: &Element) -> bool {
+    matches!(e.frame, Some((_, _, w, h)) if w >= 60 && h >= 60)
+}
+
+/// Two entries of one set: the same role and about the same size.
+fn alike(a: &Element, b: &Element) -> bool {
+    let near = |x: i64, y: i64| (x - y).abs() * 100 <= x.max(y) * 15;
+    a.role == b.role
+        && matches!((a.frame, b.frame), (Some((_, _, w, h)), Some((_, _, x, y))) if near(w, x) && near(h, y))
+}
+
+/// Match a target against the elements of the focused window. A name followed by words that
+/// only qualify it is matched by the name alone when the whole phrase matches nothing.
 pub fn match_target(t: &Target, elements: &[Element]) -> Pick {
+    let pick = match_words(t, elements);
+    if pick != Pick::None {
+        return pick;
+    }
+    let bare: Vec<String> = t
+        .name
+        .iter()
+        .filter(|w| !QUALIFIERS.contains(&w.as_str()))
+        .cloned()
+        .collect();
+    if bare.is_empty() || bare.len() == t.name.len() {
+        return Pick::None;
+    }
+    let bare = Target {
+        name: bare,
+        ..t.clone()
+    };
+    match_words(&bare, elements)
+}
+
+fn match_words(t: &Target, elements: &[Element]) -> Pick {
     let pool = role_pool(t.noun.as_deref());
     let mut cands: Vec<&Element> = elements.iter().filter(|e| e.is_actionable()).collect();
     if !pool.is_empty() {
@@ -344,8 +428,25 @@ pub fn match_target(t: &Target, elements: &[Element]) -> Pick {
             .collect();
         if !in_pool.is_empty() {
             cands = in_pool;
+        } else if let Some(n) = t.noun.as_deref().filter(|n| content_noun(n)) {
+            // A kind of content that is not in the tree is not a toolbar button: the first
+            // result of a page whose web content the tree does not show is not the "+" of the
+            // tab bar. Search results are links; with none of either, pick nothing (the
+            // grounder looks at the page, or the agent says it cannot see it).
+            let links: Vec<&Element> = cands
+                .iter()
+                .copied()
+                .filter(|e| {
+                    matches!(n, "result" | "item" | "entry")
+                        && matches!(e.role.as_str(), "Link" | "Hyperlink")
+                })
+                .collect();
+            if links.is_empty() {
+                return Pick::None;
+            }
+            cands = links;
         }
-    } else if t.noun.is_none() {
+    } else if t.noun.is_none() && !t.name.iter().any(|n| n == "search") {
         let non_text: Vec<&Element> = cands
             .iter()
             .copied()
@@ -354,6 +455,11 @@ pub fn match_target(t: &Target, elements: &[Element]) -> Pick {
         if !non_text.is_empty() {
             cands = non_text;
         }
+    }
+    // a search box is not the address bar, unless the address is what was asked for
+    let says = |w: &str| t.name.iter().any(|n| n == w);
+    if says("search") && !says("address") && !says("url") {
+        cands.retain(|e| !crate::page::is_address_field(e));
     }
     if !t.name.is_empty() {
         let mut scored: Vec<(u32, &Element)> = cands
@@ -395,6 +501,17 @@ pub fn match_target(t: &Target, elements: &[Element]) -> Pick {
     let Some(q) = t.quant else {
         return Pick::None;
     };
+    // "the last profile": a button is not a profile because it is a button. Either its label
+    // says so, or it is one card among alike ones (a chooser).
+    if let Some(n) = t.noun.as_deref().filter(|n| label_only_kind(n)) {
+        let says_so = |e: &Element| words(&e.label).iter().any(|w| singular(w) == n);
+        if cands.iter().any(|e| says_so(e)) {
+            cands.retain(|e| says_so(e));
+        } else {
+            let all = cands.clone();
+            cands.retain(|e| is_card(e) && all.iter().filter(|o| alike(e, o)).count() > 1);
+        }
+    }
     let mut list: Vec<&Element> = cands
         .into_iter()
         .filter(|e| {
@@ -510,6 +627,65 @@ mod tests {
         ] {
             assert_eq!(open_on_screen(t, &els).as_deref(), want, "{t}");
         }
+    }
+
+    #[test]
+    fn an_ordinal_result_is_never_the_toolbar_or_the_tab_bar() {
+        // Safari after a search: the tree shows the window chrome and none of the web content.
+        let chrome = parse_tree(
+            "e1 Window \"penguin\" @0,30,960,632\n\
+             e2 Button \"Back\" @10,35,30,24\n\
+             e3 TextField \"Search or enter website name\" @200,35,400,24\n\
+             e4 Button \"Share\" @850,35,30,24\n\
+             e5 Button \"New Tab\" @894,35,30,24\n\
+             e6 Tab \"penguin\" @100,70,200,24",
+        );
+        for t in [
+            "open the first result",
+            "click the second result",
+            "open the top result",
+        ] {
+            let target = parse_target(t, false).unwrap();
+            assert_eq!(match_target(&target, &chrome), Pick::None, "{t}");
+        }
+        // With result links in the tree, the first in reading order is the one.
+        let page = parse_tree(
+            "e1 Window \"penguin\" @0,30,960,632\n\
+             e2 Button \"New Tab\" @894,35,30,24\n\
+             e3 Link \"Penguin - Wikipedia\" @100,200,400,24\n\
+             e4 Link \"Penguins | National Geographic\" @100,300,400,24",
+        );
+        let target = parse_target("open the first result", false).unwrap();
+        assert_eq!(pick_ref(match_target(&target, &page)), "e3");
+        let target = parse_target("open the second result", false).unwrap();
+        assert_eq!(pick_ref(match_target(&target, &page)), "e4");
+        // Rows still win where they exist (a mail or file list).
+        let list = parse_tree(
+            "e1 Window \"Search\" @0,0,600,600\n\
+             e2 Button \"Close\" @5,5,20,20\n\
+             e3 Row \"Report.pdf\" @0,100,600,40\n\
+             e4 Row \"Notes.txt\" @0,140,600,40",
+        );
+        let target = parse_target("open the first result", false).unwrap();
+        assert_eq!(pick_ref(match_target(&target, &list)), "e3");
+    }
+
+    #[test]
+    fn a_toolbar_control_is_not_the_nth_result() {
+        let els = parse_tree(
+            "e1 Button \"New Tab\" @894,35,30,24\n e2 Link \"Penguin\" @100,200,400,24\n e3 Row \"Mail\" @0,100,300,40",
+        );
+        let by = |r: &str| els.iter().find(|e| e.r#ref == r).unwrap();
+        assert_eq!(
+            content_mismatch("open the first result", by("e1")).as_deref(),
+            Some("result")
+        );
+        assert_eq!(content_mismatch("open the first result", by("e2")), None);
+        assert_eq!(content_mismatch("open the first result", by("e3")), None);
+        // Named things and non-content kinds are not this check.
+        assert_eq!(content_mismatch("click the new tab button", by("e1")), None);
+        assert_eq!(content_mismatch("open the first button", by("e1")), None);
+        assert_eq!(content_mismatch("turn on wifi", by("e1")), None);
     }
 
     fn pick_ref(p: Pick) -> String {

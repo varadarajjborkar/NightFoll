@@ -100,6 +100,8 @@ final class OverlaySurface {
     let cursorLayer = CALayer()
     /// The caption label, a sublayer of the cursor so it glides and squeezes with it.
     let captionLayer = CALayer()
+    /// The "working" mark: the caption pill with three dots that light in turn.
+    let busyLayer = CALayer()
     private(set) var captionSize: CGSize = .zero
     let scale: CGFloat
 
@@ -121,6 +123,51 @@ final class OverlaySurface {
         captionLayer.contentsScale = 2  // CaptionArt renders at 2 pixels per point
         captionLayer.opacity = 0
         cursorLayer.addSublayer(captionLayer)
+        buildBusy()
+    }
+
+    private static let busySize = CGSize(width: 36 + 2 * CaptionArt.border, height: CaptionArt.height + 2 * CaptionArt.border)
+
+    private func buildBusy() {
+        busyLayer.anchorPoint = .zero
+        busyLayer.bounds = CGRect(origin: .zero, size: Self.busySize)
+        busyLayer.opacity = 0
+        let pill = CALayer()
+        pill.frame = busyLayer.bounds.insetBy(dx: CaptionArt.border, dy: CaptionArt.border)
+        pill.cornerRadius = CaptionArt.height / 2
+        pill.backgroundColor = CaptionArt.fill
+        pill.borderColor = CaptionArt.edge
+        pill.borderWidth = 1
+        busyLayer.addSublayer(pill)
+        for i in 0..<3 {
+            let dot = CALayer()
+            dot.frame = CGRect(x: 8 + CGFloat(i) * 8, y: CaptionArt.height / 2 - 2.5, width: 5, height: 5)
+            dot.cornerRadius = 2.5
+            dot.backgroundColor = CGColor(gray: 1, alpha: 1)
+            dot.opacity = 0.25
+            pill.addSublayer(dot)
+        }
+        cursorLayer.addSublayer(busyLayer)
+    }
+
+    func setBusy(_ on: Bool) {
+        let dots = busyLayer.sublayers?.first?.sublayers ?? []
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        busyLayer.opacity = on ? 1 : 0
+        busyLayer.position = CaptionPlacement.origin(tip: cursorLayer.position, label: Self.busySize, screen: displayBounds.size)
+        for (i, dot) in dots.enumerated() {
+            dot.removeAllAnimations()
+            guard on else { continue }
+            let a = CAKeyframeAnimation(keyPath: "opacity")
+            a.values = [0.25, 1.0, 0.25, 0.25]
+            a.keyTimes = [0, 0.25, 0.5, 1]
+            a.duration = 0.9
+            a.repeatCount = .infinity
+            a.timeOffset = 0.9 - Double(i) * 0.18
+            dot.add(a, forKey: "busy")
+        }
+        CATransaction.commit()
     }
 
     /// Puts a rendered label under the cursor (or removes it with nil).
@@ -216,6 +263,7 @@ final class CursorOverlay: CursorRenderer {
     private func move(from: CGPoint?, to: CGPoint, duration: Double, timing: CAMediaTimingFunction) {
         fadeWork?.cancel()  // an action in flight keeps the cursor on screen
         ensureSurfaces()
+        for s in surfaces { s.setBusy(false) }
         let start = from ?? to
         show(near: [start, to])
         for s in surfaces where s.panel.isVisible {
@@ -290,6 +338,7 @@ final class CursorOverlay: CursorRenderer {
 
     private func fadeOut() {
         for s in surfaces {
+            s.setBusy(false)
             let layer = s.cursorLayer
             CATransaction.begin()
             CATransaction.setCompletionBlock { [weak self, weak s] in
@@ -371,6 +420,25 @@ final class CursorOverlay: CursorRenderer {
         }
     }
 
+    func busy(_ on: Bool, at p: CGPoint) {
+        let old = swapPosition(p)
+        DispatchQueue.main.async { [self] in
+            ensureSurfaces()
+            guard on else {
+                let marked = surfaces.contains { $0.busyLayer.opacity > 0 }
+                for s in surfaces { s.setBusy(false) }
+                if marked { scheduleFade(600) }
+                return
+            }
+            // the last reply's text would cover the mark
+            captionText = nil
+            for s in surfaces { s.setCaption(nil, size: .zero, animated: false) }
+            move(from: old ?? p, to: p, duration: 0.01, timing: CAMediaTimingFunction(name: .linear))
+            for s in surfaces where s.panel.isVisible { s.setBusy(true) }
+            scheduleFade(AgentCursor.busyMs)
+        }
+    }
+
     func hide() {
         DispatchQueue.main.async { [self] in fadeWork?.cancel(); fadeOut() }
     }
@@ -388,6 +456,8 @@ enum OverlayCapture {
     }
 
     static func filter(display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
-        SCContentFilter(display: display, excludingWindows: ownWindows(content))
+        let host = HostWindows.shared.hidden()
+        let terminal = content.windows.filter { $0.owningApplication?.processID == host }
+        return SCContentFilter(display: display, excludingWindows: ownWindows(content) + terminal)
     }
 }

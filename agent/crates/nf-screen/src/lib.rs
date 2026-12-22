@@ -15,18 +15,22 @@ mod choice;
 mod comments;
 mod drag;
 mod dupes;
+mod echo;
 mod events;
 mod like;
 mod media;
 mod namematch;
 mod names;
+mod page;
 mod panes;
 mod phone_nav;
 mod phone_tap;
 mod render;
 mod request;
 mod route;
+mod rowact;
 mod scope;
+mod search_ask;
 mod settle;
 mod skills;
 mod state;
@@ -57,6 +61,7 @@ pub use dupes::{
     choices_of, is_risky, listing, question as ambiguity_question, risky_duplicates, same_name,
     Choice, DELETE_VERBS, REACH_VERBS, SEND_VERBS,
 };
+pub use echo::{is_echo, mask_echo, MARK as ECHO_MARK};
 pub use events::{ChangeEvent, Kind, Poll, PollState};
 pub use like::{find_like, like_label_state, parse_like, LikeIntent, LikeState};
 pub use media::{find_fullscreen, text_input_focused};
@@ -66,18 +71,27 @@ pub use namematch::{
     Candidate as NameCandidate, Context as NameContext, Decision as NameDecision, Kind as NameKind,
     Ranked as NameRanked, Resolution as NameResolution,
 };
-pub use panes::{panes_of, pick_pane, Place as PanePlace};
+pub use page::{
+    content_elements, content_kind, is_address_field, names_the_bars, page_elements, page_first,
+    page_search_box,
+};
+pub use panes::{named_pane, panes_of, pick_pane, side_point, Place as PanePlace};
 pub use phone_nav::{bottom_bar, bottom_tab, parse_bottom_item, pick_bottom, BottomItem, NavPick};
 pub use phone_tap::{in_system_bar, match_phone, parse_phone_tap, tappable, PhoneTap};
 pub use render::{est_tokens, render_block, BlockOpts, Rendered};
 pub use request::{is_verbatim_span, plan_request, Decision, Plan, WordTime, PAUSE_MS};
 pub use route::{
-    has_verb, is_screen_request, looks_like_list, match_placed, match_target, open_on_screen,
-    parse_target, Pick, Quantifier, Target,
+    content_mismatch, has_verb, is_screen_request, looks_like_list, match_placed, match_target,
+    open_on_screen, parse_target, Pick, Quantifier, Target,
 };
+pub use rowact::row_button;
 pub use scope::{
     by_place, by_place_among, cut_reasons, lead_request, named_option, place_of,
     scope as scope_request, strip_place, trim_label, Place, Scope as ScopeKind, Scoped,
+};
+pub use search_ask::{
+    real_search_address, search_ask, site_name, site_search_url, spoken_address,
+    without_hesitation, SearchAsk,
 };
 pub use settle::{SettleCfg, SettleResult, Settler, Step};
 pub use skills::{ActResult, Do, Draft, Next, Runner, Scene, Scope, SendHow, Skill, Who};

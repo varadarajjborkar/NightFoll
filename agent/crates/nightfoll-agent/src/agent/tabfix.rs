@@ -60,9 +60,17 @@ pub(crate) fn label(t: &TabEntry) -> String {
 }
 
 fn names(tabs: &[TabEntry], ix: &[usize]) -> String {
+    let plain = |i: usize| nf_screen::strip_decoration(&tabs[i].title);
     let t: Vec<String> = ix
         .iter()
-        .map(|&i| format!("\"{}\"", nf_screen::strip_decoration(&tabs[i].title)))
+        .map(|&i| {
+            // Two choices never read the same: the place in the tab bar tells them apart.
+            if ix.iter().any(|&o| o != i && plain(o) == plain(i)) {
+                format!("\"{}\" (tab {})", plain(i), tabs[i].index)
+            } else {
+                format!("\"{}\"", plain(i))
+            }
+        })
         .collect();
     match t.as_slice() {
         [] => String::new(),
@@ -120,6 +128,56 @@ pub(crate) fn resolve_call(call: &mut ToolCall, tabs: &[TabEntry]) -> Result<boo
             Err(question(&spoken, verb, &res, tabs))
         }
     }
+}
+
+/// "close the last two YouTube tabs": as many of the tabs of that name as were counted, taken
+/// from the end unless "first" was said. `None`: no count, or fewer than two tabs of the name.
+pub(crate) fn counted(call: &ToolCall, request: &str, tabs: &[TabEntry]) -> Option<Vec<ToolCall>> {
+    if call.name != "browser_tab_close" || !names_a_tab(call) {
+        return None;
+    }
+    let words: Vec<String> = request
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .collect();
+    let n = words.iter().find_map(|w| match w.as_str() {
+        "two" | "both" => Some(2),
+        "three" => Some(3),
+        "four" => Some(4),
+        "five" => Some(5),
+        "all" | "every" => Some(tabs.len()),
+        _ => None,
+    })?;
+    let spoken = call.arguments["match"].as_str().unwrap_or("").to_string();
+    let labels: Vec<String> = tabs.iter().map(label).collect();
+    let low = spoken.to_lowercase();
+    let mut hits: Vec<usize> = (0..tabs.len())
+        .filter(|&i| labels[i].to_lowercase().contains(&low))
+        .collect();
+    if hits.len() < 2 {
+        return None;
+    }
+    let take = n.min(hits.len());
+    if words.iter().any(|w| w == "first") {
+        hits.truncate(take);
+    } else {
+        hits.drain(..hits.len() - take);
+    }
+    Some(
+        hits.into_iter()
+            .enumerate()
+            .map(|(n, i)| {
+                let mut c = call.clone();
+                // Calls are told apart by id: results and reorderings are kept under it.
+                c.id = format!("{}-{n}", call.id);
+                if let Some(o) = c.arguments.as_object_mut() {
+                    o.remove("match");
+                    o.insert("index".into(), json!(tabs[i].index));
+                }
+                c
+            })
+            .collect(),
+    )
 }
 
 /// Close several tabs by index from the right: closing one shifts the tabs after it.
@@ -182,6 +240,35 @@ mod tests {
 
     fn close(m: &str) -> ToolCall {
         ToolCall::new("browser_tab_close", json!({"match": m}))
+    }
+
+    #[test]
+    fn a_count_and_a_name_close_those_tabs_without_a_question() {
+        let tabs = vec![
+            tab(1, "Docs", ""),
+            tab(2, "Reddit", ""),
+            tab(3, "rust - Reddit", ""),
+            tab(4, "Home - Reddit", ""),
+        ];
+        let at = |said: &str| {
+            counted(&close("Reddit"), said, &tabs).map(|v| {
+                v.iter()
+                    .map(|c| c.arguments["index"].clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            at("close the last two Reddit tabs"),
+            Some(vec![json!(3), json!(4)])
+        );
+        assert_eq!(
+            at("close the first two tabs of Reddit"),
+            Some(vec![json!(2), json!(3)])
+        );
+        assert_eq!(at("close all Reddit tabs").map(|v| v.len()), Some(3));
+        assert_eq!(at("close the Reddit tab"), None);
+        let same = vec![tab(1, "Inbox", ""), tab(2, "Inbox", "")];
+        assert!(names(&same, &[0, 1]).contains("(tab 2)"));
     }
 
     #[test]

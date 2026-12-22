@@ -94,16 +94,38 @@ enum ActionVerify {
     /// Types with `perform` and reports whether the focused element's value changed: true or false when it could be
     /// read before and after, nil when it could not. The text itself is never reported.
     static func type(perform: () throws -> Void) async throws -> Bool? {
+        try await typeChecked(intended: nil, perform: perform).changed
+    }
+
+    /// What the focused field showed after typing: whether its value changed, and whether it now
+    /// holds the text that was typed (nil when unreadable or when nothing was asked to hold).
+    struct TypeOutcome: Equatable {
+        var changed: Bool?
+        var holds: Bool?
+    }
+
+    /// The field value contains the typed text (whitespace and case ignored). A trailing newline
+    /// in the typed text submitted the field and is not part of what it keeps.
+    static func holds(_ intended: String, in value: String) -> Bool {
+        func norm(_ s: String) -> String { s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased() }
+        let want = norm(intended)
+        return !want.isEmpty && norm(value).contains(want)
+    }
+
+    static func typeChecked(intended: String?, perform: () throws -> Void) async throws -> TypeOutcome {
         let obs = observer
         let before = obs?.focusedValue()
         try perform()
-        guard let obs, let before else { return nil }
+        guard let obs, let before else { return TypeOutcome(changed: nil, holds: nil) }
         var after = before
         for wait in [60, 140, 250] {
             try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000)
-            if let v = obs.focusedValue() { after = v; if v != before { return true } } else { return nil }
+            guard let v = obs.focusedValue() else { return TypeOutcome(changed: nil, holds: nil) }
+            after = v
+            if let t = intended { if holds(t, in: v) { return TypeOutcome(changed: v != before, holds: true) } }
+            else if v != before { return TypeOutcome(changed: true, holds: nil) }
         }
-        return after != before
+        return TypeOutcome(changed: after != before, holds: intended.map { holds($0, in: after) })
     }
 
     struct ClickOutcome: Equatable {

@@ -52,6 +52,8 @@ pub struct PlanOutput {
     pub usage: Usage,
     /// HTTP-level retries (connect errors, 429, 5xx) summed over attempts.
     pub http_retries: u32,
+    /// Log probability of each token of the last reply, when the client asked for them.
+    pub token_logprobs: Vec<(String, f64)>,
 }
 
 /// The planner: model client plus tool set plus repair policy.
@@ -68,6 +70,15 @@ pub struct Planner {
 /// Longest extra `os terms:` section added to a request, in characters (about 250 tokens).
 const OS_LOOKUP_CHARS: usize = 900;
 
+/// The question of [`Planner::asks`].
+const ASKS_PROMPT: &str = "A person is talking while a computer assistant listens. Decide whether this utterance asks the assistant to do something on the computer right now.
+Not asking: complaints, praise, thanks, \"okay\", thinking aloud, explaining how it should work, plans for later, questions about why something happened.
+Asking: a command or request for an action now, also when it is buried after a complaint or said as a question.
+words: copy from the utterance the exact words that ask, or \"\" when nothing is asked.";
+
+/// Added when a task is under way, so that a short sentence is read as part of it.
+const ASKS_CHAIN: &str = "A task is under way. A short sentence that moves it on (further down, more, the next one, that one, go back, the second, a thing that is in front of them) is asking, even with no \"please\" and no command word. A remark about how it is going is still not asking.";
+
 impl Planner {
     /// Create a planner offering `tools`.
     pub fn new(client: ChatClient, tools: Arc<ToolSet>, repair_retries: u32) -> Self {
@@ -80,6 +91,12 @@ impl Planner {
             os: None,
             notes: None,
         }
+    }
+
+    /// Ask the host for the log probability of every generated token (the confidence gate).
+    pub fn with_logprobs(mut self) -> Self {
+        self.client = self.client.with_logprobs();
+        self
     }
 
     /// Add the `[os]` section of `platform` to the system prompt (the always-on terms, byte
@@ -148,6 +165,34 @@ impl Planner {
         &self.client
     }
 
+    /// Whether what was said asks for anything to be done now, judged by a short call of its own.
+    /// The second value is the words that ask. `None` when the model did not answer in form.
+    /// `before` tells what was just asked and done and what is in front, while a task is under way.
+    pub async fn asks(&self, utterance: &str, before: Option<&str>) -> Option<(bool, String)> {
+        let (system, user) = match before {
+            Some(b) => (
+                format!("{ASKS_PROMPT}\n{ASKS_CHAIN}"),
+                format!("{b}\nThey now say: {utterance}"),
+            ),
+            None => (ASKS_PROMPT.to_string(), utterance.to_string()),
+        };
+        let messages = [
+            serde_json::json!({"role": "system", "content": system}),
+            serde_json::json!({"role": "user", "content": user}),
+        ];
+        let schema = serde_json::json!({"type": "object",
+            "properties": {"words": {"type": "string"}, "asks": {"type": "boolean"}},
+            "required": ["words", "asks"], "additionalProperties": false});
+        let reply = self
+            .client
+            .with_schema(schema)
+            .complete(&messages, &[])
+            .await;
+        let v: serde_json::Value = serde_json::from_str(reply.ok()?.content.trim()).ok()?;
+        let words = v.get("words").and_then(|w| w.as_str()).unwrap_or("");
+        Some((v.get("asks")?.as_bool()?, words.to_string()))
+    }
+
     /// Turn a request into validated tool calls, or a short text reply.
     pub async fn plan(&self, req: PlanRequest<'_>) -> Result<PlanOutput, PlannerError> {
         self.plan_with_tools(req, None).await
@@ -177,6 +222,7 @@ impl Planner {
             out.llm_ms += res.elapsed.as_secs_f64() * 1000.0;
             out.http_retries += res.retries;
             out.ttft_ms = res.ttft.map(|d| d.as_secs_f64() * 1000.0);
+            out.token_logprobs = res.token_logprobs.clone();
             out.usage.prompt_tokens += res.usage.prompt_tokens;
             out.usage.completion_tokens += res.usage.completion_tokens;
 

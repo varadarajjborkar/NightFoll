@@ -78,6 +78,16 @@ enum WebAccess {
         return AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
     }
 
+    /// A Chromium browser exposes its pages (and its own WebUI windows, such as the profile
+    /// chooser) only after `AXEnhancedUserInterface`; `AXManualAccessibility` is an Electron
+    /// switch that browsers ignore. A tree with no web area is the sign that nothing inside the
+    /// page was read. Pure so it can be tested without a browser.
+    static func pageMissing(bundleID: String, tree: String) -> Bool {
+        chromiumBundleIDs.contains(bundleID) && !tree.split(separator: "\n").contains { line in
+            line.drop(while: { $0 == " " }).split(separator: " ").dropFirst().first == "WebArea"
+        }
+    }
+
     /// Fallback for other toolkits whose tree stayed nearly empty (Firefox): the older switch.
     static func enhanced(_ pid: pid_t) {
         let el = AXUIElementCreateApplication(pid)
@@ -177,10 +187,15 @@ public enum AttentionTools {
                 } ?? (run.processIdentifier == front?.processIdentifier ? AX.focusedWindow(of: info.pid) : nil)
                 guard let win = ax else { continue }
                 var built = UITree.build(root: win, maxDepth: maxDepth, maxNodes: maxNodes)
-                if built.count < 8, !WebAccess.isChromiumFamily(run) {
+                let pageless = WebAccess.pageMissing(bundleID: run.bundleIdentifier ?? "", tree: built.text)
+                if pageless ? UITree.requestedManual.insert(info.pid).inserted : (built.count < 8 && !WebAccess.isChromiumFamily(run)) {
                     WebAccess.enhanced(info.pid)
-                    usleep(200_000)
-                    built = UITree.build(root: win, maxDepth: maxDepth, maxNodes: maxNodes)
+                    // A page's tree is built after the ask, and not at once: wait for it briefly.
+                    for _ in 0..<5 {
+                        usleep(200_000)
+                        built = UITree.build(root: win, maxDepth: maxDepth, maxNodes: maxNodes)
+                        if !WebAccess.pageMissing(bundleID: run.bundleIdentifier ?? "", tree: built.text) { break }
+                    }
                 }
                 if let u = WebAccess.pageURL(win) { urls[Int(info.id)] = u }
                 trees.append(.object([

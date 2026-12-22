@@ -155,6 +155,16 @@ impl AppIndex {
         out
     }
 
+    /// Whether `spoken` names an app that is on this machine: an installed or running name, or
+    /// an alias of one ("chrome"). Never snapped to a look-alike.
+    pub fn is_installed(&self, spoken: &str) -> bool {
+        self.resolve(spoken, false).is_some()
+            && self
+                .names_for(strip_browser_word(spoken).unwrap_or(spoken))
+                .iter()
+                .any(|n| self.installed.contains_key(&squash(&key(n))))
+    }
+
     /// Resolve a spoken app name. `snap` allows near-miss snapping.
     pub fn resolve(&self, spoken: &str, snap: bool) -> Option<AppHit> {
         let spoken = spoken.trim();

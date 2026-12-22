@@ -132,6 +132,21 @@ fn within_one_edit(a: &[u8], b: &[u8]) -> bool {
     short[i..] == long[i + 1..]
 }
 
+/// Whether `host` (with or without `www.`) is a domain in the vendored site tables.
+pub fn known_domain(host: &str) -> bool {
+    static DOMAINS: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
+    let set = DOMAINS.get_or_init(|| {
+        let idx = index();
+        idx.brands
+            .values()
+            .copied()
+            .chain(idx.by_label.values().map(|e| e.domain))
+            .collect()
+    });
+    let h = host.to_ascii_lowercase();
+    set.contains(h.trim_start_matches("www."))
+}
+
 /// Look `spoken` up. `fuzzy` allows the one-edit tier.
 pub fn lookup(spoken: &str, fuzzy: bool) -> Option<SiteHit> {
     let idx = index();

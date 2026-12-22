@@ -7,7 +7,7 @@
 
 use nf_core_types::ToolCall;
 use nf_fastpath::{browser_of_app, browsers_named};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// Tools whose `browser` argument picks the browser they act on. Without it the executor takes
 /// the frontmost browser, which is how "close Safari's Instagram tab" closed a Comet tab.
@@ -212,5 +212,69 @@ mod tests {
             fill_browser("open reddit in the default browser", &mut g),
             0
         );
+    }
+}
+
+/// "Close the Wi-Fi you opened" while a menu or panel of ours is open: the planner reads it as
+/// switching the thing off, which was not asked. Closing what is open is the Escape key.
+/// `recent` are the summaries of the last actions.
+pub(super) fn close_the_menu(request: &str, calls: &mut Vec<ToolCall>, recent: &[String]) -> bool {
+    let words: Vec<String> = request
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_string)
+        .collect();
+    let says = |w: &str| words.iter().any(|x| x == w);
+    let closes = says("close") || says("dismiss") || says("hide");
+    let switches = says("off") || says("disable") || says("disconnect");
+    let only_off = !calls.is_empty()
+        && calls.iter().all(|c| {
+            matches!(c.name.as_str(), "system_toggle" | "control_center")
+                && c.arguments.get("enabled").and_then(Value::as_bool) == Some(false)
+        });
+    let open = recent.iter().any(|s| {
+        s.contains("AXMenuBarItem")
+            || s.contains("in the menu bar")
+            || s.starts_with("Opened Control Center")
+    }) || says("open")
+        || says("opened");
+    if !(closes && !switches && only_off && open) {
+        return false;
+    }
+    *calls = vec![ToolCall::new("ui_key", json!({"chord": "escape"}))];
+    true
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+
+    fn off() -> Vec<ToolCall> {
+        vec![ToolCall::new(
+            "system_toggle",
+            json!({"feature": "bluetooth", "enabled": false}),
+        )]
+    }
+
+    #[test]
+    fn close_after_opening_a_menu_means_the_menu() {
+        let opened = vec!["Clicked at 1191,15 (AXMenuBarItem).".to_string()];
+        for r in [
+            "close Bluetooth",
+            "please close the one you have opened right now",
+        ] {
+            let mut c = off();
+            assert!(close_the_menu(r, &mut c, &opened), "{r}");
+            assert_eq!(c[0].name, "ui_key", "{r}");
+        }
+        for (r, last) in [
+            ("turn Bluetooth off", &opened),
+            ("close Bluetooth and switch it off", &opened),
+            ("close Bluetooth", &vec!["Opened Safari.".to_string()]),
+        ] {
+            let mut c = off();
+            assert!(!close_the_menu(r, &mut c, last), "{r}");
+            assert_eq!(c[0].name, "system_toggle");
+        }
     }
 }

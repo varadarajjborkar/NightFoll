@@ -705,6 +705,18 @@ impl Corrector {
                     if fp.words == sp.words {
                         continue;
                     }
+                    // One ordinary word that makes sense ("cancel") is not traded for another
+                    // ordinary word that only sounds close ("channel"). The short list of
+                    // known sound-alikes keeps its own penalty path.
+                    if len == 1
+                        && fp.words.len() == 1
+                        && !common
+                        && is_common_word(&words[0])
+                        && is_common_word(&fp.words[0])
+                        && sound_key(&words[0]) != sound_key(&fp.words[0])
+                    {
+                        continue;
+                    }
                     let plain = if plain_ok { match_score(&sp, fp) } else { None };
                     // By sound alone only for two or more spoken words against a name that is not
                     // an ordinary English word ("my jet" for MeJet, never "meant on" for Month).

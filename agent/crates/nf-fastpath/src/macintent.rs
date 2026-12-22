@@ -80,6 +80,8 @@ pub enum PaneRole {
     List,
     /// The content: the conversation, the messages, the main pane, the right pane.
     Main,
+    /// Where the last scroll went: "scroll up at the same point".
+    Same,
 }
 
 /// A scroll aimed at a named pane.
@@ -102,7 +104,7 @@ pub fn parse_pane_scroll(text: &str) -> Option<PaneScroll> {
     let t = normalize(text).to_lowercase();
     let r = re(
         &PANE,
-        r"\b(?:scroll|move|swipe|go)(?: it)?(?: (?P<d1>up|down))?(?: (?:in|on|through|within|inside|of))?(?: the| my| this| that)? (?P<w>chat list|chats list|list of chats|chat lists|chats|chat|contacts?|contact list|names?|name list|sidebar|side bar|side panel|left pane|left panel|left side|left list|conversations?|messages?|message list|thread|main pane|main panel|main area|content|right pane|right panel|right side|list|channels|channel list|inbox|mailboxes|folders|files|results|playlists|songs|tracks|emails|notes list)(?: pane| panel| section| area)?(?: (?P<d2>up|down))?\b",
+        r"\b(?:scroll|move|swipe|go)(?: it)?(?: (?P<d1>up|down))?(?: (?:in|on|through|within|inside|of|the|my|this|that))* (?P<w>chat list|chats list|list of chats|chat lists|chats|chat|contacts?|contact list|names?|name list|sidebar|side bar|side panel|left pane|left panel|left side|left list|conversations?|messages?|message list|thread|main pane|main panel|main area|content|right pane|right panel|right side|list|channels|channel list|inbox|mailboxes|folders|files|results|playlists|songs|tracks|emails|notes list)(?: pane| panel| section| area)?(?: (?P<d2>up|down))?\b",
     );
     let neg = re(&NEG, r"\b(?:not|dont|do not|never|stop|nor)\b[a-z ]{0,30}$");
     let mut found = None;
@@ -133,7 +135,18 @@ pub fn parse_pane_scroll(text: &str) -> Option<PaneScroll> {
         };
         found = Some(PaneScroll { dir, pane });
     }
-    found
+    static SAME: OnceLock<Regex> = OnceLock::new();
+    let same = re(
+        &SAME,
+        r"\b(?:scroll|move|swipe|go)(?: it)? (?P<d>up|down)\b[a-z ]{0,40}\bsame (?:point|place|spot|one|area|list|panel|pane|side|thing)\b",
+    );
+    found.or_else(|| {
+        let c = same.captures(&t)?;
+        Some(PaneScroll {
+            dir: if &c["d"] == "up" { -1 } else { 1 },
+            pane: PaneRole::Same,
+        })
+    })
 }
 
 /// A request to make the video in view fill the screen, or to leave that.
@@ -451,6 +464,9 @@ mod tests {
         );
         assert_eq!(p("scroll the conversation"), Some((1, Main)));
         assert_eq!(p("scroll the channels"), Some((1, List)));
+        assert_eq!(p("scroll up in the in the contacts"), Some((-1, List)));
+        assert_eq!(p("scroll up right now at the same point"), Some((-1, Same)));
+        assert_eq!(p("now scroll down in that same place"), Some((1, Same)));
         assert_eq!(p("scroll up the inbox"), Some((-1, List)));
         assert_eq!(p("scroll the folders down"), Some((1, List)));
         // a negated one is still not a request

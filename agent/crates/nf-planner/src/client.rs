@@ -56,7 +56,7 @@ pub struct ChatResult {
     /// Retries that were needed (0 when the first attempt worked).
     pub retries: u32,
     /// Log probability of each generated token, when the client asked for them and the server
-    /// sent them (non-streaming replies only).
+    /// sent them (llama.cpp sends them in streamed chunks too).
     pub token_logprobs: Vec<(String, f64)>,
 }
 
@@ -115,6 +115,7 @@ pub struct ChatClient {
     max_tokens: u32,
     stream: bool,
     logprobs: bool,
+    schema: Option<Value>,
 }
 
 impl ChatClient {
@@ -151,6 +152,7 @@ impl ChatClient {
             max_tokens: cfg.max_tokens,
             stream: cfg.stream,
             logprobs: false,
+            schema: None,
         })
     }
 
@@ -159,6 +161,18 @@ impl ChatClient {
     pub fn with_logprobs(mut self) -> Self {
         self.logprobs = true;
         self
+    }
+
+    /// A copy of this client whose replies are JSON of `schema`, short and without sampling.
+    pub fn with_schema(&self, schema: Value) -> Self {
+        Self {
+            schema: Some(schema),
+            temperature: 0.0,
+            max_tokens: 200,
+            stream: false,
+            logprobs: false,
+            ..self.clone()
+        }
     }
 
     /// Build a client that only probes a host (for example the grounder in
@@ -200,7 +214,7 @@ impl ChatClient {
         if self.stream {
             body["stream_options"] = json!({"include_usage": true});
         }
-        if self.logprobs && !self.stream {
+        if self.logprobs {
             body["logprobs"] = json!(true);
         }
         body
@@ -319,7 +333,11 @@ impl ChatClient {
         limit: Duration,
     ) -> Result<ChatResult, PlannerError> {
         let started = std::time::Instant::now();
-        let body = self.build_request(messages, tools);
+        let mut body = self.build_request(messages, tools);
+        if let Some(s) = &self.schema {
+            body["response_format"] = json!({"type": "json_schema",
+                "json_schema": {"name": "reply", "schema": s, "strict": true}});
+        }
         let mut rb = self
             .http
             .post(self.url("chat/completions"))

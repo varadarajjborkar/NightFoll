@@ -104,7 +104,7 @@ enum AX {
 
     static func frame(_ el: AXUIElement) -> CGRect? {
         guard let p = point(el, kAXPositionAttribute), let s = size(el, kAXSizeAttribute) else { return nil }
-        return CGRect(origin: p, size: s)
+        return CGRect(origin: p, size: s).sane
     }
 
     @discardableResult
@@ -138,5 +138,13 @@ enum AX {
     static func pressButton(_ win: AXUIElement, _ attrName: String) -> Bool {
         guard let b = attr(win, attrName), CFGetTypeID(b) == AXUIElementGetTypeID() else { return false }
         return AXUIElementPerformAction(b as! AXUIElement, kAXPressAction as CFString) == .success
+    }
+}
+
+extension CGRect {
+    /// Nil for a frame no screen has. Some apps report infinite or huge sizes (seen in System
+    /// Settings, Appearance), and turning one into an Int kills the whole executor.
+    var sane: CGRect? {
+        [origin.x, origin.y, size.width, size.height].allSatisfy { $0.isFinite && abs($0) < 1_000_000 } ? self : nil
     }
 }

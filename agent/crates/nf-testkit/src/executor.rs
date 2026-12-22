@@ -89,6 +89,10 @@ pub struct MockState {
     /// Base64 of an image `screen_capture` serves instead of the configured one (same size and
     /// placement), so a test can change what the screen shows between two captures.
     pub screen_image: Option<String>,
+    /// Extra `data` fields merged into the successful outcome of a tool (tool name to an object),
+    /// for example `{"ui_click": {"click_took_effect": false}}`: what the real executor reports
+    /// from its read-back.
+    pub outcome_data: HashMap<String, Value>,
 }
 
 impl Default for MockState {
@@ -126,6 +130,7 @@ impl Default for MockState {
             perception: None,
             attention: None,
             screen_image: None,
+            outcome_data: HashMap::new(),
         }
     }
 }
@@ -549,6 +554,18 @@ impl MockExecutor {
         if self.cfg.dry_run {
             outcome.data.insert("dry_run".into(), json!(true));
         }
+        if outcome.ok && refusal.is_none() {
+            let extra = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .outcome_data
+                .get(&name)
+                .cloned();
+            if let Some(Value::Object(m)) = extra {
+                outcome.data.extend(m);
+            }
+        }
         if self.cfg.state_binding && refusal.is_none() {
             self.bind_after(&name, &mut outcome);
         }
@@ -631,6 +648,18 @@ impl MockExecutor {
     }
 
     fn bind_after(&self, name: &str, outcome: &mut ToolOutcome) {
+        if outcome.ok {
+            let extra = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .outcome_data
+                .get(name)
+                .cloned();
+            if let Some(Value::Object(m)) = extra {
+                outcome.data.extend(m);
+            }
+        }
         let mut b = self.binding.lock().unwrap_or_else(|e| e.into_inner());
         if matches!(name, "ui_tree" | "screen_capture") {
             if outcome.ok {

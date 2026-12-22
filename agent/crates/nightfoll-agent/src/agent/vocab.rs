@@ -91,8 +91,11 @@ impl Agent {
         {
             let mut rep = RequestReport::new("vocab".into(), String::new());
             self.px_poll(&cancel, None).await;
-            // `None`: an older read stands while the stream is quiet, a changed screen is read.
-            let _ = self.px_elements(&cancel, &mut rep, None).await;
+            // Names only, nothing is clicked from this: a quiet screen is not walked again,
+            // whatever requests are allowed to reuse.
+            if !self.elements_current(std::time::Duration::MAX) {
+                let _ = self.px_elements(&cancel, &mut rep, None).await;
+            }
         }
     }
 }

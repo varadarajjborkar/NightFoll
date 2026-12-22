@@ -12,6 +12,7 @@ use nf_attention::{
     Attention, Fast, Inputs, OpenPlan, Snapshot, Social, SocialStep, Verify, WindowView,
 };
 use serde_json::Value;
+use std::sync::atomic::Ordering;
 
 #[derive(Default)]
 struct AttInner {
@@ -66,13 +67,37 @@ fn same_name(a: &str, b: &str) -> bool {
     !a.is_empty() && n(a) == n(b)
 }
 
+/// Whether the request names the terminal or console the agent runs in.
+fn names_the_host(request: &str, hosts: &[String]) -> bool {
+    let hosts: Vec<String> = hosts.iter().map(|h| h.to_lowercase()).collect();
+    request
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| matches!(w, "terminal" | "console" | "shell") || hosts.iter().any(|h| h == w))
+}
+
 impl Agent {
     /// Whether the attention routes are on and the executor can serve them.
     pub(super) fn att_on(&self) -> bool {
         self.cfg.attention.enabled && self.att.offered
     }
 
+    /// The terminal the agent runs in prints the user's words, so it is not looked at unless a
+    /// request names it.
+    pub(super) async fn look_at_host(&self, request: &str) {
+        let named = names_the_host(request, &self.host_list_all());
+        self.host_named.store(named, Ordering::Relaxed);
+        self.mcp.notify_host(named).await;
+    }
+
     fn host_list(&self) -> Vec<String> {
+        if self.host_named.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        self.host_list_all()
+    }
+
+    fn host_list_all(&self) -> Vec<String> {
         self.host_apps
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -90,10 +115,17 @@ impl Agent {
         if !self.att_on() {
             return None;
         }
+        if self.px.has_stream() {
+            self.px_poll(cancel, None).await;
+        }
         let held = {
+            let now_epoch = self.px.epoch();
             let g = self.att.lock();
             match g.at {
-                Some(t) if reuse.is_some_and(|max| t.elapsed() <= max) => {
+                Some(t)
+                    if reuse.is_some_and(|max| t.elapsed() <= max)
+                        && (!self.px.has_stream() || g.epoch == now_epoch) =>
+                {
                     return Some(g.att.clone())
                 }
                 Some(_) => true,
@@ -176,8 +208,33 @@ impl Agent {
         reuse: Option<Duration>,
     ) -> Option<Vec<nf_screen::Element>> {
         let att = self.att_read(cancel, Some(rep), reuse).await?;
-        let els = att.attended()?.elements.clone();
-        (!els.is_empty()).then_some(els)
+        let w = att.attended()?;
+        let els = Attention::elements_in(w);
+        if !els.is_empty() {
+            return Some(els);
+        }
+        // The window in front could not be read. `ui_tree` reads the focused window of the app
+        // in front, so it may stand in only when that is this window's app; anything else would
+        // be the tree of a window behind it, and then the screenshot is all there is.
+        (!nf_attention::same_app_name(&w.app, att.front_app())).then(Vec::new)
+    }
+
+    /// The app and title of the attended window as last read.
+    pub(super) fn att_window(&self) -> Option<(String, String)> {
+        let g = self.att.lock();
+        g.att.attended().map(|w| (w.app.clone(), w.title.clone()))
+    }
+
+    /// The windows of the last read, and the app in front.
+    pub(super) fn att_window_list(&self) -> Option<(Vec<nf_attention::WindowView>, String)> {
+        let g = self.att.lock();
+        let w = g.att.windows();
+        (!w.is_empty()).then(|| (w.to_vec(), g.att.front_app().to_string()))
+    }
+
+    /// The bounds of the attended window as last read.
+    pub(super) fn att_bounds(&self) -> Option<nf_attention::Rect> {
+        self.att.lock().att.attended().map(|w| w.bounds)
     }
 
     /// The elements of the attended window as last read (no executor call).
@@ -233,6 +290,9 @@ impl Agent {
         rep: &mut RequestReport,
     ) -> AttnOpen {
         if !self.att_on() {
+            return AttnOpen::Continue;
+        }
+        if self.opens_app_in_front(&tr.text, cancel).await {
             return AttnOpen::Continue;
         }
         let Some(ask) = parse_ask(&tr.text) else {
@@ -513,5 +573,29 @@ mod tests {
         assert!(same_name("VS Code", "vscode"));
         assert!(!same_name("", ""));
         assert!(!same_name("Chrome", "Safari"));
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::names_the_host;
+
+    #[test]
+    fn only_a_request_that_names_the_terminal_looks_at_it() {
+        let hosts = vec!["iTerm2".to_string()];
+        for r in [
+            "click on the Terminal",
+            "scroll the console down",
+            "minimize iTerm2",
+        ] {
+            assert!(names_the_host(r, &hosts), "{r}");
+        }
+        for r in [
+            "click on the Apple logo",
+            "open the chat",
+            "search for thermals",
+        ] {
+            assert!(!names_the_host(r, &hosts), "{r}");
+        }
     }
 }

@@ -69,6 +69,96 @@ pub fn panes_of(els: &[Element]) -> Vec<Pane<'_>> {
     keep
 }
 
+/// Where to scroll when the request names a side of the window ("on the right", "the left
+/// panel"): the middle of the outermost pane on that side, or of that third of the window when
+/// the tree shows no panes there.
+pub fn side_point(request: &str, els: &[Element]) -> Option<(i64, i64)> {
+    let w: Vec<String> = request
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    // "scroll left" is a direction; "on the left", "the right panel" are places
+    let named = |side: &str| {
+        w.iter().enumerate().any(|(i, x)| {
+            let before = i.checked_sub(1).map(|j| w[j].as_str());
+            let after = w.get(i + 1).map(String::as_str);
+            x == side
+                && (matches!(before, Some("the" | "on" | "your" | "my"))
+                    || matches!(after, Some("side" | "panel" | "pane" | "half" | "part")))
+        })
+    };
+    // the last side said wins ("on the left, no, on the right")
+    let at = |side: &str| w.iter().rposition(|x| x == side);
+    let right = match (named("left"), named("right")) {
+        (false, false) => return None,
+        (true, false) => false,
+        (false, true) => true,
+        (true, true) => at("right") > at("left"),
+    };
+    let win = els
+        .iter()
+        .filter(|e| e.role == "Window")
+        .filter_map(|e| e.frame)
+        .max_by_key(|f| area(*f))?;
+    let mid = win.0 + win.2 / 2;
+    let centre = |f: Frame| (f.0 + f.2 / 2, f.1 + f.3 / 2);
+    let pane = panes_of(els).into_iter().map(|p| centre(p.1)).filter(|c| {
+        if right {
+            c.0 > mid
+        } else {
+            c.0 < mid
+        }
+    });
+    let found = if right {
+        pane.max_by_key(|c| c.0)
+    } else {
+        pane.min_by_key(|c| c.0)
+    };
+    let sixth = win.2 / 6;
+    Some(found.unwrap_or((
+        if right {
+            win.0 + win.2 - sixth
+        } else {
+            win.0 + sixth
+        },
+        win.1 + win.3 / 2,
+    )))
+}
+
+/// The centre of the one pane whose title the request says, by sound if not by letter ("scroll up
+/// for the cloud code session" is the pane titled "Claude Code"). `None` when no pane or more
+/// than one answers.
+pub fn named_pane(request: &str, els: &[Element]) -> Option<(i64, i64)> {
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let said = words(request);
+    let close = |want: &str, got: &str| {
+        let allowed = match want.len() {
+            0..=3 => 0,
+            4 => 1,
+            _ => 2,
+        };
+        nf_fuzzy::levenshtein(want, got) <= allowed
+    };
+    let mut hits = panes_of(els).into_iter().filter(|(e, _)| {
+        let title = words(&e.label);
+        // One short word ("Web", "All") is too weak to be a title somebody named.
+        title.iter().map(String::len).sum::<usize>() >= 4
+            && title.iter().all(|t| said.iter().any(|w| close(t, w)))
+    });
+    let (_, f) = hits.next()?;
+    hits.next()
+        .is_none()
+        .then_some((f.0 + f.2 / 2, f.1 + f.3 / 2))
+}
+
 /// The centre of the pane at `place`, when the window has one.
 pub fn pick_pane(els: &[Element], place: Place) -> Option<(i64, i64)> {
     let panes = panes_of(els);
@@ -102,6 +192,50 @@ mod tests {
 
     fn at(tree: &str, place: Place) -> Option<(i64, i64)> {
         pick_pane(&parse_tree(tree), place)
+    }
+
+    #[test]
+    fn a_pane_is_found_by_its_title_as_heard() {
+        let els = parse_tree(
+            "e1 Window \"Code\" @0,0,1200,800\ne2 ScrollArea \"Explorer\" @0,50,200,700\ne3 ScrollArea \"Editor\" @200,50,500,700\ne4 ScrollArea \"Claude Code\" @700,50,500,700",
+        );
+        for r in [
+            "scroll up for Claude Code",
+            "could you scroll up for the cloud code session which is running here",
+        ] {
+            assert_eq!(named_pane(r, &els), Some((950, 400)), "{r}");
+        }
+        assert_eq!(
+            named_pane("scroll the explorer down", &els),
+            Some((100, 400))
+        );
+        assert_eq!(named_pane("scroll down", &els), None);
+        assert_eq!(named_pane("scroll the code down", &els), None);
+    }
+
+    #[test]
+    fn a_named_side_is_where_the_scroll_goes() {
+        let els = parse_tree(
+            "e1 Window \"Editor\" @0,0,1200,800\ne2 ScrollArea \"\" @0,50,200,700\ne3 ScrollArea \"\" @800,50,400,700",
+        );
+        for r in [
+            "scroll up, it is on the right",
+            "scroll the right panel up",
+            "not on the left, on the right",
+        ] {
+            assert_eq!(side_point(r, &els), Some((1000, 400)), "{r}");
+        }
+        assert_eq!(
+            side_point("scroll down on the left side", &els),
+            Some((100, 400))
+        );
+        assert_eq!(side_point("scroll left", &els), None);
+        assert_eq!(side_point("scroll down right now", &els), None);
+        let bare = parse_tree("e1 Window \"Editor\" @0,0,1200,800");
+        assert_eq!(
+            side_point("scroll up on the right", &bare),
+            Some((1000, 400))
+        );
     }
 
     // A chat app: the chat list on the left, the conversation on the right.

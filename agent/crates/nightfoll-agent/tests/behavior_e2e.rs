@@ -668,3 +668,33 @@ async fn a_send_button_is_not_clicked_without_a_send_word() {
         assert_eq!(sent > 0, asked, "{said}: {:?} {}", acts(&m), r.render());
     }
 }
+
+#[tokio::test]
+async fn a_planned_action_is_vetoed_when_nothing_was_asked() {
+    for (said, asks, acted) in [
+        ("you never get the simple ones right", false, false),
+        ("honestly that list is in a strange order", false, false),
+        ("the second one would be nice", true, true),
+        // A plain request is not put to the veto, whatever the model would say.
+        ("could you please click the second one", false, true),
+    ] {
+        let model = MockOpenAi::start().await;
+        model.set_fallback(move |body| {
+            if body.get("response_format").is_some() {
+                MockReply::Text(json!({"words": "", "asks": asks}).to_string())
+            } else {
+                MockReply::ToolCalls(vec![("ui_click".into(), json!({"ref": "e7"}))])
+            }
+        });
+        let m = MockExecutor::from_state(state("WhatsApp", CHATS));
+        let mut a = agent_with(m.clone(), Some(&model)).await;
+        a.set_ask_gate(true);
+        let r = say(&a, said).await;
+        let vetoed = r.rules.iter().any(|x| x == "evidence.nothing_asked");
+        if acted {
+            assert!(!vetoed, "{said}: {}", r.render());
+        } else {
+            assert!(acts(&m).is_empty(), "{said}: {}", r.render());
+        }
+    }
+}

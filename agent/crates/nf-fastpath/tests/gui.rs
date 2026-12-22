@@ -239,3 +239,23 @@ fn a_reason_after_a_window_move_does_not_hide_the_command() {
     assert_eq!(calls[0].1["windows"][0]["app"], "terminal");
     assert_eq!(calls[0].1["position"], "right");
 }
+
+#[test]
+fn a_menu_bar_thing_is_named_with_where_it_is() {
+    for t in [
+        "on the Apple logo",
+        "click on the Apple logo at the top left",
+        "could you please click on the Apple logo which is on the screen at the top right",
+        "I mean could you please click on on the Apple logo at the top left",
+        "press the apple icon in the top left corner",
+    ] {
+        is(t, "menu_select", json!({"path": ["Apple"]}));
+    }
+    for (t, item) in [
+        ("could you please select Wi-Fi at the top right", "wifi"),
+        ("click on the battery in the top right corner", "battery"),
+        ("tap on bluetooth at the top", "bluetooth"),
+    ] {
+        is(t, "menubar_click", json!({"item": item}));
+    }
+}

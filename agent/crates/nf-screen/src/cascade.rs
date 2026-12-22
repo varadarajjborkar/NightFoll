@@ -618,32 +618,22 @@ pub fn ask(ev: &Evidence<'_>) -> Ask {
         if choices.len() >= 3 {
             break;
         }
-        let at = position(*p, region);
-        match nearest(ev.els, *p, r) {
-            Some(e) => {
-                let c = centre(e).unwrap_or(*p);
-                let at = position(c, region);
-                let spoken = if at.is_empty() {
-                    name_of(e)
-                } else {
-                    format!("{} {at}", name_of(e))
-                };
-                push_choice(
-                    &mut choices,
-                    spoken,
-                    e.lead().to_string(),
-                    Some(e.r#ref.clone()),
-                    c,
-                );
-            }
-            None => {
-                let spoken = if at.is_empty() {
-                    "the spot I found".to_string()
-                } else {
-                    format!("the spot I found {at}")
-                };
-                push_choice(&mut choices, spoken, String::new(), None, *p);
-            }
+        // a place with no element is nothing a person can answer about
+        if let Some(e) = nearest(ev.els, *p, r) {
+            let c = centre(e).unwrap_or(*p);
+            let at = position(c, region);
+            let spoken = if at.is_empty() {
+                name_of(e)
+            } else {
+                format!("{} {at}", name_of(e))
+            };
+            push_choice(
+                &mut choices,
+                spoken,
+                e.lead().to_string(),
+                Some(e.r#ref.clone()),
+                c,
+            );
         }
     }
     // two things named alike are told apart by their order on the screen
@@ -660,7 +650,9 @@ pub fn ask(ev: &Evidence<'_>) -> Ask {
     }
     let d = ev.desc;
     let question = match said.as_slice() {
-        [] => format!("I could not tell which one \"{d}\" is. Is it near the top, the middle or the bottom of the window?"),
+        [] => {
+            format!("I could not tell which one \"{d}\" is. Can you say its name, or where it is?")
+        }
         [a] => format!("Do you mean {a} for \"{d}\"?"),
         [a, b] => format!("For \"{d}\", do you mean {a} or {b}?"),
         [a, b, c, ..] => format!("For \"{d}\", do you mean {a}, {b} or {c}?"),
@@ -839,13 +831,13 @@ mod tests {
             &[(100.0, 100.0), (900.0, 700.0)],
             &[],
         ));
-        assert_eq!(a.choices.len(), 2);
-        assert!(a.question.contains("the spot I found at the top left"));
-        assert!(a.question.contains("at the bottom right"));
+        assert!(a.choices.is_empty());
+        assert!(a.question.contains("could not tell which one"));
+        assert!(!a.question.contains("spot"));
         // nothing at all: still a choice of regions, not an open "where?"
         let a = ask(&ev("it", &[], &[], &[]));
         assert!(a.choices.is_empty());
-        assert!(a.question.contains("top, the middle or the bottom"));
+        assert!(a.question.contains("name, or where it is"));
     }
 
     #[test]

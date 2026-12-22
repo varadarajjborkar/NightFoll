@@ -74,7 +74,7 @@ enum UITree {
             ph = s(11) ?? ""
         }
         let label = !title.isEmpty ? title : (!desc.isEmpty ? desc : ph)
-        let frame = (pos != nil && size != nil) ? CGRect(origin: pos!, size: size!) : nil
+        let frame = (pos != nil && size != nil) ? CGRect(origin: pos!, size: size!).sane : nil
         return Node(role: role, label: label, value: value, frame: frame, enabled: enabled, focused: focused, selected: selected, children: children)
     }
 
@@ -178,13 +178,19 @@ extension ToolRegistry {
             ElementStore.shared.reset()
             var built = UITree.build(root: win, maxDepth: maxDepth, maxNodes: maxNodes)
             // Other toolkits (Firefox) answer to the older switch when the tree stayed nearly empty.
-            if built.count < 8, UITree.requestedManual.insert(front.processIdentifier).inserted {
+            if built.count < 8 || WebAccess.pageMissing(bundleID: front.bundleIdentifier ?? "", tree: built.text),
+               UITree.requestedManual.insert(front.processIdentifier).inserted {
                 WebAccess.enhanced(front.processIdentifier)
                 let appEl = AXUIElementCreateApplication(front.processIdentifier)
                 _ = AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-                usleep(250_000)
-                ElementStore.shared.reset()
-                built = UITree.build(root: AX.focusedWindow(of: front.processIdentifier) ?? win, maxDepth: maxDepth, maxNodes: maxNodes)
+                // The page's tree is built after the ask, and not at once: the first read of a
+                // Chrome page held only the browser's own bars, so wait for the page briefly.
+                for _ in 0..<14 {
+                    usleep(250_000)
+                    ElementStore.shared.reset()
+                    built = UITree.build(root: AX.focusedWindow(of: front.processIdentifier) ?? win, maxDepth: maxDepth, maxNodes: maxNodes)
+                    if !WebAccess.pageMissing(bundleID: front.bundleIdentifier ?? "", tree: built.text) { break }
+                }
             }
             let appName = front.localizedName ?? "?"
             let title = AX.string(win, kAXTitleAttribute) ?? ""
@@ -222,6 +228,13 @@ extension ToolRegistry {
                     throw ToolFailure(.notFound, "unknown element ref '\(ref)'; call ui_tree again, refs expire on each ui_tree")
                 }
                 let frame = AX.frame(el)
+                var owner: pid_t = 0
+                if let f = frame, AXUIElementGetPid(el, &owner) == .success, owner != HostWindows.shared.hidden() {
+                    try await HostWindows.shared.uncover(CGPoint(x: f.midX, y: f.midY))
+                }
+                if let f = frame, let cover = CoverCheck.coveringApp(el, at: CGPoint(x: f.midX, y: f.midY)) {
+                    throw ToolFailure(.failed, "element \(ref) is covered by a window of \(cover); look at the screen again")
+                }
                 if plain, button == "left", count == 1 {
                     var names: CFArray?
                     AXUIElementCopyActionNames(el, &names)
@@ -238,7 +251,19 @@ extension ToolRegistry {
                         return ToolOutput("Opened the context menu of \(ref).", ["ref": .string(ref), "route": .string("AXShowMenu"), "input_route": .string(InputRoute.ax.rawValue)])
                     }
                 }
-                guard let f = frame, f.width > 0 else { throw ToolFailure(.failed, "element \(ref) is not on screen") }
+                guard var f = frame, f.width > 0 else { throw ToolFailure(.failed, "element \(ref) is not on screen") }
+                // The pointer lands on whatever is on top: under the Dock or another app it is
+                // pressed through accessibility or scrolled clear, and never clicked there.
+                if let cover = CoverCheck.blocking(el, at: CGPoint(x: f.midX, y: f.midY)) {
+                    if plain, button == "left", count == 1, refAX, let route = CoverCheck.pressBehind(el) {
+                        return ToolOutput("Clicked \(ref).", ["ref": .string(ref), "route": .string(route), "input_route": .string(InputRoute.ax.rawValue),
+                                                            "covered_by": .string(cover)])
+                    }
+                    guard let moved = try await CoverCheck.scrollClear(el) else {
+                        throw ToolFailure(.failed, "it is under \(cover), so I did not click it")
+                    }
+                    f = moved
+                }
                 let p = CGPoint(x: f.midX, y: f.midY)
                 let (report, check) = try await ActionVerify.click(at: p, button: button, count: count, flags: flags, holdMs: holdMs)
                 var data: [String: Value] = ["ref": .string(ref), "route": .string("cgevent"), "x": .int(Int(p.x)), "y": .int(Int(p.y))]
@@ -252,6 +277,13 @@ extension ToolRegistry {
             // Near-miss snap onto an actionable control within 4 points (NIGHTFOLL_SNAP_PX=0 turns it off).
             let snap = AXSnap.snap(target)
             let at = snap.point
+            try await HostWindows.shared.uncover(at)
+            // A point read off a picture of one window is that window's: the Dock or another app
+            // over it at that place is not what was pointed at.
+            if let shot = ScreenGrab.lastWindow, shot.region.contains(at),
+               let cover = CoverCheck.blocker(hit: CoverCheck.owner(at: at), target: shot.pid) {
+                throw ToolFailure(.failed, "that place is under \(cover), so I did not click it")
+            }
             var data: [String: Value] = ["x": .int(Int(at.x)), "y": .int(Int(at.y))]
             data.merge(snap.data(from: target)) { _, new in new }
             // A pressable control under the point answers to AXPress: no pointer event at all.
@@ -320,9 +352,10 @@ extension ToolRegistry {
                 usleep(40_000)
             }
             try SecureField.guardTyping(element: nil, allowed: args.allowSecure)
-            let changed = try await ActionVerify.type { try Keyboard.type(text) }
+            let check = try await ActionVerify.typeChecked(intended: text) { try Keyboard.type(text) }
             var data: [String: Value] = ["characters": .int(text.count)]
-            if let changed { data["value_changed"] = .bool(changed) }
+            if let changed = check.changed { data["value_changed"] = .bool(changed) }
+            if let holds = check.holds { data["value_holds_text"] = .bool(holds) }
             return ToolOutput("Typed \(text.count) characters.", data)
         }
 
@@ -383,12 +416,23 @@ extension ToolRegistry {
 }
 
 enum ScreenGrab {
+    /// The window the latest picture was of and where it is; nil after a picture of the screen.
+    nonisolated(unsafe) static var lastWindow: (pid: pid_t, region: CGRect)?
+
     struct Shot { var jpeg: Data; var pixelWidth: Int; var pixelHeight: Int; var region: CGRect; var scale: Double; var kind: String; var app: String }
 
     static func capture(window: Bool, maxSide: Int) async throws -> Shot {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let frontPID = AppResolver.frontmost()?.processIdentifier
-        let frontName = AppResolver.frontmost()?.localizedName ?? ""
+        var front = AppResolver.frontmost()
+        // A window capture of the app in front never means the hidden terminal: the next one.
+        if let host = HostWindows.shared.hidden(), front?.processIdentifier == host,
+           let next = WindowKit.list(onScreenOnly: true).first(where: {
+               $0.pid != host && NSRunningApplication(processIdentifier: $0.pid)?.activationPolicy == .regular
+           }) {
+            front = NSRunningApplication(processIdentifier: next.pid)
+        }
+        let frontPID = front?.processIdentifier
+        let frontName = front?.localizedName ?? ""
         var filter: SCContentFilter
         var region: CGRect
         var kind = "screen"
@@ -424,6 +468,7 @@ enum ScreenGrab {
         }
         CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { throw ToolFailure(.failed, "cannot encode the image") }
+        lastWindow = kind == "window" ? frontPID.map { ($0, region) } : nil
         return Shot(jpeg: data as Data, pixelWidth: image.width, pixelHeight: image.height, region: region, scale: scale, kind: kind, app: frontName)
     }
 }

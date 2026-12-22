@@ -323,7 +323,7 @@ async fn planner_outage_is_a_clean_error_and_fast_path_still_works() {
     .await;
     let r = say(&a, "find the invoice from last month").await;
     assert_eq!(r.route, Route::Error);
-    assert!(r.message.contains("planner"));
+    assert!(r.message.contains("cannot reach my model"), "{}", r.message);
     assert!(say(&a, "mute").await.succeeded());
 }
 
@@ -972,4 +972,88 @@ async fn a_window_on_another_display_is_captured_as_a_window_and_clicked() {
     let clicks = mock.state().gestures.clone();
     assert_eq!(clicks.len(), 1, "{clicks:?}");
     assert!(clicks[0].contains("3500,350"), "{clicks:?}");
+}
+
+/// An address nothing listens on, until a test starts a server there.
+fn free_address() -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    l.local_addr().expect("address").to_string()
+}
+
+#[tokio::test]
+async fn an_unreachable_model_is_said_plainly_and_a_remark_stays_silent() {
+    let url = format!("http://{}/v1", free_address());
+    let a = agent_with(MockExecutor::new(), Some(url), Answer::Yes).await;
+    let asked = say(&a, "Could you please tidy my windows?").await;
+    assert_eq!(asked.route, Route::Error);
+    let heard = asked.reply.unwrap_or_default();
+    assert!(heard.contains("cannot reach my model"), "{heard}");
+    assert!(asked.calls.is_empty());
+    let remark = say(&a, "That was really slow today.").await;
+    let heard = remark.reply.unwrap_or_default();
+    assert!(!heard.contains("model"), "{heard}");
+}
+
+#[tokio::test]
+async fn a_request_is_tried_again_when_the_model_comes_back() {
+    let address = free_address();
+    let url = format!("http://{address}/v1");
+    let a = agent_with(MockExecutor::new(), Some(url), Answer::Yes).await;
+    let back = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let model = MockOpenAi::start_at(&address).await;
+        model.push(MockReply::Text("Which windows do you mean?".into()));
+        model
+    });
+    let r = say(&a, "Could you please tidy my windows?").await;
+    let _model = back.await.expect("server task");
+    assert_ne!(r.route, Route::Error, "{}", r.render());
+    assert_eq!(r.reply.as_deref(), Some("Which windows do you mean?"));
+}
+
+// The calls are counted, not only the end state: a tab too many is a loss even when the tabs
+// left happen to look right.
+#[tokio::test]
+async fn a_counted_close_sends_no_more_closes_than_were_asked_for() {
+    for (said, closes) in [
+        ("close the last two Weather tabs", 2),
+        ("could you close both Weather tabs", 2),
+        ("close the Recipes tab", 1),
+    ] {
+        let mock = MockExecutor::from_state(nf_testkit::MockState {
+            running: vec!["Safari".into()],
+            tabs: ["Weather", "Recipes", "Weather", "Weather", "Home"]
+                .map(String::from)
+                .to_vec(),
+            tab_urls: (0..5).map(|i| format!("https://example.com/{i}")).collect(),
+            ..nf_testkit::MockState::default()
+        });
+        let model = MockOpenAi::start().await;
+        // A model that keeps planning the same close.
+        let name = if said.contains("Recipes") {
+            "Recipes"
+        } else {
+            "Weather"
+        };
+        model.set_fallback(move |_| {
+            MockReply::ToolCalls(vec![
+                (
+                    "browser_tab_close".into(),
+                    json!({"browser": "Safari", "match": name}),
+                ),
+                (
+                    "browser_tab_close".into(),
+                    json!({"browser": "Safari", "match": name}),
+                ),
+            ])
+        });
+        let a = agent_with(mock.clone(), Some(model.base_url()), Answer::Yes).await;
+        let r = say(&a, said).await;
+        let sent = mock
+            .calls()
+            .iter()
+            .filter(|c| c.name == "browser_tab_close")
+            .count();
+        assert_eq!(sent, closes, "{said}: {}", r.render());
+    }
 }

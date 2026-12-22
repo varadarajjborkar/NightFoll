@@ -258,6 +258,7 @@ impl Agent {
             }
         }
         let (view, item) = geometry(&els);
+        let at = nf_screen::side_point(request, &els);
         let Some(p) = plan(request, view.unwrap_or(700), item) else {
             return;
         };
@@ -272,7 +273,12 @@ impl Agent {
             let signed = if dy < 0 { -p.px } else { p.px };
             let n = if single { p.repeats } else { 1 };
             for _ in 0..n {
-                out.push(ToolCall::new("ui_scroll", json!({ "dy": signed })));
+                let mut args = json!({ "dy": signed });
+                if let Some((x, y)) = at {
+                    args["x"] = json!(x);
+                    args["y"] = json!(y);
+                }
+                out.push(ToolCall::new("ui_scroll", args));
             }
         }
         rep.rules.push(format!(

@@ -1,18 +1,26 @@
+mod actionguard;
 mod appfix;
+mod asked;
 mod attention;
 mod board;
 mod caption;
 mod chain;
 mod chains;
+mod closetop;
 mod dictation;
 mod digest;
+mod evidence;
 mod followup;
 mod guard;
 mod history;
 mod license;
 mod macintents;
+mod named;
+mod owntabs;
 mod perception;
 mod phone;
+mod place;
+mod plain;
 mod pointer;
 mod pointrec;
 mod repair;
@@ -24,6 +32,7 @@ mod tabfix;
 mod task;
 mod tone;
 mod vocab;
+use actionguard::Pre;
 use attention::{AttState, AttnOpen};
 use caption::{CaptionConfirmer, Captions};
 use digest::DigestState;
@@ -72,6 +81,7 @@ use nf_telemetry::Trace;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -183,6 +193,21 @@ const DISFLUENCIES: &[&str] = &[
     "hmmm", "mmhmm", "mmhm", "mhmm",
 ];
 
+/// Pauses before a request is put to an unreachable model again.
+const MODEL_BACK_MS: [u64; 3] = [1000, 2000, 4000];
+
+/// What the user hears when the model stayed away.
+const MODEL_UNREACHABLE: &str =
+    "I cannot reach my model right now, so I have not done that. Please check the connection and \
+     say it again.";
+
+fn unreachable_model(e: &nf_planner::PlannerError) -> bool {
+    matches!(
+        e,
+        nf_planner::PlannerError::Connect { .. } | nf_planner::PlannerError::ConnectTimeout { .. }
+    )
+}
+
 /// A person's name as the screen shows it: one to four words, each starting with a capital.
 fn looks_like_name(s: &str) -> bool {
     let w: Vec<&str> = s.split_whitespace().collect();
@@ -260,6 +285,14 @@ pub struct Agent {
     drafts: Drafts,
     board: board::BoardState,
     host_apps: Mutex<Vec<String>>,
+    /// Whether a planned action is checked against "was anything asked".
+    ask_gate: bool,
+    /// The last requests, whose printed echo is masked in screen reads.
+    heard: evidence::Heard,
+    /// The app in front before the first click of the request.
+    clicked_in: Mutex<Option<String>>,
+    /// The app and site the last request was in.
+    place: Mutex<Option<place::Place>>,
     /// The last request that was a real one, for "try again".
     last_said: Mutex<Option<String>>,
     /// The turn before this one, for corrections and the license check.
@@ -268,6 +301,8 @@ pub struct Agent {
     last_click: Mutex<Option<(Instant, Value)>>,
     /// What "his", "that one", "the second one" and "again" can mean (bounded).
     ents: Mutex<nf_context::entities::Store>,
+    /// Where the last scroll of a named pane went.
+    last_pane: Mutex<Option<(i64, i64)>>,
     /// The phone as a second executor (lazy), and the phone-side state.
     phone: PhoneHub,
     /// Chains layer: the standing "which one?" of a search.
@@ -276,6 +311,14 @@ pub struct Agent {
     task: task::TaskState,
     /// Prompt v6: ranker weights, switches and the last turns.
     sal: salience::SalState,
+    /// The screen change counter at the last read of apps, windows and tabs.
+    machine_epoch: std::sync::atomic::AtomicU64,
+    /// The request in hand names the terminal the agent runs in.
+    host_named: std::sync::atomic::AtomicBool,
+    /// Per-action guards: already-set, loop, identity, read-back.
+    guards: actionguard::GuardState,
+    /// The tabs this agent opened, for "the previous tab".
+    own_tabs: owntabs::OwnTabs,
 }
 
 #[cfg(feature = "mock")]
@@ -348,6 +391,8 @@ impl Agent {
             mcp.set_captioner(c.captioner());
         }
         let mcp = Arc::new(mcp);
+        let heard = evidence::Heard::default();
+        heard.watch(&mcp);
         let confirmer: Arc<dyn Confirmer> = match &captions {
             Some(c) => Arc::new(CaptionConfirmer {
                 inner: opts.confirmer,
@@ -408,6 +453,11 @@ impl Agent {
             cfg.planner.prompt_version
         })
         .with_order6(sal.order);
+        let planner = if actionguard::wants_logprobs() {
+            planner.with_logprobs()
+        } else {
+            planner
+        };
         let planner = if cfg.planner.os_knowledge {
             planner.with_os_knowledge(opts.platform)
         } else {
@@ -454,14 +504,23 @@ impl Agent {
             drafts: Drafts::default(),
             board: board::BoardState::default(),
             host_apps: Mutex::new(host_apps),
+            heard,
+            clicked_in: Mutex::new(None),
+            ask_gate: false,
+            place: Mutex::new(None),
             last_said: Mutex::new(None),
             turns: followup::Turns::default(),
             last_click: Mutex::new(None),
             ents: Mutex::new(nf_context::entities::Store::default()),
+            last_pane: Mutex::new(None),
             phone: PhoneHub::new(&cfg),
             chains: chains::ChainState::default(),
+            guards: actionguard::GuardState::default(),
+            own_tabs: owntabs::OwnTabs::default(),
             task: task::TaskState::default(),
             sal,
+            host_named: std::sync::atomic::AtomicBool::new(false),
+            machine_epoch: Default::default(),
             history: HistoryState::open(&cfg),
             cfg,
             platform: opts.platform,
@@ -857,9 +916,16 @@ impl Agent {
                 ..Wants::default()
             },
         };
+        // A change on the screen since the read (a tab, a window, an app) makes it old.
+        if self.px.has_stream() {
+            self.px_poll(cancel, None).await;
+        }
+        let epoch = self.px.epoch();
         {
             let g = self.mlock();
-            if let Some((m, at, have)) = &g.machine {
+            if let Some((m, at, have)) = g.machine.as_ref().filter(|_| {
+                !self.px.has_stream() || self.machine_epoch.load(Ordering::SeqCst) == epoch
+            }) {
                 let need = request.map_or(need0, |r| wants(r, m));
                 if at.elapsed() <= max_age && covers(have, &need) {
                     return Some((m.clone(), 0));
@@ -919,6 +985,7 @@ impl Agent {
         m.inventory = Some(g.inventory.summary(&g.diff, now, 30));
         g.memory.observe(&m);
         g.machine = Some((m.clone(), Instant::now(), need));
+        self.machine_epoch.store(epoch, Ordering::SeqCst);
         Some((m, reads))
     }
 
@@ -976,6 +1043,12 @@ impl Agent {
         }
     }
 
+    /// Ask the planner, before a planned action runs, whether anything was asked at all. The
+    /// binary turns it on; tests with a scripted model leave it off.
+    pub fn set_ask_gate(&mut self, on: bool) {
+        self.ask_gate = on;
+    }
+
     /// Turn the screen digest and tool retrieval on for this agent (`digest`, `retrieval`, `both`;
     /// anything else turns them off). The same switch as `NIGHTFOLL_DIGEST`, for tests and evals.
     pub fn set_digest_mode(&mut self, mode: &str) {
@@ -1014,6 +1087,10 @@ impl Agent {
             rep.message = msg;
             rep.reply = Some(rep.message.clone());
             return Some(None);
+        }
+        if let Some(calls) = self.accepted_unsure(tr) {
+            rep.rules.push("confidence_accept".into());
+            return Some(Some(calls));
         }
         if let Some(text) = self.accepted_add(tr) {
             rep.rules.push("offer_add_accept".into());
@@ -1211,7 +1288,7 @@ impl Agent {
         self.ents
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .set_list(unix_now(), epoch, items);
+            .set_view(unix_now(), epoch, items);
     }
 
     /// Several things fit: say the choices (a numbered list) and keep them for "the second one".
@@ -1275,10 +1352,9 @@ impl Agent {
 
     /// Run one request (one step of a chain) end to end.
     async fn handle_one(&self, tr: Transcript) -> RequestReport {
-        self.chains
-            .question
-            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.chains.question.store(false, Ordering::SeqCst);
         self.sal.set_scoped(&tr.text);
+        self.heard.add(&tr.text);
         // "On my phone, ...", `--target phone`: the phone's own agent serves the request.
         let tr = match self.phone_route(tr).await {
             Routed::Host(tr) => tr,
@@ -1292,7 +1368,10 @@ impl Agent {
         if let Some(ms) = tr.stt_latency_ms {
             trace.record("stt", Duration::from_millis(ms));
         }
-        let click = self.resolve_entities(&mut tr, &mut rep);
+        // A pick from the list in view is not one of a screen the request is about to open.
+        let click = self
+            .resolve_entities(&mut tr, &mut rep)
+            .filter(|_| !self.screen_goes_stale(&tr.text));
         if self.platform == Platform::Android {
             self.phone_pipeline(&tr, &trace, &cancel, &mut rep, started)
                 .await;
@@ -1300,6 +1379,8 @@ impl Agent {
             self.pipeline(&tr, click, &trace, &cancel, &mut rep, started)
                 .await;
         }
+        self.say_plainly(&mut rep);
+        self.say_what_came_forward(&tr.text, &mut rep).await;
         self.history_record(&tr, &rep);
         self.sal_record(&tr, &rep);
         self.px.mark_request();
@@ -1341,6 +1422,57 @@ impl Agent {
                 &stripped
             }
         };
+        // Stutters and a bare direction are read as meant; a request taken back or too vague to
+        // act on goes no further.
+        let meant;
+        let tr = match asked::destutter(&tr.text) {
+            Some(text) => {
+                meant = Transcript {
+                    text,
+                    words: Vec::new(),
+                    ..tr.clone()
+                };
+                &meant
+            }
+            None => tr,
+        };
+        let alone;
+        let tr = match asked::after_talk(&tr.text).or_else(|| asked::scroll_it(&tr.text)) {
+            Some(text) => {
+                alone = Transcript {
+                    text,
+                    words: Vec::new(),
+                    ..tr.clone()
+                };
+                &alone
+            }
+            None => tr,
+        };
+        let scrolled;
+        let tr = match asked::bare_direction(&tr.text) {
+            Some(text) => {
+                scrolled = Transcript {
+                    text,
+                    words: Vec::new(),
+                    ..tr.clone()
+                };
+                &scrolled
+            }
+            None => tr,
+        };
+        if asked::taken_back(&tr.text) {
+            rep.rules.push("taken_back".into());
+            Self::refuse_plainly(rep, "Okay, I did nothing.");
+            return;
+        }
+        if asked::too_vague(&tr.text) {
+            rep.rules.push("too_vague".into());
+            let q = "What would you like to see?".to_string();
+            rep.route = Route::Reply;
+            rep.message = q.clone();
+            rep.reply = Some(q);
+            return;
+        }
         // 0-. The answer to a standing "which one?" of a search.
         if self.continue_select(tr, cancel, rep).await {
             return;
@@ -1351,12 +1483,34 @@ impl Agent {
             Some(Some(c)) => Some(c),
             None => None,
         };
+        // "All right." once offers and questions are answered asks for nothing: it is read, and
+        // no action of any route runs for it.
+        let ack = pre.is_none() && nf_chains::gate::is_acknowledgement(&tr.text);
+        if ack {
+            rep.rules.push("acknowledgement:no_action".into());
+        }
+        // A search goes to the place the user is in, or to the site they name.
+        if pre.is_none() && !ack && self.place_search(tr, trace, cancel, rep, started).await {
+            return;
+        }
+        // "The delete button for Paint budget": that button of that row, not the row.
+        let pre = match pre {
+            None if !ack => self.row_control(tr, cancel, rep).await.map(|c| vec![c]),
+            p => p,
+        };
+        // "Close this", "close that popup": what is open on top, else the tab or window in front.
+        let pre = match pre {
+            None if !ack => self.close_on_top(tr, cancel, rep).await.map(Some),
+            p => Some(p),
+        }
+        .flatten();
         // "The second one" of the list in view: the click on that ref.
         let pre = pre.or_else(|| click.map(|c| vec![c]));
         // "Go to Chrome", "switch to Comet" with that app installed or running: focus it. The
         // screen route would click wherever the word is on the page.
         let pre = match pre {
             Some(p) => Some(p),
+            None if ack => None,
             None => match self.fast.bare_app_switch(&tr.text) {
                 Some(app) => {
                     let calls = vec![ToolCall::new("app_focus", json!({ "app": app }))];
@@ -1377,7 +1531,7 @@ impl Agent {
         // name, "open X" with an X tab open, a row of a list, "close Wi-Fi" in System Settings.
         // The precedence gate first: "open bains" with three accounts on the page is a question,
         // not a switch to a tab.
-        let pre = if pre.is_none() {
+        let pre = if pre.is_none() && !ack {
             match self.salience_gate(tr, None, true, cancel, rep).await {
                 salience::SalOut::Click(c) => Some(vec![c]),
                 salience::SalOut::Handled => return,
@@ -1386,12 +1540,13 @@ impl Agent {
         } else {
             pre
         };
-        if pre.is_none() && self.mac_intents(tr, trace, cancel, rep, started).await {
+        if pre.is_none() && !ack && self.mac_intents(tr, trace, cancel, rep, started).await {
             return;
         }
         // 0c. Swipes and social actions on the video or post in view, before the fast path takes
         // "next video" for the media key.
         if pre.is_none()
+            && !ack
             && self
                 .attention_actions(tr, trace, cancel, rep, started)
                 .await
@@ -1407,7 +1562,17 @@ impl Agent {
             return;
         }
         // 1. Fast path.
-        let (calls, route) = if let Some(c) = pre {
+        let (calls, route) = if ack {
+            match self.plan(tr, trace, cancel, rep, &[], false).await {
+                Ok(Some(calls)) => (calls, Route::Planner),
+                Ok(None) => return,
+                Err(msg) => {
+                    rep.route = Route::Error;
+                    rep.message = msg;
+                    return;
+                }
+            }
+        } else if let Some(c) = pre {
             (c, Route::Fast)
         } else {
             let mut fctx = {
@@ -1629,6 +1794,9 @@ impl Agent {
         if rep.route == Route::Cancelled || rep.route == Route::Refused {
             return;
         }
+        if ack && steps.is_empty() {
+            return;
+        }
         if rep.route == Route::Reply && steps.is_empty() {
             // The guard turned the plan into a question.
             self.record_reply(tr, rep);
@@ -1649,6 +1817,7 @@ impl Agent {
         let steps = self
             .observe_loop(tr, route, steps, trace, cancel, rep, started)
             .await;
+        self.note_own_tab(&steps, cancel).await;
         if rep.route == Route::Cancelled || rep.route == Route::Refused {
             return;
         }
@@ -1812,10 +1981,11 @@ impl Agent {
             let g = trace.stage("context");
             let mut snap = self.context_snapshot();
             if self.cfg.context.enabled {
-                let front = match snap.frontmost_app.clone() {
-                    Some(f) => Some(f),
-                    None => self.refresh_front(cancel).await,
-                };
+                // Read for this request: a cached name may be of the app that was left.
+                let front = self
+                    .refresh_front(cancel)
+                    .await
+                    .or_else(|| snap.frontmost_app.clone());
                 if let Some(f) = front {
                     if self.cfg.context.rich
                         && snap.window_title.is_none()
@@ -1853,6 +2023,18 @@ impl Agent {
                 return Ok(None);
             }
         }
+        let here = place::Place::from_parts(
+            snap.frontmost_app.as_deref().unwrap_or(""),
+            snap.browser_url.as_deref(),
+            "",
+        )
+        .line()
+        // "Open a new tab and search" names its own place: the page in front is not it.
+        .filter(|_| !self.screen_goes_stale(&tr.text));
+        let block = match (here, block) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        };
         let block = match (block, hist.and_then(|h| h.text)) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
@@ -1958,17 +2140,32 @@ impl Agent {
             dg.as_ref().and_then(|d| d.tools.clone())
         };
         let g = trace.stage("planner");
-        let res = self
-            .planner
-            .plan_with_tools(
-                PlanRequest {
-                    transcript: &tr.text,
-                    context: &ctx,
-                    prior,
-                },
-                tools.as_deref(),
-            )
-            .await;
+        // The network can drop for a moment: a request is tried again for a few seconds before
+        // the user hears that it was not done. Talk that asks for nothing is not worth either.
+        let asked = evidence::clearly_asks(&tr.text)
+            || nf_chains::gate::has_request(&tr.text)
+            || self.sal_pending();
+        let mut waits = MODEL_BACK_MS.iter();
+        let res = loop {
+            let res = self
+                .planner
+                .plan_with_tools(
+                    PlanRequest {
+                        transcript: &tr.text,
+                        context: &ctx,
+                        prior,
+                    },
+                    tools.as_deref(),
+                )
+                .await;
+            if !res.as_ref().is_err_and(unreachable_model) || !asked {
+                break res;
+            }
+            let Some(ms) = waits.next() else { break res };
+            if !Self::nap(Duration::from_millis(*ms), cancel).await {
+                break res;
+            }
+        };
         g.finish();
         match res {
             Ok(out) => {
@@ -1981,6 +2178,48 @@ impl Agent {
                 info.validate_us += out.validate_us;
                 info.prompt_tokens += out.usage.prompt_tokens;
                 info.completion_tokens += out.usage.completion_tokens;
+                let conf = nf_guard::confidence::tool_choice(&out.token_logprobs);
+                if conf.is_some() {
+                    info.tool_conf = conf;
+                }
+                // Talk that asks for nothing gets no action and no question back. An open
+                // question is different: "yeah" answers it.
+                let acts = out.calls.iter().any(|c| !perception::is_read_tool(&c.name))
+                    || out
+                        .reply
+                        .as_deref()
+                        .is_some_and(|r| r.trim_end().ends_with('?'));
+                // Only where the words do not plainly ask, so a plain request is never blocked
+                // and costs no second call.
+                if self.ask_gate
+                    && prior.is_empty()
+                    && acts
+                    && !self.sal_pending()
+                    && !evidence::clearly_asks(&tr.text)
+                {
+                    // While a task is under way the words are read as part of it, and either
+                    // judge can let the action through.
+                    let chain = self.under_way();
+                    let moves_on = chain.is_some() && {
+                        let labels = self.px.last_elements();
+                        evidence::moves_on(&tr.text, labels.iter().map(|e| e.label.as_str()))
+                    };
+                    let before = chain.map(|c| match snap.compact_line() {
+                        Some(front) => format!("{c}\nIn front now: {front}"),
+                        None => c,
+                    });
+                    let asked = if moves_on {
+                        None
+                    } else {
+                        self.planner.asks(&tr.text, before.as_deref()).await
+                    };
+                    if let Some((false, _)) = asked {
+                        tracing::info!("planner action vetoed: nothing was asked");
+                        rep.rules.push("evidence.nothing_asked".into());
+                        rep.route = Route::Ignored;
+                        return Ok(None);
+                    }
+                }
                 if out.calls.is_empty() {
                     let raw = out.reply.unwrap_or_default();
                     let evidence = format!(
@@ -2002,6 +2241,15 @@ impl Agent {
                     if text != raw.trim() {
                         tracing::info!("reply replaced: refusal or denial of a capability");
                     }
+                    // What was done is told from the record, never from the model.
+                    let last = ctx.recent.iter().rev().find(|a| a.ok);
+                    let text = match evidence::own_claim(&text, last.map(|a| a.summary.as_str())) {
+                        Some(t) => {
+                            rep.rules.push("evidence.claim".into());
+                            t
+                        }
+                        None => text,
+                    };
                     rep.route = Route::Reply;
                     rep.message = text.clone();
                     rep.reply = Some(text);
@@ -2030,6 +2278,17 @@ impl Agent {
                         return Ok(None);
                     }
                 }
+                for c in calls.iter_mut().filter(|c| c.name.starts_with("browser_")) {
+                    let fixed = c
+                        .arguments
+                        .get("url")
+                        .and_then(|u| u.as_str())
+                        .and_then(nf_screen::real_search_address);
+                    if let Some(u) = fixed {
+                        c.arguments["url"] = json!(u);
+                        rep.rules.push("search_address".into());
+                    }
+                }
                 let filled = repair::fill_browser(&tr.text, &mut calls);
                 if filled > 0 {
                     tracing::info!(filled, "browser named in the request filled into the plan");
@@ -2053,17 +2312,98 @@ impl Agent {
                         }
                     }
                 }
+                // A tool choice the planner was not sure of, on the first plan of a request: the
+                // sources it could read have been read (conversation, screen, OS terms are all in
+                // its prompt), so the one thing left is a specific question.
+                if prior.is_empty() {
+                    if let Some(q) = self.unsure_question(&calls, conf, tr) {
+                        rep.rules.push("low_confidence_asked".into());
+                        rep.route = Route::Reply;
+                        rep.message = q.clone();
+                        rep.reply = Some(q);
+                        return Ok(None);
+                    }
+                }
                 Ok(Some(calls))
+            }
+            Err(e) if unreachable_model(&e) => {
+                tracing::warn!(error = %e, "planner unreachable");
+                rep.rules.push("model_unreachable".into());
+                if !asked {
+                    rep.route = Route::Ignored;
+                    return Ok(None);
+                }
+                rep.reply = Some(MODEL_UNREACHABLE.into());
+                Err(MODEL_UNREACHABLE.into())
             }
             Err(nf_planner::PlannerError::Timeout(_)) => {
                 Err("The planner is slow right now. Please say it again.".into())
             }
-            Err(e) => Err(format!("The planner failed: {e}")),
+            Err(e) => {
+                tracing::warn!(error = %e, "planner failed");
+                Err("I could not work that out. Please say it again.".into())
+            }
+        }
+    }
+
+    /// Every plan of every route runs here. A call that points at an element read before the plan
+    /// opened another app, window, tab or address is pointed at the new screen first.
+    #[allow(clippy::too_many_arguments)]
+    async fn authorize_and_run(
+        &self,
+        calls: Vec<ToolCall>,
+        request: &str,
+        may_replan: bool,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> Vec<PriorStep> {
+        let mut calls = calls;
+        // A search uses the box in front, whichever route planned it.
+        self.search_the_box(request, &mut calls, cancel, rep).await;
+        let mut steps = Vec::new();
+        loop {
+            // The phone's executor checks its own refs.
+            let cut =
+                stale::first_after_opening(&calls).filter(|_| self.platform != Platform::Android);
+            let Some(cut) = cut else {
+                steps.extend(
+                    self.run_calls(calls, request, may_replan, trace, cancel, rep, started)
+                        .await,
+                );
+                return steps;
+            };
+            let mut rest = calls.split_off(cut);
+            // What the old refs stood for, before the screen is read again.
+            let seen = self.seen_in_plan(&rest);
+            // The browser the plan opens, whether or not it is in front yet.
+            let opens_browser = calls.iter().any(stale::opens_a_browser);
+            let done = self
+                .run_calls(calls, request, may_replan, trace, cancel, rep, started)
+                .await;
+            let failed = done.is_empty() || done.iter().any(|s| !s.outcome.ok);
+            steps.extend(done);
+            if failed
+                || matches!(
+                    rep.route,
+                    Route::Cancelled | Route::Refused | Route::Reply | Route::Error
+                )
+            {
+                return steps;
+            }
+            if !self
+                .on_new_screen(&mut rest, &seen, request, opens_browser, cancel, rep)
+                .await
+            {
+                return steps;
+            }
+            calls = rest;
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn authorize_and_run(
+    async fn run_calls(
         &self,
         calls: Vec<ToolCall>,
         request: &str,
@@ -2099,6 +2439,24 @@ impl Agent {
                 rep.reply = Some(q);
                 return Vec::new();
             }
+        }
+        // "Close the Wi-Fi you opened": the menu that is open, not the Wi-Fi itself.
+        let opened: Vec<String> = self
+            .context
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .recent
+            .iter()
+            .rev()
+            .take(6)
+            .map(|a| a.summary.clone())
+            .collect();
+        if repair::close_the_menu(request, &mut calls, &opened) {
+            rep.rules.push("close_open_menu".into());
+        }
+        // Values that can be made up are traced to a source before anything else sees them.
+        if !self.check_evidence(&mut calls, request, cancel, rep).await {
+            return Vec::new();
         }
         // A scroll with no amount of its own goes about 80 percent of the visible height.
         self.fit_scrolls(request, &mut calls, cancel, rep).await;
@@ -2153,6 +2511,7 @@ impl Agent {
             rep.rules.push("dictation_kept".into());
         }
         self.fill_click_target(&mut calls);
+        self.point_by_colour(request, &mut calls, cancel, rep).await;
         let notes = match self
             .resolve_screen_refs(&mut calls, request, trace, cancel, rep)
             .await
@@ -2169,6 +2528,10 @@ impl Agent {
                 return Vec::new();
             }
         };
+        // A click lands on what the user named, or nothing is clicked.
+        if !self.check_named(request, &mut calls, cancel, rep).await {
+            return Vec::new();
+        }
         let risk_of = |n: &str| {
             self.planner.tools().risk(n).or_else(|| {
                 // Fast-path tools may not be offered to the planner (for example
@@ -2180,6 +2543,8 @@ impl Agent {
             })
         };
         repair::clean_tab_match(&mut calls);
+        // Closing one tab shifts those after it: several closes run from the right.
+        tabfix::order_closes(&mut calls);
         repair::fill_browser(request, &mut calls);
         if appfix::fix_schemes(&mut calls) > 0 {
             rep.rules.push("scheme_fixed".into());
@@ -2197,10 +2562,21 @@ impl Agent {
                 return Vec::new();
             }
         }
+        // "The previous tab", "the one you opened": the agent's own tabs, or a question.
+        let planned = rep.route == Route::Planner;
+        if self.own_tabs.needs(&calls, request, planned) {
+            let tabs = self.front_tabs(&calls, cancel).await.unwrap_or_default();
+            if let Err(q) = self.own_tabs.resolve(&mut calls, request, &tabs) {
+                rep.route = Route::Reply;
+                rep.message = q.clone();
+                rep.reply = Some(q);
+                return Vec::new();
+            }
+        }
         // A tab named by the user is matched to the open tabs first: one clear match runs on its
         // index, anything else is a question. A name that matched nothing never closes another tab.
         if tabfix::needs(&calls) {
-            if let Some(q) = self.fix_tab_targets(&mut calls, cancel, rep).await {
+            if let Some(q) = self.fix_tab_targets(&mut calls, request, cancel, rep).await {
                 rep.route = Route::Reply;
                 rep.message = q.clone();
                 rep.reply = Some(q);
@@ -2211,6 +2587,15 @@ impl Agent {
             Some(c) => c,
             None => return Vec::new(),
         };
+        let planned = calls.len();
+        let calls = self.drop_system_already(calls, cancel, rep).await;
+        if calls.is_empty() && planned > 0 {
+            let said = rep.guards.join(" ");
+            rep.route = Route::Reply;
+            rep.message = said.clone();
+            rep.reply = Some(said);
+            return Vec::new();
+        }
         let g = trace.stage("safety");
         let (run, refused) = self
             .gate
@@ -2232,6 +2617,14 @@ impl Agent {
             };
             return Vec::new();
         }
+        let mut run = run;
+        if rep.rules.iter().any(|r| r == "acknowledgement:no_action") {
+            run.retain(|c| perception::is_read_tool(&c.name));
+            if run.is_empty() {
+                rep.route = Route::Ignored;
+                return Vec::new();
+            }
+        }
         let g = trace.stage("executor");
         let mut steps = Vec::new();
         let decided = self
@@ -2240,16 +2633,39 @@ impl Agent {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let mut guard = self.floor.plan(request, decided);
+        let rows = self.rows_before_search(request, &run, cancel, rep).await;
         for call in run {
             if cancel.is_cancelled() {
                 rep.route = Route::Cancelled;
                 break;
             }
+            if let Some(before) = rows.as_deref().filter(|_| place::is_return(&call)) {
+                if self.list_filtered(before, cancel, rep).await {
+                    rep.rules.push("search_filters_live".into());
+                    continue;
+                }
+            }
+            let call = match self.guard_pre(call, request, cancel, rep).await {
+                Pre::Run(c) => c,
+                Pre::Skip => continue,
+                Pre::Stop => break,
+            };
+            let floor_seen = rep.floor.len();
             match self
                 .floor_gate(&mut guard, &call, may_replan, cancel, rep)
                 .await
             {
-                Gate::Run => {}
+                Gate::Run => {
+                    let floor_asked = rep.floor[floor_seen..].iter().any(|e| {
+                        e.action == FloorAction::Approved && e.code.starts_with("floor.confirm.")
+                    });
+                    if !self
+                        .intent_ok(&call, request, floor_asked, cancel, rep)
+                        .await
+                    {
+                        break;
+                    }
+                }
                 Gate::Skip => continue,
                 Gate::Cancelled => {
                     rep.route = Route::Cancelled;
@@ -2288,6 +2704,9 @@ impl Agent {
             if rep.first_action_ms.is_none() {
                 rep.first_action_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
             }
+            if call.name == "ui_click" {
+                self.note_front_before_click(cancel).await;
+            }
             let t = Instant::now();
             let idem = self.catalog.get(&call.name).is_some_and(|s| s.idempotent);
             let meta = matches!(call.name.as_str(), "ui_type" | "ui_key")
@@ -2308,6 +2727,9 @@ impl Agent {
                 .await;
             self.tracker.end_synthetic();
             guard.after_run(&call, Instant::now());
+            if let Ok(o) = &res {
+                self.guard_post(&call, o);
+            }
             // What this request decided on is no longer the screen once our own action ran: the
             // next plan of the same request (a scroll, a pointer click) learns the screen anew.
             if res.as_ref().is_ok_and(|o| o.ok) && !perception::is_read_tool(&call.name) {
@@ -2351,6 +2773,7 @@ impl Agent {
                             "click snap"
                         );
                     }
+                    let outcome = Self::nothing_moved(&call, outcome);
                     let input_route = InputRouteInfo::from_outcome(&outcome);
                     if let Some(r) = &input_route {
                         // One event per pointer action: which way it reached the app and why.
@@ -2370,7 +2793,11 @@ impl Agent {
                         tool: call.name.clone(),
                         args: logged.clone(),
                         ok: Some(outcome.ok),
-                        summary: Self::typed_summary(&call, &outcome),
+                        summary: self.guard_summary(
+                            &call,
+                            &outcome,
+                            Self::typed_summary(&call, &outcome),
+                        ),
                         error_code: outcome.error.as_ref().map(|e| format!("{:?}", e.code)),
                         dry_run: outcome.dry_run(),
                         ms,
@@ -2424,11 +2851,70 @@ impl Agent {
             }
         }
         g.finish();
+        // Everything planned was already as asked: that is the answer.
+        if steps.is_empty() && !rep.guards.is_empty() && rep.route != Route::Reply {
+            let said = rep.guards.join(" ");
+            rep.route = Route::Reply;
+            rep.message = said.clone();
+            rep.reply = Some(said);
+        }
         // An app that cannot quit (the Finder): close its windows instead and say so.
         self.close_windows_of_unquittable(&mut steps, cancel, rep)
             .await;
         self.note_acted(&steps);
+        for st in &steps {
+            if st.call.name == "browser_tab_close" && st.outcome.ok {
+                self.own_tabs.note_closed(&st.outcome.summary);
+            }
+        }
         steps
+    }
+
+    /// The tabs of the browser the calls act on.
+    async fn front_tabs(
+        &self,
+        calls: &[ToolCall],
+        cancel: &CancelToken,
+    ) -> Option<Vec<nf_context::TabEntry>> {
+        let browser = calls
+            .iter()
+            .find_map(tabfix::browser_of)
+            .map(str::to_string)
+            .or_else(|| {
+                self.context_snapshot()
+                    .frontmost_app
+                    .filter(|f| context::browser(f))
+            })
+            .or_else(|| {
+                self.mlock()
+                    .machine
+                    .as_ref()
+                    .and_then(|(m, _, _)| m.tabs.as_ref().map(|t| t.browser.clone()))
+            })
+            .unwrap_or_default();
+        self.tabs_of(&browser, cancel).await
+    }
+
+    /// Remember a tab this request opened, once the page has settled.
+    async fn note_own_tab(&self, steps: &[PriorStep], cancel: &CancelToken) {
+        let Some(s) = steps.iter().rev().find(|s| {
+            s.outcome.ok && matches!(s.call.name.as_str(), "browser_open_url" | "browser_tab_new")
+        }) else {
+            return;
+        };
+        let url = s
+            .call
+            .arguments
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let tabs = self
+            .front_tabs(std::slice::from_ref(&s.call), cancel)
+            .await
+            .unwrap_or_default();
+        self.own_tabs
+            .note_opened(tabs.iter().find(|t| t.active), &url);
     }
 
     /// A name that no app answers to, with a browser running, opens as a site in this one step.
@@ -2439,7 +2925,7 @@ impl Agent {
         cancel: &CancelToken,
         rep: &mut RequestReport,
     ) {
-        if nf_screen::looks_like_list(&self.px.last_elements()) {
+        if !appfix::opens_a_site(calls) && nf_screen::looks_like_list(&self.px.last_elements()) {
             return;
         }
         let Some(o) = self
@@ -2497,7 +2983,8 @@ impl Agent {
     /// to ask instead (two tabs fit, or none does).
     async fn fix_tab_targets(
         &self,
-        calls: &mut [ToolCall],
+        calls: &mut Vec<ToolCall>,
+        request: &str,
         cancel: &CancelToken,
         rep: &mut RequestReport,
     ) -> Option<String> {
@@ -2510,7 +2997,16 @@ impl Agent {
                 .as_ref()
                 .and_then(|(m, _, _)| m.tabs.as_ref().map(|t| t.browser.clone()))
         };
-        for call in calls.iter_mut() {
+        // The count is spent by the first round: a later plan for the same words closes no more.
+        if rep.rules.iter().any(|r| r == "tab_count_resolved") {
+            calls.retain(|c| !(c.name == "browser_tab_close" && tabfix::names_a_tab(c)));
+        }
+        let mut at = 0;
+        // Names already turned into their tabs: a second call for the same name adds nothing.
+        let mut counted: Vec<String> = Vec::new();
+        while at < calls.len() {
+            let call = &mut calls[at];
+            at += 1;
             if !tabfix::names_a_tab(call) {
                 continue;
             }
@@ -2526,6 +3022,23 @@ impl Agent {
             let Some(tabs) = self.tabs_of(&browser, cancel).await else {
                 continue;
             };
+            let name = call.arguments["match"]
+                .as_str()
+                .unwrap_or("")
+                .to_lowercase();
+            if counted.contains(&name) {
+                calls.remove(at - 1);
+                at -= 1;
+                continue;
+            }
+            if let Some(many) = tabfix::counted(call, request, &tabs) {
+                counted.push(name);
+                rep.rules.push("tab_count_resolved".into());
+                let n = many.len();
+                calls.splice(at - 1..at, many);
+                at += n - 1;
+                continue;
+            }
             match tabfix::resolve_call(call, &tabs) {
                 Ok(true) => rep.rules.push("tab_name_resolved".into()),
                 Ok(false) => {}
@@ -2537,6 +3050,21 @@ impl Agent {
                     return Some(q);
                 }
             }
+        }
+        if !counted.is_empty() {
+            let mut seen: Vec<Value> = Vec::new();
+            calls.retain(|c| {
+                let Some(i) = c
+                    .arguments
+                    .get("index")
+                    .filter(|_| c.name == "browser_tab_close")
+                else {
+                    return true;
+                };
+                let new = !seen.contains(i);
+                seen.push(i.clone());
+                new
+            });
         }
         tabfix::order_closes(calls);
         None
@@ -2856,6 +3384,25 @@ impl Agent {
         }
     }
 
+    /// A scroll after which the executor saw the content where it was has not been done,
+    /// unless it was already at the end.
+    fn nothing_moved(
+        call: &ToolCall,
+        mut outcome: nf_core_types::ToolOutcome,
+    ) -> nf_core_types::ToolOutcome {
+        let flag = |k: &str| outcome.data.get(k).and_then(Value::as_bool);
+        if outcome.ok
+            && call.name == "ui_scroll"
+            && flag("scroll_moved") == Some(false)
+            && flag("scroll_at_edge") != Some(true)
+        {
+            outcome.ok = false;
+            outcome.summary =
+                "Nothing moved where I scrolled. Which part of the window, left or right?".into();
+        }
+        outcome
+    }
+
     /// The summary of a call for the report. A `ui_type` the executor says changed nothing is
     /// reported as that: "Typed 16 characters" while the box stayed empty was the 13:32 demo.
     fn typed_summary(call: &ToolCall, outcome: &nf_core_types::ToolOutcome) -> String {
@@ -2920,6 +3467,15 @@ impl Agent {
         }
         if let Some(q) = &rep.web_search {
             rep.message = format!("Searching the web for {q}. {}", rep.message);
+        }
+        if !rep.guards.is_empty() {
+            rep.message = format!("{} {}", rep.message, rep.guards.join(" "));
+        }
+        // "Close the two tabs" with one closed is not done.
+        let done = rep.calls.iter().filter(|c| c.ok == Some(true));
+        let closed = evidence::closed_count(done.map(|c| (c.tool.as_str(), c.summary.as_str())));
+        if let Some(short) = evidence::shortfall(&rep.transcript, closed) {
+            rep.message = format!("{} {short}", rep.message);
         }
     }
 }
@@ -3011,6 +3567,16 @@ mod tests {
         ] {
             assert!(!is_disfluency_only(t), "{t}");
         }
+    }
+
+    #[test]
+    fn a_scroll_that_moved_nothing_is_not_done() {
+        let call = ToolCall::new("ui_scroll", json!({"dy": 500}));
+        let mut o = nf_core_types::ToolOutcome::success("Scrolled by 0,500 pixels.");
+        o.data.insert("scroll_moved".into(), json!(false));
+        assert!(!Agent::nothing_moved(&call, o.clone()).ok);
+        o.data.insert("scroll_at_edge".into(), json!(true));
+        assert!(Agent::nothing_moved(&call, o).ok);
     }
 
     #[test]

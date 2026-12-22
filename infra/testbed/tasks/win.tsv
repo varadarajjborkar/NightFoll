@@ -1,0 +1,5 @@
+w1	common	notepad_type	open Notepad and type hello from the test bed
+w2	common	notepad_save	open Notepad and type saved by the test bed|save it to the Documents folder as nf-test.txt and close it
+w3	common	edge_site	open Edge and go to example.com
+w4	common	dark_mode	turn on dark mode
+w5	common	notepad_chain	open Notepad|type buy milk|save it in Documents as chain.txt

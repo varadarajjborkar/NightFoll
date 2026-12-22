@@ -16,7 +16,10 @@ fn clean(w: &str) -> String {
 /// The steps of a request that clearly holds several, or `None` for a single request. The rules
 /// live in `nf_chains::task::split`, where the task evals use the same ones.
 pub(crate) fn split_chain(text: &str, apps: &AppIndex) -> Option<Vec<String>> {
-    nf_chains::task::split::split_steps(text, apps.names_with_and())
+    let mut steps = nf_chains::task::split::split_steps(text, apps.names_with_and())?;
+    // A complaint is not a step. With one step left the whole utterance is read as one request.
+    steps.retain(|s| !nf_chains::gate::is_complaint(s));
+    (steps.len() > 1).then_some(steps)
 }
 
 pub(crate) use nf_chains::task::split::needs_screen_state;
@@ -69,6 +72,20 @@ pub(crate) fn is_retry(text: &str) -> bool {
         .iter()
         .all(|w| matches!(*w, "try" | "retry" | "redo" | "i" | "ask" | "asked"))
         && !t.is_empty()
+}
+
+/// "Could you demo yourself?", "show me some more demo".
+fn asks_for_a_demo(text: &str) -> bool {
+    let t = text.to_lowercase();
+    [
+        "demo yourself",
+        "show me a demo",
+        "show me some demo",
+        "show me some more demo",
+        "give me a demo",
+    ]
+    .iter()
+    .any(|p| t.contains(p))
 }
 
 /// The app a request names last with "in", "on", "inside" or "within" ("click the chat called me
@@ -126,6 +143,27 @@ impl Agent {
                 return rep;
             }
         };
+        // A complaint or a question about the agent is never a command, on any route.
+        if nf_chains::gate::is_complaint(&tr.text) {
+            let mut rep = RequestReport::new(Trace::new().id().to_string(), tr.text.clone());
+            rep.rules.push("complaint:no_action".into());
+            rep.route = Route::Reply;
+            rep.message = "Okay.".into();
+            rep.reply = Some(rep.message.clone());
+            self.caption_reply(&rep).await;
+            return rep;
+        }
+        // "Demo yourself" names no action: say what can be asked for, and touch nothing.
+        if asks_for_a_demo(&tr.text) {
+            let mut rep = RequestReport::new(Trace::new().id().to_string(), tr.text.clone());
+            rep.rules.push("demo_asked:no_action".into());
+            rep.route = Route::Reply;
+            rep.message = "I can open apps and sites, click what you name, search the page you are on, scroll, type and handle tabs. Tell me one of those.".into();
+            rep.reply = Some(rep.message.clone());
+            self.caption_reply(&rep).await;
+            return rep;
+        }
+        self.look_at_host(&tr.text).await;
         let mut rep = self.handle_text(tr).await;
         if let Some(r) = cancel_rule {
             rep.rules.insert(0, r);
@@ -147,9 +185,15 @@ impl Agent {
                 tr.text = last;
             }
         }
+        // Named things to click in order are clicks, one each: a row that is already open does
+        // not change when clicked, so no step waits for a change.
         let rep = match self.chain_of(&tr) {
+            Some(_) if nf_chains::task::split::click_list(&tr.text).is_some() => {
+                let steps = nf_chains::task::split::click_list(&tr.text).unwrap_or_default();
+                self.handle_chain(tr.clone(), steps, false).await
+            }
             Some(steps) if self.runs_as_task(&tr.text) => self.handle_task(tr.clone(), steps).await,
-            Some(steps) => self.handle_chain(tr.clone(), steps).await,
+            Some(steps) => self.handle_chain(tr.clone(), steps, true).await,
             None => self.handle_one(tr.clone()).await,
         };
         if rep.route != Route::Ignored && !is_retry(&tr.text) {
@@ -222,7 +266,12 @@ impl Agent {
         ) || r.calls.iter().any(|c| c.ok != Some(true))
     }
 
-    async fn handle_chain(&self, tr: Transcript, steps: Vec<String>) -> RequestReport {
+    async fn handle_chain(
+        &self,
+        tr: Transcript,
+        steps: Vec<String>,
+        verify: bool,
+    ) -> RequestReport {
         let started = Instant::now();
         let mut merged: Option<RequestReport> = None;
         let mut said: Vec<String> = Vec::new();
@@ -237,7 +286,7 @@ impl Agent {
             let before = self.chain_before(&CancelToken::default()).await;
             let sub = self.handle_one(t).await;
             let mut failed = Self::step_failed(&sub);
-            if !failed {
+            if !failed && verify {
                 if let Some(line) = self
                     .chain_after(before, &sub, &CancelToken::default())
                     .await

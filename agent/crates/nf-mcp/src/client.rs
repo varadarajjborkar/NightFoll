@@ -21,6 +21,10 @@ pub const CAPTION_META: &str = "nightfoll/caption";
 
 /// Notification method of a caption that has no tool call to ride on (a short reply).
 pub const CAPTION_NOTIFICATION: &str = "notifications/nightfoll/caption";
+/// The method of [`McpClient::notify_busy`].
+const BUSY_NOTIFICATION: &str = "notifications/nightfoll/busy";
+/// The method of [`McpClient::notify_host`].
+const HOST_NOTIFICATION: &str = "notifications/nightfoll/host";
 
 /// Writes the caption for a tool call from its name and arguments: pure, no I/O, `None` for a call
 /// that shows nothing (an observation).
@@ -179,7 +183,12 @@ pub struct McpClient {
     observed: StdMutex<Option<String>>,
     /// Adds the cursor caption to the `_meta` of each `tools/call` (see [`McpClient::set_captioner`]).
     captioner: StdMutex<Option<Captioner>>,
+    /// Rewrites each tool outcome before anyone reads it (see [`McpClient::set_outcome_filter`]).
+    filter: StdMutex<Option<OutcomeFilter>>,
 }
+
+/// A rewrite of a tool's outcome, given the tool's name.
+pub type OutcomeFilter = Box<dyn Fn(&str, &mut ToolOutcome) + Send + Sync>;
 
 impl McpClient {
     /// Create a client; nothing is spawned until [`McpClient::start`] or the
@@ -193,7 +202,14 @@ impl McpClient {
             total_starts: AtomicU64::new(0),
             observed: StdMutex::new(None),
             captioner: StdMutex::new(None),
+            filter: StdMutex::new(None),
         }
+    }
+
+    /// Pass every outcome through `filter` before it is returned, so that all readers of the
+    /// screen see the same thing.
+    pub fn set_outcome_filter(&self, filter: OutcomeFilter) {
+        *lock(&self.filter) = Some(filter);
     }
 
     /// Caption every later `tools/call` that the function names a caption for: the text rides in
@@ -216,6 +232,30 @@ impl McpClient {
                 .send_line(wire::notification(
                     CAPTION_NOTIFICATION,
                     json!({"text": text}),
+                ))
+                .await;
+        }
+    }
+
+    /// Fire-and-forget: show or hide the "working" mark at the agent cursor. Like a caption it
+    /// starts no executor and waits for nothing.
+    pub async fn notify_busy(&self, on: bool) {
+        let live = self.live.lock().await.clone();
+        if let Some(l) = live.filter(|l| l.is_alive()) {
+            let _ = l
+                .send_line(wire::notification(BUSY_NOTIFICATION, json!({"on": on})))
+                .await;
+        }
+    }
+
+    /// Fire-and-forget: whether the executor looks at the terminal the agent runs in.
+    pub async fn notify_host(&self, visible: bool) {
+        let live = self.live.lock().await.clone();
+        if let Some(l) = live.filter(|l| l.is_alive()) {
+            let _ = l
+                .send_line(wire::notification(
+                    HOST_NOTIFICATION,
+                    json!({"visible": visible}),
                 ))
                 .await;
         }
@@ -279,7 +319,10 @@ impl McpClient {
                 .await
             {
                 Ok(v) => {
-                    let outcome = parse_call_result(&v);
+                    let mut outcome = parse_call_result(&v);
+                    if let Some(f) = lock(&self.filter).as_ref() {
+                        f(name, &mut outcome);
+                    }
                     // an observation (ui_tree, screen_capture) is what later actions are bound to
                     if let Some(id) = outcome.state_id() {
                         *lock(&self.observed) = Some(id.to_string());

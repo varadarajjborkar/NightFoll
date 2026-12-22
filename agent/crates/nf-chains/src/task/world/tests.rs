@@ -124,6 +124,23 @@ fn a_social_search_shows_suggestions_and_a_click_picks_the_first() {
 }
 
 #[test]
+fn a_sent_search_shows_results_that_are_not_the_suggestions() {
+    let w = World::new(WorldSpec::default());
+    call(&w, "app_open", json!({"app": "Comet"}));
+    call(&w, "browser_open_url", json!({"url": "https://x.com/home"}));
+    let r = ref_of(&w, "SearchField", "Search");
+    call(&w, "ui_click", json!({"ref": r}));
+    call(&w, "ui_type", json!({"text": "ai news"}));
+    call(&w, "ui_key", json!({"chord": "return"}));
+    let first = tree(&w)
+        .into_iter()
+        .find(|e| e.role == "Link")
+        .expect("a result");
+    call(&w, "ui_click", json!({"ref": first.r#ref}));
+    assert!(w.facts().iter().any(|f| f == "selected:Comet:Ai News"));
+}
+
+#[test]
 fn a_fault_makes_only_its_attempts_misbehave() {
     let w = World::new(WorldSpec::default());
     w.arm(Fault::NoEffect, 1);

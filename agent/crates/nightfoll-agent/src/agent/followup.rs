@@ -10,6 +10,8 @@ use super::*;
 
 /// A turn older than this is not what a clarification refers to.
 const TURN_TTL: Duration = Duration::from_secs(300);
+/// How long after an action a task still counts as under way.
+const CHAIN_TTL: Duration = Duration::from_secs(120);
 /// Most characters of an outcome carried to the planner.
 const OUTCOME_CHARS: usize = 220;
 
@@ -24,6 +26,8 @@ pub(super) struct Turn {
 #[derive(Default)]
 pub(super) struct Turns {
     last: Mutex<Option<Turn>>,
+    /// The last turn in which something was done.
+    acted: Mutex<Option<Turn>>,
 }
 
 /// Words that may open an utterance without being what it says.
@@ -132,7 +136,30 @@ impl Agent {
             outcome: outcome_of(rep),
             at: Instant::now(),
         };
+        if rep
+            .calls
+            .iter()
+            .any(|c| c.ok == Some(true) && !perception::is_read_tool(&c.tool))
+        {
+            *self.turns.acted.lock().unwrap_or_else(|e| e.into_inner()) = Some(Turn {
+                text: turn.text.clone(),
+                outcome: turn.outcome.clone(),
+                at: turn.at,
+            });
+        }
         *self.turns.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(turn);
+    }
+
+    /// The request last acted on and how it went, while that task is under way.
+    pub(super) fn under_way(&self) -> Option<String> {
+        let g = self.turns.acted.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref().filter(|t| t.at.elapsed() <= CHAIN_TTL).map(|t| {
+            format!(
+                "They asked: \"{}\" -> {}",
+                t.text.replace('"', "'"),
+                t.outcome
+            )
+        })
     }
 
     /// The text of the turn before this one, while it is recent.

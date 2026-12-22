@@ -28,6 +28,8 @@ struct List {
     items: Vec<Item>,
     at: u64,
     epoch: u64,
+    /// Only seen on screen, never offered: once the screen changes it is not the list meant.
+    seen: bool,
 }
 
 /// What a reference word resolved to.
@@ -148,8 +150,20 @@ impl Store {
             items,
             at: now,
             epoch,
+            seen: false,
         });
         self.lists.truncate(3);
+    }
+
+    /// A list read off the screen. It serves "the second one" only while that screen stands.
+    pub fn set_view(&mut self, now: u64, epoch: u64, items: Vec<Item>) {
+        if items.len() < 2 {
+            return;
+        }
+        self.set_list(now, epoch, items);
+        if let Some(l) = self.lists.front_mut() {
+            l.seen = true;
+        }
     }
 
     /// Forget everything ("forget that").
@@ -263,6 +277,9 @@ impl Store {
                                 r#ref: r.clone(),
                                 label: item.label.clone(),
                             };
+                        }
+                        if l.seen {
+                            return Resolved::None;
                         }
                         let from = if at > 0 && w[at - 1] == "the" {
                             at - 1
@@ -455,6 +472,18 @@ mod tests {
         );
         // An old list is not a referent.
         assert_eq!(s.resolve("the second one", 10 + 6 * 60, 4), Resolved::None);
+    }
+
+    #[test]
+    fn a_list_only_seen_is_not_the_list_after_the_screen_changed() {
+        let mut s = Store::default();
+        s.set_view(10, 4, items(&["Standup", "Design review", "Dentist"]));
+        assert!(matches!(
+            s.resolve("click the first one", 20, 4),
+            Resolved::Click { .. }
+        ));
+        // what stands there now is counted on the screen, never named after the old list
+        assert_eq!(s.resolve("click the first one", 20, 5), Resolved::None);
     }
 
     #[test]

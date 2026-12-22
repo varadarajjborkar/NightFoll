@@ -550,6 +550,398 @@ fn head(ws: &[String], bare: bool) -> Strength {
     Strength::None
 }
 
+/// Words that name what the agent did or is doing, for a remark about its behaviour.
+const BEHAVIOUR: &[&str] = &[
+    "clicking",
+    "clicked",
+    "selecting",
+    "selected",
+    "opening",
+    "opened",
+    "closing",
+    "closed",
+    "choosing",
+    "chose",
+    "picking",
+    "picked",
+    "searching",
+    "searched",
+    "typing",
+    "typed",
+    "scrolling",
+    "scrolled",
+    "doing",
+    "did",
+    "working",
+    "listening",
+    "hearing",
+    "understanding",
+    "treating",
+    "happening",
+    "responding",
+];
+
+/// Words that judge how something went.
+const JUDGE: &[&str] = &[
+    "bad",
+    "wrong",
+    "random",
+    "slow",
+    "broken",
+    "useless",
+    "terrible",
+    "horrible",
+    "awful",
+    "stupid",
+    "annoying",
+    "frustrating",
+    "weird",
+    "strange",
+];
+
+/// Openers of a request for a thing that was named before, with no verb ("no, the other one").
+const REFERENTS: &[&str] = &[
+    "one", "other", "first", "second", "third", "fourth", "fifth", "sixth", "last", "instead",
+];
+
+/// Openers that are a command by themselves ("louder", "down a bit").
+const BARE_COMMANDS: &[&str] = &[
+    "quiet", "quieter", "louder", "softer", "brighter", "dimmer", "darker", "lighter", "mute",
+    "unmute", "down", "up", "delete", "remove",
+];
+
+/// Openers of a request whose verb the request list does not hold.
+const MORE_OPENERS: &[&str] = &[
+    "try",
+    "retry",
+    "again",
+    "continue",
+    "repeat",
+    "fix",
+    "help",
+    "answer",
+    "decline",
+    "dislike",
+    "subscribe",
+    "follow",
+    "unfollow",
+    "explain",
+    "summarize",
+    "summarise",
+    "minimise",
+    "maximise",
+    "count",
+    "compare",
+];
+
+/// Whether one clause asks for something, names a choice or corrects the last action.
+fn clause_requests(ws: &[String]) -> bool {
+    // "I don't know if you can see it" wonders about the agent; it asks for nothing.
+    let ws = match ws.iter().position(|w| w == "if" || w == "whether") {
+        Some(k) if ws[..k].iter().any(|w| w == "know" || w == "sure") => &ws[..k],
+        _ => ws,
+    };
+    // "I need you to get better" wishes for no action.
+    if let Some(k) = ws
+        .windows(2)
+        .position(|p| p[1] == "to" && matches!(p[0].as_str(), "need" | "you"))
+    {
+        let wished = ws[..=k].iter().any(|w| w == "need" || w == "want");
+        let other = ws[..k].iter().any(|w| ACTIONS.contains(&w.as_str()));
+        let set_up =
+            ws.get(k + 2).is_some_and(|w| w == "set") && ws.get(k + 3).is_some_and(|w| w == "up");
+        let verb = ws.get(k + 2);
+        if wished && !other && (set_up || verb.is_some_and(|v| !ACTIONS.contains(&v.as_str()))) {
+            return false;
+        }
+    }
+    // "please select the yellow one", "I'm asking you to click on cancel", "when you are done
+    // open it", "in the chat add that".
+    let first_is_frame = skip_lead(ws)
+        .first()
+        .is_some_and(|w| matches!(w.as_str(), "when" | "once" | "after" | "in"));
+    if ws.iter().enumerate().any(|(i, w)| {
+        (w == "please" && ws.len() > i + 1)
+            || (w == "to"
+                && ws[..i].iter().any(|x| x == "you")
+                && ws.get(i + 1).is_some_and(|v| ACTIONS.contains(&v.as_str())))
+            || (first_is_frame && i > 0 && ACTIONS.contains(&w.as_str()))
+    }) {
+        return true;
+    }
+    if clause_not_done(ws) {
+        return true;
+    }
+    if clause(ws) != Strength::None || correction(ws).is_some() {
+        return true;
+    }
+    let ws = skip_lead(ws);
+    let Some(first) = ws.first().map(String::as_str) else {
+        return false;
+    };
+    if BARE_COMMANDS.contains(&first) || MORE_OPENERS.contains(&first) {
+        return true;
+    }
+    // "I want the other tab", "give me that": a wish for a thing or for an action. "I need you
+    // to get better" wishes for neither.
+    let wish = ws.windows(3).any(|p| {
+        matches!(
+            (p[0].as_str(), p[1].as_str()),
+            ("i", "want" | "need") | ("give", "me") | ("would", "like")
+        ) && (REFERENTS.contains(&p[2].as_str())
+            || ACTIONS.contains(&p[2].as_str())
+            || matches!(
+                p[2].as_str(),
+                "the" | "a" | "an" | "that" | "this" | "my" | "some"
+            ))
+    });
+    if wish
+        || ws.windows(4).any(|p| {
+            matches!(p[0].as_str(), "need" | "want")
+                && matches!(p[1].as_str(), "to" | "you")
+                && (ACTIONS.contains(&p[2].as_str()) || ACTIONS.contains(&p[3].as_str()))
+        })
+    {
+        return true;
+    }
+    // "why don't you open it", "how about closing that": a suggestion is a request.
+    if matches!(ws, [a, b, c, ..] if a == "why" && matches!(b.as_str(), "don't" | "not") && (c == "you" || is_verb(c)))
+    {
+        return true;
+    }
+    matches!(first, "the" | "no" | "not")
+        && ws.len() <= 6
+        && ws.iter().any(|w| REFERENTS.contains(&w.as_str()))
+}
+
+/// Whether one clause is about how the agent behaves: a "why", "what is the issue", "it is
+/// clicking ...", "this is so bad".
+fn clause_complains(ws: &[String]) -> bool {
+    let ws = skip_lead(ws);
+    let has = |w: &str| ws.iter().any(|x| x == w);
+    let judged = ws.iter().any(|w| JUDGE.contains(&w.as_str()));
+    // "why did you ...", "why is it ..." are about the agent; "why is my wifi off" is a question
+    // about the machine and is read.
+    if ws.first().is_some_and(|w| w == "why")
+        && ws
+            .iter()
+            .any(|w| matches!(w.as_str(), "you" | "it" | "it's" | "that" | "this"))
+    {
+        return true;
+    }
+    if (has("issue") || has("problem") || has("wrong") || has("happening") || has("going"))
+        && (has("what") || has("what's"))
+    {
+        return true;
+    }
+    let subject = ws.iter().position(|w| {
+        matches!(
+            w.as_str(),
+            "it" | "it's" | "you" | "you're" | "that" | "that's" | "this" | "thing" | "things"
+        )
+    });
+    if let Some(i) = subject {
+        if ws[i + 1..]
+            .iter()
+            .take(4)
+            .any(|w| BEHAVIOUR.contains(&w.as_str()))
+        {
+            return true;
+        }
+        if judged {
+            return true;
+        }
+    }
+    false
+}
+
+/// What the agent can be asked to do.
+const ACTIONS: &[&str] = &[
+    "open",
+    "close",
+    "click",
+    "press",
+    "tap",
+    "type",
+    "send",
+    "scroll",
+    "play",
+    "pause",
+    "search",
+    "select",
+    "switch",
+    "quit",
+    "go",
+    "minimize",
+    "maximize",
+    "mute",
+    "reduce",
+    "increase",
+    "lower",
+    "raise",
+    "zoom",
+    "copy",
+    "paste",
+    "delete",
+    "move",
+    "drag",
+    "launch",
+    "show",
+    "read",
+    "reply",
+    "save",
+    "find",
+    "hide",
+    "lock",
+    "take",
+    "set",
+    "turn",
+    "stop",
+    "start",
+    "skip",
+    "see",
+    "check",
+    "add",
+    "hold",
+    "hover",
+    "change",
+    "put",
+    "make",
+    "use",
+    "bring",
+    "push",
+    "pull",
+    "swipe",
+    "enable",
+    "disable",
+    "toggle",
+    "connect",
+    "disconnect",
+    "create",
+    "remove",
+    "clear",
+    "empty",
+    "share",
+    "download",
+    "upload",
+    "attach",
+    "forward",
+    "archive",
+    "pin",
+    "mark",
+    "rename",
+    "sort",
+    "filter",
+    "choose",
+    "pick",
+    "tick",
+    "uncheck",
+    "expand",
+    "collapse",
+    "refresh",
+    "reload",
+    "undo",
+    "redo",
+    "answer",
+    "call",
+    "join",
+    "leave",
+    "record",
+    "capture",
+    "print",
+    "eject",
+    "restart",
+    "sleep",
+    "wipe",
+    "erase",
+    "trash",
+    "discard",
+    "purge",
+    "format",
+    "order",
+    "buy",
+    "purchase",
+    "pay",
+    "book",
+    "subscribe",
+    "unsubscribe",
+    "install",
+    "uninstall",
+    "update",
+    "like",
+    "follow",
+    "block",
+];
+
+/// "It didn't go all the way down", "you haven't clicked on it yet", "it requires a double
+/// click": what was not done, or what it takes, is asked for again.
+fn clause_not_done(ws: &[String]) -> bool {
+    let action = |v: &String| {
+        ACTIONS
+            .iter()
+            .any(|a| v == a || v.strip_suffix("ed") == Some(a))
+    };
+    ws.iter().enumerate().any(|(i, w)| {
+        let negated = matches!(w.as_str(), "didn't" | "haven't" | "hasn't")
+            || (w == "not" && i > 0 && matches!(ws[i - 1].as_str(), "did" | "have" | "has"));
+        let subject = ws[i.saturating_sub(3)..i]
+            .iter()
+            .any(|x| x == "it" || x == "you");
+        let again = negated && subject && ws[i + 1..].iter().take(2).any(action);
+        let needs = matches!(w.as_str(), "requires" | "needs")
+            && ws[i + 1..]
+                .iter()
+                .take(4)
+                .any(|x| matches!(x.as_str(), "click" | "press" | "tap" | "scroll"));
+        again || needs
+    })
+}
+
+/// Whether the words name something that was not done, and so ask for it.
+pub fn says_not_done(text: &str) -> bool {
+    clauses(text).iter().any(|c| clause_not_done(c))
+}
+
+/// Whether anything in the utterance asks for something to be done.
+pub fn has_request(text: &str) -> bool {
+    clauses(text).iter().any(|c| clause_requests(c))
+}
+
+/// Words an acknowledgement is made of.
+const ACK_ONLY: &[&str] = &[
+    "okay", "ok", "yeah", "yes", "yep", "all", "right", "alright", "sure", "fine", "good", "great",
+    "nice", "cool", "perfect", "thanks", "thank", "you", "got", "it", "hmm", "uh", "um", "so",
+    "well", "no", "nope", "anyway", "anyways", "that's", "that", "is",
+];
+
+/// "All right.", "Yeah, okay.", "Cool, thank you": nothing is asked for.
+pub fn is_acknowledgement(text: &str) -> bool {
+    let ws = tokens(text);
+    !ws.is_empty()
+        && ws.len() <= 6
+        && ws.iter().all(|w| ACK_ONLY.contains(&w.as_str()))
+        && ws
+            .iter()
+            .any(|w| !matches!(w.as_str(), "that" | "is" | "it" | "you" | "all"))
+}
+
+/// A complaint or a question about the agent with no request in it. It is never a command:
+/// nothing is clicked, typed or closed for it.
+pub fn is_complaint(text: &str) -> bool {
+    // "is it working now?" asks to be told; it is read and answered.
+    !has_request(text)
+        && (!is_state_question(text) || asks_what_is_wrong(text))
+        && clauses(text).iter().any(|c| clause_complains(c))
+}
+
+/// "What is wrong with you" is worded as a question and is not one about the state of anything.
+fn asks_what_is_wrong(text: &str) -> bool {
+    let low = text.to_lowercase();
+    ["wrong with you", "wrong with this thing", "are you doing"]
+        .iter()
+        .any(|p| low.contains(p))
+}
+
 /// Split into clauses at punctuation and at "then"/"and then".
 fn clauses(text: &str) -> Vec<Vec<String>> {
     let mut out: Vec<Vec<String>> = Vec::new();
@@ -690,5 +1082,84 @@ fn starts_declarative(ws: &[String]) -> bool {
         // "the other window again" is a follow-up; "this is great" is a remark.
         Some(w) if DET.contains(&w) => ws.iter().any(|x| COPULA.contains(&x.as_str())),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod complaint_tests {
+    use super::*;
+
+    #[test]
+    fn a_complaint_or_a_question_about_the_agent_asks_for_nothing() {
+        for said in [
+            "why is it so slow today",
+            "you keep picking the wrong thing",
+            "it is not selecting anything",
+            "what is wrong with you",
+            "why did you do that, so annoying",
+            "this is really bad, I don't know what the issue is",
+            "it's typing some random stuff, why is it doing that?",
+            "thing went wrong again, so annoying",
+        ] {
+            assert!(is_complaint(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_real_request_is_never_taken_for_a_complaint() {
+        for said in [
+            "Why is it so bad? Anyways, close this tab",
+            "that was wrong, try again",
+            "it is not working, retry",
+            "this is so slow, fix it",
+            "you did the wrong one, I want the other tab",
+            "no, that's wrong, the second one",
+            "it's too loud",
+            "why don't you open Notes",
+            "why is my wifi off",
+            "is it working now?",
+            "you didn't search Reddit on Chrome",
+            "it requires a double click",
+            "it's clicking the wrong thing, scroll down",
+            "so annoying. louder please",
+            "I don't know what's the issue. Uh could you please open Maps?",
+            "the yellow one",
+            "the last profile",
+        ] {
+            assert!(!is_complaint(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn what_was_not_done_is_asked_for() {
+        for said in [
+            "You didn't open the browser.",
+            "You did not search the forum on the browser.",
+            "You didn't close my uh editor as I asked you to, the editor window.",
+            "It requires a double click.",
+            "This one needs a long press.",
+            "It didn't go all the way up, it just moved once.",
+            "You still haven't opened it.",
+        ] {
+            assert!(says_not_done(said), "{said}");
+        }
+        for said in [
+            "I didn't know that.",
+            "It needs to be faster.",
+            "That was not what we planned.",
+            "He hasn't called back.",
+        ] {
+            assert!(!says_not_done(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn an_acknowledgement_is_only_that() {
+        for said in ["All right.", "Yeah, okay.", "cool, thank you", "Um anyways"] {
+            assert!(is_acknowledgement(said), "{said}");
+        }
+        for said in ["all tabs", "right click", "okay open it", "that", "you"] {
+            assert!(!is_acknowledgement(said), "{said}");
+        }
     }
 }

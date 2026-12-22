@@ -659,7 +659,8 @@ pub struct PerceptionConfig {
     /// Use the vision grounder when no accessibility element matches a screen request.
     pub vision_fallback: bool,
     /// A screen read is reused for this long while the change stream reports nothing new and no
-    /// action ran since, in milliseconds. 0 turns it off (every request reads the tree again).
+    /// action ran since, in milliseconds. 0 (the default) reads the tree again for every request:
+    /// a missed event must not leave an old tree in front of the planner.
     /// Without a change stream the short fixed reuse windows apply instead.
     pub tree_clean_ms: u64,
     /// A notification banner counts as recent for this long, in milliseconds.
@@ -684,7 +685,7 @@ impl Default for PerceptionConfig {
             verify_fast: true,
             direct_click: true,
             vision_fallback: true,
-            tree_clean_ms: 8000,
+            tree_clean_ms: 0,
             banner_ttl_ms: 10_000,
         }
     }

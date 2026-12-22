@@ -427,6 +427,10 @@ const NOUNS: &[&str] = &[
     "outputs",
     "notification",
     "photo",
+    "card",
+    "cards",
+    "tile",
+    "tiles",
 ];
 
 fn word_class(w: &str) -> Option<Verb> {
@@ -971,6 +975,8 @@ pub fn decide(list: &[Cand], w: &Weights) -> Verdict {
 fn noun_roles(noun: Option<&str>) -> &'static [&'static str] {
     match noun.unwrap_or("") {
         "link" | "links" | "video" | "videos" | "post" | "posts" | "tweet" | "image" => &["Link"],
+        // What a search or a list found is never a button or a tab.
+        "result" | "results" | "item" | "items" | "entry" => &["Link", "Row", "Cell", "ListItem"],
         "email" | "emails" | "mail" | "message" | "messages" | "chat" | "chats"
         | "conversation" | "thread" | "file" | "files" | "row" | "contact" => {
             &["Row", "Cell", "ListItem"]
@@ -1019,8 +1025,9 @@ pub fn named_element(u: &Utterance, els: &[Element], named: &[String]) -> Option
 }
 
 /// "The first link", "the last email": the n-th item of the content of the window, in reading
-/// order. The content is the vertical stack of three or more alike items (same column, different
-/// heights) with the most area, so a strip of tabs, the toolbar or a sidebar is never it.
+/// order. The content is the set of three or more alike items with the most area: a vertical
+/// stack (same column, different heights) or a grid (same size, two or more rows and columns, as
+/// cards and video tiles are), so a strip of tabs, the toolbar or a sidebar is never it.
 pub fn ordinal_pick(u: &Utterance, els: &[Element]) -> Option<Cand> {
     let o = u.ordinal.as_ref()?;
     // A name that matched nothing ("open chrome first") is not a request for the first item.
@@ -1044,6 +1051,28 @@ pub fn ordinal_pick(u: &Utterance, els: &[Element]) -> Option<Cand> {
         items.sort_by_key(|(_, e)| e.frame.map_or(0, |f| f.0));
         items
     } else {
+        // Items of one size laid out in rows and columns are one grid.
+        let mut grids: Vec<Vec<(usize, &Element)>> = Vec::new();
+        for it in &items {
+            let (_, _, wd, ht) = it.1.frame.unwrap_or_default();
+            let near = |a: i64, b: i64| (a - b).abs() * 10 <= a.max(b);
+            match grids.iter_mut().find(|g| {
+                let (_, _, gw, gh) = g[0].1.frame.unwrap_or_default();
+                near(gw, wd) && near(gh, ht)
+            }) {
+                Some(g) => g.push(*it),
+                None => grids.push(vec![*it]),
+            }
+        }
+        grids.retain(|g| {
+            let distinct = |f: fn((i64, i64, i64, i64)) -> i64| {
+                let mut v: Vec<i64> = g.iter().filter_map(|(_, e)| e.frame.map(f)).collect();
+                v.sort_unstable();
+                v.dedup();
+                v.len()
+            };
+            g.len() >= 3 && distinct(|f| f.0 / 24) >= 2 && distinct(|f| f.1 / 6) >= 2
+        });
         // Group by column (left edge within 24 px, width within 25 percent).
         let mut stacks: Vec<Vec<(usize, &Element)>> = Vec::new();
         for it in items {
@@ -1071,10 +1100,17 @@ pub fn ordinal_pick(u: &Utterance, els: &[Element]) -> Option<Cand> {
                 .map(|(_, e)| e.frame.map_or(0, |f| f.2 * f.3))
                 .sum()
         };
+        let whole = |g: &Vec<(usize, &Element)>| -> i64 {
+            g.iter()
+                .map(|(_, e)| e.frame.map_or(0, |f| f.2 * f.3))
+                .sum()
+        };
         let best = stacks
             .iter()
-            .max_by_key(|s| (area(s), s.len()))
-            .cloned()
+            .map(|s| (area(s), s))
+            .chain(grids.iter().map(|g| (whole(g), g)))
+            .max_by_key(|(a, s)| (*a, s.len()))
+            .map(|(_, s)| s.clone())
             .unwrap_or_default();
         let mut best = best;
         best.sort_by_key(|(_, e)| e.frame.map_or((0, 0), |f| (f.1, f.0)));
@@ -1215,6 +1251,30 @@ mod tests {
         assert_eq!(c.label, "First hit");
         let u = parse_utterance("open the last result");
         assert_eq!(ordinal_pick(&u, &e).unwrap().label, "Third hit");
+    }
+
+    #[test]
+    fn a_grid_of_cards_is_the_content_not_the_sidebar() {
+        let mut t = String::from("e1 Window \"g\" @0,0,1440,900");
+        for (i, y) in [110, 162, 214, 266, 318].iter().enumerate() {
+            t.push_str(&format!("\n e{} Button \"Side {i}\" @20,{y},200,40", i + 2));
+        }
+        for i in 0..6 {
+            let (x, y) = (280 + 320 * (i % 3), 120 + 180 * (i / 3));
+            t.push_str(&format!(
+                "\n e{} Button \"Card {}\" @{x},{y},280,150",
+                i + 7,
+                i + 1
+            ));
+        }
+        let e = els(&t);
+        for (said, want) in [
+            ("tap the fourth card", "Card 4"),
+            ("click the first one", "Card 1"),
+        ] {
+            let u = parse_utterance(said);
+            assert_eq!(ordinal_pick(&u, &e).expect(said).label, want, "{said}");
+        }
     }
 
     #[test]

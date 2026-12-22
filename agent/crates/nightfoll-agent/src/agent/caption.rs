@@ -415,6 +415,13 @@ impl Agent {
     }
 }
 
+impl Agent {
+    /// The "working" mark at the agent cursor, from the end of speech until the reply.
+    pub async fn show_busy(&self, on: bool) {
+        self.mcp.notify_busy(on).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

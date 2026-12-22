@@ -197,6 +197,9 @@ pub struct PlannerInfo {
     pub prompt_tokens: u64,
     /// Generated tokens.
     pub completion_tokens: u64,
+    /// Probability of the first token of the tool name the planner chose, when logprobs are on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_conf: Option<f64>,
 }
 
 /// What the machine context added to one request.
@@ -381,6 +384,9 @@ pub struct RequestReport {
     pub pointer: Vec<PointerResolution>,
     /// Attention view decisions; `None` when it did nothing for this request.
     pub attention: Option<AttentionInfo>,
+    /// What the per-action guards decided in words ("Dark mode is already on, so I left it.").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub guards: Vec<String>,
     /// The log block of a multi-step task: one line per step with its action, check and evidence.
     pub task: Option<String>,
 }
@@ -410,6 +416,7 @@ impl RequestReport {
             skill: None,
             pointer: Vec::new(),
             attention: None,
+            guards: Vec::new(),
             task: None,
         }
     }

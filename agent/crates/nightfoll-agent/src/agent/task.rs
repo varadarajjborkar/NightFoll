@@ -216,6 +216,22 @@ struct AgentDoer<'a> {
     tr: &'a Transcript,
 }
 
+/// Every call the agent chose ran: nothing was refused or declined on the way.
+fn ran_clean(rep: &RequestReport) -> bool {
+    declined(rep).is_none()
+        && !matches!(rep.route, Route::Refused | Route::Cancelled)
+        && rep.calls.iter().all(|c| c.ok == Some(true))
+}
+
+/// What the user declined when asked before a destructive press, if they did.
+fn declined(sub: &RequestReport) -> Option<&str> {
+    sub.refusals
+        .iter()
+        .find(|r| r.ends_with("(risk.intent)"))
+        .and_then(|r| r.rsplit_once(": "))
+        .map(|(what, _)| what)
+}
+
 fn done_from(sub: &RequestReport, did: &str) -> StepDone {
     let calls: Vec<ToolCall> = sub
         .calls
@@ -267,6 +283,13 @@ fn done_from(sub: &RequestReport, did: &str) -> StepDone {
             }
         }
     }
+    // The user was asked before an irreversible press and did not say yes: the task stops here,
+    // with no second approach, whatever else the step ran.
+    if let Some(what) = declined(sub) {
+        d.asked = None;
+        d.failed = Some(format!("I did not {what}"));
+        d.irreversible = true;
+    }
     d
 }
 
@@ -306,6 +329,16 @@ impl StepDoer for AgentDoer<'_> {
             }
         }
         *a.task.block.lock().unwrap_or_else(|e| e.into_inner()) = Some(block);
+        // A search with a web page in front is that page's search, as for a single request.
+        let on_a_page = matches!(ctx.step.kind, Kind::Search(_)) && {
+            let cancel = a.hub.arm();
+            let place = a.current_place(&cancel).await;
+            place.host.is_some()
+                && nf_screen::search_ask(&ctx.step.text).is_some_and(|ask| {
+                    super::place::search_where(&ctx.step.text, &ask, &place)
+                        == super::place::Where::Here
+                })
+        };
         match &ctx.step.kind {
             Kind::TypeValue(_) => self.type_value(ctx).await,
             // Typed words are the user's own, taken from the request, not from the planner's
@@ -321,6 +354,7 @@ impl StepDoer for AgentDoer<'_> {
             // agent reads the list itself, a planner or an ordinal rule could pick a tab button
             // A search is done where the step before left us: in the site's own search box, or by
             // the web search address in a browser, with the user's words as they are.
+            // On a page, only its own box will do: the web search address leaves the site.
             Kind::Search(q)
                 if ctx.failure.is_none()
                     && nf_chains::task::bind::search_calls(
@@ -329,15 +363,29 @@ impl StepDoer for AgentDoer<'_> {
                         q,
                         &ctx.step.text,
                     )
-                    .is_some() =>
+                    .is_some_and(|c| {
+                        !(on_a_page && c.iter().any(|c| c.name == "browser_open_url"))
+                    }) =>
             {
-                let calls = nf_chains::task::bind::search_calls(
+                let mut calls = nf_chains::task::bind::search_calls(
                     ctx.before,
                     ctx.ledger.bound.as_ref(),
                     q,
                     &ctx.step.text,
                 )
                 .unwrap_or_default();
+                // Words typed in a box are searched with return, unless the next step picks
+                // from what the box suggests.
+                let suggestion_next = ctx
+                    .ledger
+                    .steps
+                    .iter()
+                    .skip_while(|s| s.text != ctx.step.text)
+                    .nth(1)
+                    .is_some_and(|s| super::place::wants_suggestion(&s.text));
+                if !suggestion_next && calls.iter().any(|c| c.name == "ui_type") {
+                    calls.push(ToolCall::new("ui_key", json!({ "chord": "return" })));
+                }
                 self.run_direct(ctx, calls, &format!("searched for \"{}\"", q.trim()))
                     .await
             }
@@ -465,10 +513,12 @@ impl AgentDoer<'_> {
             )
             .await;
         a.hub.disarm();
-        rep.route = Route::Planner;
+        if !matches!(rep.route, Route::Refused | Route::Cancelled) {
+            rep.route = Route::Planner;
+        }
         let mut d = done_from(&rep, did);
         d.calls = calls;
-        if rep.calls.iter().all(|c| c.ok == Some(true)) {
+        if ran_clean(&rep) {
             d.failed = None;
         }
         a.task_absorb(rep);
@@ -547,10 +597,12 @@ impl AgentDoer<'_> {
             .await;
         a.hub.disarm();
         calls.push(type_call);
-        rep.route = Route::Planner;
+        if !matches!(rep.route, Route::Refused | Route::Cancelled) {
+            rep.route = Route::Planner;
+        }
         let mut d = done_from(&rep, did);
         d.calls = calls;
-        if rep.calls.iter().all(|c| c.ok == Some(true)) {
+        if ran_clean(&rep) {
             d.failed = None;
         }
         a.task_absorb(rep);

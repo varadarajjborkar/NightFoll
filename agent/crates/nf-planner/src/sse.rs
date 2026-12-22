@@ -62,6 +62,7 @@ pub struct StreamAccumulator {
     finish_reason: Option<String>,
     usage: Usage,
     done: bool,
+    logprobs: Vec<(String, f64)>,
 }
 
 impl StreamAccumulator {
@@ -75,6 +76,7 @@ impl StreamAccumulator {
             finish_reason: None,
             usage: Usage::default(),
             done: false,
+            logprobs: Vec::new(),
         }
     }
 
@@ -102,6 +104,20 @@ impl StreamAccumulator {
         };
         if let Some(fr) = choice.get("finish_reason").and_then(Value::as_str) {
             self.finish_reason = Some(fr.to_string());
+        }
+        if let Some(toks) = choice
+            .get("logprobs")
+            .and_then(|l| l.get("content"))
+            .and_then(Value::as_array)
+        {
+            for t in toks {
+                if let (Some(tok), Some(lp)) = (
+                    t.get("token").and_then(Value::as_str),
+                    t.get("logprob").and_then(Value::as_f64),
+                ) {
+                    self.logprobs.push((tok.to_string(), lp));
+                }
+            }
         }
         let Some(delta) = choice.get("delta") else {
             return Ok(());
@@ -152,7 +168,7 @@ impl StreamAccumulator {
             ttft: self.first_token,
             elapsed: self.started.elapsed(),
             retries: 0,
-            token_logprobs: Vec::new(),
+            token_logprobs: self.logprobs,
         }
     }
 }

@@ -1,0 +1,30 @@
+# NightFoll agent config inside the nf-win test guest (QEMU on the laptop). Installed to C:\nf\config.toml.
+# The guest reaches the laptop models over the QEMU NAT: 10.0.2.2 is the laptop itself.
+[planner]
+base_url = "http://10.0.2.2:8080"
+model = "poodle"
+thinking = false
+timeout_ms = 90000          # the laptop is shared with other jobs: slow answers are not failures in the test bed
+connect_timeout_ms = 3000
+retries = 2
+retry_backoff_ms = 250
+health_timeout_ms = 3000
+soft_timeout_ms = 0          # no early second request, it only adds load
+
+[grounder]
+base_url = "http://10.0.2.2:8081"
+model = "holo"
+timeout_ms = 30000
+connect_timeout_ms = 3000
+retries = 2
+retry_backoff_ms = 250
+health_timeout_ms = 3000
+
+[executor]
+path = "C:\\nf\\bin\\nf-exec-win.exe"
+
+[devices]
+default = "host"
+
+[devices.phone]
+enabled = false

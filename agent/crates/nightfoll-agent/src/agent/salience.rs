@@ -136,6 +136,10 @@ impl Agent {
         if fast.is_some_and(|c| !name_based(c, u.ordinal.is_some())) {
             return SalOut::Pass;
         }
+        // "open Chrome" with Chrome in front: the app, whatever the window says about it.
+        if self.opens_app_in_front(&tr.text, cancel).await {
+            return SalOut::Pass;
+        }
         // "in system settings", "the settings app": the OS is named, it wins the ladder.
         if self.sal.is_scoped(&tr.text) {
             return SalOut::Pass;
@@ -183,9 +187,18 @@ impl Agent {
         if fast.is_none() && strict && !matches!(u.verbs.first(), Some(nf_digest::Verb::Click)) {
             return SalOut::Pass;
         }
-        let Some(els) = self.px_elements_req(cancel, rep, self.gate_reuse()).await else {
+        let Some(mut els) = self.px_elements_req(cancel, rep, self.gate_reuse()).await else {
             return SalOut::Pass;
         };
+        // A result, a video or an item is looked for in the content, never in the bars.
+        if nf_screen::content_kind(&tr.text).is_some() {
+            els = nf_screen::content_elements(&els);
+        }
+        // "the yellow one": a colour is only in the pixels, so unless a label says it, a name
+        // match cannot tell which is meant.
+        if colour_unread(&tr.text, &els) {
+            return SalOut::Pass;
+        }
         let w = &self.sal.weights;
         let named = self.sal.named();
         let list = rank_elements(&u, &els, &named, w);
@@ -226,9 +239,23 @@ impl Agent {
                 {
                     return SalOut::Pass;
                 }
+                // "close Wi-Fi" closes what is open; it is no click on the thing called Wi-Fi.
+                if closes_something_else(&tr.text, &els, &c.r#ref) {
+                    return SalOut::Pass;
+                }
                 self.sal_click(rep, &els, &c.r#ref, &c.reason)
             }
             Verdict::Ask(cs) if cs.len() >= 2 => {
+                // As for a single match: texts that only hold the name of an app do not put a
+                // question where a rule already knows the app.
+                let apps = self.fast.resolver().apps().clone();
+                if fast.is_some()
+                    && cs.iter().all(|c| {
+                        c.name < 100 && c.cover < 0.75 && apps.resolve(&c.span, false).is_some()
+                    })
+                {
+                    return SalOut::Pass;
+                }
                 let refs: Vec<String> = cs.iter().map(|c| c.r#ref.clone()).collect();
                 let choices = nf_screen::choices_of(&els, &refs);
                 if choices.len() < 2 {
@@ -240,6 +267,86 @@ impl Agent {
                 SalOut::Handled
             }
             _ => SalOut::Pass,
+        }
+    }
+
+    /// "open <app>" for the app already in front: nothing on its own screen that bears its name
+    /// is meant, only "click" or a kind of control says that.
+    pub(super) async fn opens_app_in_front(&self, text: &str, cancel: &CancelToken) -> bool {
+        let Some(app) = self.fast.bare_app_open(text) else {
+            return false;
+        };
+        let front = self.front_app_now(cancel).await;
+        let names = self.fast.resolver().apps().names_for(&app);
+        front.is_some_and(|f| names.iter().any(|n| n.eq_ignore_ascii_case(&f)))
+    }
+
+    /// The app in front, read for one question: nothing is kept, a kept front app would be stale
+    /// for the step after.
+    async fn front_app_now(&self, cancel: &CancelToken) -> Option<String> {
+        let out = self
+            .mcp
+            .call_tool("app_list_running", json!({}), Self::call_opts(cancel, 1500))
+            .await;
+        out.ok()
+            .filter(|o| o.ok)
+            .and_then(|o| super::context::front_from(&o))
+    }
+
+    /// Keep which app was in front before the first click of a request.
+    pub(super) async fn note_front_before_click(&self, cancel: &CancelToken) {
+        let empty = self
+            .clicked_in
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none();
+        if empty {
+            let front = self.front_app_now(cancel).await;
+            *self.clicked_in.lock().unwrap_or_else(|e| e.into_inner()) = front;
+        }
+    }
+
+    /// A click that brought another app forward, when the request neither names that app nor
+    /// asks to open anything, did not do what was asked: say what happened, never "Clicked X".
+    pub(super) async fn say_what_came_forward(&self, said: &str, rep: &mut RequestReport) {
+        let before = self
+            .clicked_in
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let Some(before) = before else { return };
+        if !rep
+            .calls
+            .iter()
+            .any(|c| c.tool == "ui_click" && c.ok == Some(true))
+            || asks_to_open(said)
+        {
+            return;
+        }
+        // an app takes a moment to come up after a click
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let Some(after) = self.front_app_now(&CancelToken::new()).await else {
+            return;
+        };
+        let words = spoken(said);
+        let named = self
+            .fast
+            .resolver()
+            .apps()
+            .names_for(&after)
+            .iter()
+            .any(|n| spoken(n).iter().all(|w| words.contains(w)));
+        if after.eq_ignore_ascii_case(&before) || named {
+            return;
+        }
+        rep.rules.push("another_app_came_forward".into());
+        let msg = format!(
+            "My click brought {after} to the front instead of staying in {before}, so I do not \
+             think it did what you asked."
+        );
+        rep.message = msg.clone();
+        if rep.reply.is_some() {
+            rep.reply = Some(msg);
         }
     }
 
@@ -321,9 +428,12 @@ impl Agent {
         if !self.screen_wanted(&tr.text) {
             return (None, false);
         }
-        let Some(els) = self.px_elements_req(cancel, rep, self.gate_reuse()).await else {
+        let Some(mut els) = self.px_elements_req(cancel, rep, self.gate_reuse()).await else {
             return (None, false);
         };
+        if nf_screen::content_kind(&tr.text).is_some() {
+            els = nf_screen::content_elements(&els);
+        }
         let w = &self.sal.weights;
         let list = rank_elements(&u, &els, &self.sal.named(), w);
         let id_of = |r: &str| {
@@ -376,6 +486,18 @@ impl Agent {
             out.push(format!("named: {}", ents.join("; ")));
         }
         Some(out.join("\n"))
+    }
+
+    /// The user's words of the last turns, oldest first.
+    pub(super) fn sal_requests(&self) -> Vec<String> {
+        let g = self.sal.turns.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter().map(|t| t.request.clone()).collect()
+    }
+
+    /// Whether the last turn ended in a question that is still open.
+    pub(super) fn sal_pending(&self) -> bool {
+        let g = self.sal.turns.lock().unwrap_or_else(|e| e.into_inner());
+        g.back().is_some_and(|t| t.pending)
     }
 
     /// Remember a finished request for the next prompt.
@@ -438,4 +560,46 @@ impl Agent {
             g.pop_front();
         }
     }
+}
+
+fn spoken(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The request asks to open or go somewhere, so another app coming forward can be the result.
+fn asks_to_open(said: &str) -> bool {
+    spoken(said).iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "open" | "launch" | "start" | "switch" | "go" | "show" | "play"
+        )
+    })
+}
+
+/// A colour was said that no label on the screen carries.
+fn colour_unread(text: &str, els: &[nf_screen::Element]) -> bool {
+    const COLOURS: [&str; 11] = [
+        "red", "orange", "yellow", "green", "blue", "purple", "violet", "pink", "grey", "gray",
+        "brown",
+    ];
+    spoken(text)
+        .iter()
+        .filter(|w| COLOURS.contains(&w.as_str()))
+        .any(|c| {
+            !els.iter()
+                .any(|e| e.label.to_lowercase().contains(c.as_str()))
+        })
+}
+
+/// The request says close or dismiss and the element is not a thing that closes.
+fn closes_something_else(text: &str, els: &[nf_screen::Element], r: &str) -> bool {
+    let closing = spoken(text).iter().any(|w| w == "close" || w == "dismiss");
+    closing
+        && els.iter().find(|e| e.r#ref == r).is_some_and(|e| {
+            let l = e.label.to_lowercase();
+            !["close", "dismiss", "cross"].iter().any(|w| l.contains(w))
+        })
 }

@@ -532,3 +532,68 @@ async fn the_planner_block_is_off_by_default_and_on_with_the_flag() {
     assert!(all.contains("[attention]"), "{all}");
     assert!(all.contains("Google Chrome"), "{all}");
 }
+
+// The app in front is what "open <its name>" means, though its own window shows the name on a
+// button or in a line of text (a real Chrome showed "There are 2 with that name").
+#[tokio::test]
+async fn open_the_app_in_front_is_the_app_whatever_its_window_says() {
+    const PAGE: &str = "e1 Window \"Start - Google Chrome\" @0,30,900,600\n\
+         \x20 e2 PopUpButton \"Chrome\" @860,40,30,30\n\
+         \x20 e3 StaticText \"Chrome didn't shut down correctly.\" @500,160,300,20\n\
+         \x20 e4 Button \"Help make Google Chrome better\" @500,200,300,30";
+    for phrase in [
+        "open Chrome",
+        "launch Chrome please",
+        "can you open the Chrome app",
+        "go ahead and open Google Chrome",
+    ] {
+        let m = MockExecutor::from_state(state(
+            read(PAGE, "https://example.com/", false),
+            &["Google Chrome"],
+            &["Google Chrome"],
+        ));
+        let a = agent(m.clone(), None, None, |_| {}).await;
+        let r = say(&a, phrase).await;
+        let n = names(&m);
+        assert!(!n.contains(&"ui_click".to_string()), "{phrase}: {n:?}");
+        assert!(
+            n.iter().any(|c| c == "app_open" || c == "app_focus"),
+            "{phrase}: {}",
+            r.render()
+        );
+    }
+}
+
+// A click that lands on something of another app (the Dock over a settings row, real Mac
+// trial of 22 December) is not reported as the click that was asked for.
+#[tokio::test]
+async fn a_click_that_brings_another_app_forward_is_not_reported_as_done() {
+    for (phrase, told) in [
+        ("click subscriptions", true),
+        ("press the subscriptions link", true),
+        ("open subscriptions", false),
+    ] {
+        let (m, a) = plain().await;
+        m.set_args_hook(std::sync::Arc::new(|tool, _, s: &mut MockState| {
+            if tool == "ui_click" {
+                s.running.insert(0, "Messages".into());
+                for w in &mut s.windows {
+                    w.focused = false;
+                }
+                s.windows.push(MockWindow {
+                    app: "Messages".into(),
+                    focused: true,
+                    ..MockWindow::default()
+                });
+            }
+        }));
+        let r = say(&a, phrase).await;
+        assert_eq!(
+            r.message.contains("Messages to the front"),
+            told,
+            "{phrase}: {}",
+            r.render()
+        );
+        assert!(!told || !r.message.contains("Clicked"), "{}", r.message);
+    }
+}

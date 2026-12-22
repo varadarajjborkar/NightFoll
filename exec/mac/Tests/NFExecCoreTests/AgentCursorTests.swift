@@ -38,7 +38,7 @@ final class MockBackend: PointerBackend {
 /// A cursor renderer that records calls and draws nothing.
 final class RecordingCursor: CursorRenderer {
     enum Op: Equatable {
-        case glide(CGPoint, Int), follow(CGPoint), press(CGPoint), release(CGPoint), pulse(CGPoint), touch(Int), hide, caption(String, CGPoint, Int)
+        case glide(CGPoint, Int), follow(CGPoint), press(CGPoint), release(CGPoint), pulse(CGPoint), touch(Int), hide, caption(String, CGPoint, Int), busy(Bool, CGPoint)
     }
     private(set) var ops: [Op] = []
     private(set) var position: CGPoint?
@@ -50,10 +50,29 @@ final class RecordingCursor: CursorRenderer {
     func touch(idleMs: Int) { ops.append(.touch(idleMs)) }
     func hide() { ops.append(.hide) }
     func showCaption(_ text: String, at p: CGPoint, holdMs: Int) { if position == nil { position = p }; ops.append(.caption(text, p, holdMs)) }
+    func busy(_ on: Bool, at p: CGPoint) { ops.append(.busy(on, p)) }
 }
 
 func appWindow(pid: pid_t = 4242, toolkit: AppToolkit = .appkit, layer: Int = 0, front: Bool = true, owner: String = "Notes") -> PointerTargetWindow {
     PointerTargetWindow(pid: pid, windowNumber: 777, layer: layer, owner: owner, toolkit: toolkit, isFrontmostApp: front)
+}
+
+final class BusyMarkTests: XCTestCase {
+    func testTheMarkFollowsTheCursorSettingAndNotTheCaptionOne() {
+        let cursor = AgentCursor()
+        let r = RecordingCursor()
+        var c = CursorConfig()
+        c.caption = false
+        cursor.configure(c, renderer: r)
+        r.follow(to: CGPoint(x: 40, y: 50))
+        cursor.busy(true)
+        cursor.busy(false)
+        XCTAssertEqual(r.ops.suffix(2), [.busy(true, CGPoint(x: 40, y: 50)), .busy(false, CGPoint(x: 40, y: 50))])
+        c.enabled = false
+        cursor.configure(c, renderer: r)
+        cursor.busy(true)
+        XCTAssertEqual(r.ops.count, 3)
+    }
 }
 
 final class CursorConfigTests: XCTestCase {

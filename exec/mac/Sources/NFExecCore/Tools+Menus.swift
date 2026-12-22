@@ -17,14 +17,37 @@ enum ControlCenterPanel {
         return roots
     }
 
+    nonisolated(unsafe) static var onScreenOverride: (() -> Bool)?
+
+    /// A window big enough to be the panel, of the Control Center process. Its status items are
+    /// windows too, no taller than the menu bar.
+    static func isPanel(owner: pid_t, among pids: Set<pid_t>, bounds: CGRect, alpha: Double) -> Bool {
+        pids.contains(owner) && bounds.width >= 150 && bounds.height >= 100 && alpha > 0.05
+    }
+
+    /// Whether the panel is on the screen now. The accessibility tree of the process keeps
+    /// buttons while the panel is closed, so it cannot say this: "Opened Control Center" was
+    /// reported without a press, 36 ms after the request, and nothing had opened.
+    static func onScreen() -> Bool {
+        if let o = onScreenOverride { return o() }
+        if panelRootsOverride != nil { return !tiles(from: panelRoots()).isEmpty }
+        let pids = Set(AppResolver.fresh(bundleID: MenuBars.controlCenterBundle).map(\.processIdentifier))
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
+        return list.contains { d in
+            guard let pid = d[kCGWindowOwnerPID as String] as? Int32,
+                  let b = d[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            let rect = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            return isPanel(owner: pid, among: pids, bounds: rect, alpha: d[kCGWindowAlpha as String] as? Double ?? 1)
+        }
+    }
+
     static func tiles(from roots: [MenuNode]) -> [MenuNode] {
         ControlCenterTiles.flatten(roots).filter { ControlCenterTiles.clickable.contains($0.role) }
     }
 
     /// Presses the Control Center status item and waits for tiles to appear.
     static func open() async throws -> [MenuNode] {
-        let existing = tiles(from: panelRoots())
-        if !existing.isEmpty { return panelRoots() }
+        if onScreen(), !tiles(from: panelRoots()).isEmpty { return panelRoots() }
         let scan = try MenuBars.scan(until: { ExtrasCatalog.controlCenterItem(in: [$0]) != nil })
         guard let k = ExtrasCatalog.controlCenterItem(in: scan.items) else {
             throw ToolFailure(.notFound, "the Control Center icon was not found in the menu bar (\(scan.summary))",
@@ -34,17 +57,17 @@ enum ControlCenterPanel {
         for _ in 0..<20 {
             try? await Task.sleep(nanoseconds: 100_000_000)
             let roots = panelRoots()
-            if !tiles(from: roots).isEmpty { return roots }
+            if onScreen(), !tiles(from: roots).isEmpty { return roots }
         }
         throw ToolFailure(.timeout, "Control Center did not open")
     }
 
     /// Closes the panel with Escape (the status item would only toggle it), then with the status item if it is still there.
     static func close() async {
-        guard !tiles(from: panelRoots()).isEmpty else { return }
+        guard onScreen() else { return }
         try? Keyboard.press(chord: "escape")
         try? await Task.sleep(nanoseconds: 250_000_000)
-        guard !tiles(from: panelRoots()).isEmpty else { return }
+        guard onScreen() else { return }
         if let scan = try? MenuBars.scan(until: { ExtrasCatalog.controlCenterItem(in: [$0]) != nil }),
            let k = ExtrasCatalog.controlCenterItem(in: scan.items) {
             _ = MenuBars.pressStatusItem(scan.items[k])

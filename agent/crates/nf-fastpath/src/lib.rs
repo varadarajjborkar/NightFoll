@@ -50,6 +50,6 @@ pub use macintent::{
 pub use norm::{normalize, numberize, split_compound};
 pub use phonerules::{split_device, PhoneDecision, PhoneRules, PhoneStep};
 pub use resolve::{Resolution, Resolver};
-pub use sites::{lookup as lookup_site, SiteHit, SiteTier};
+pub use sites::{known_domain, lookup as lookup_site, SiteHit, SiteTier};
 pub use spoken::{parse as parse_spoken_url, SpokenUrl};
 pub use webrules::{browser_of_app, browsers_named};

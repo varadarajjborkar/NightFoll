@@ -35,6 +35,8 @@ pub(super) struct Rec<'a> {
     pub ground_ms: f64,
     pub verify_ms: f64,
     pub candidates: Vec<Value>,
+    /// The window's elements as read, so a saved screen can be replayed with its tree.
+    pub elements: Vec<Value>,
 }
 
 /// The directory records go to: the configured one, else `~/nightfoll-data/pointing`.
@@ -90,6 +92,7 @@ pub(super) fn save(root: &Path, r: &Rec<'_>, ts: u64) {
         "cascade": r.step,
         "ms": {"ground": r.ground_ms.round(), "verify": r.verify_ms.round()},
         "candidates": r.candidates,
+        "elements": r.elements,
         "truth": Value::Null,
         "should_ask": Value::Null,
     });

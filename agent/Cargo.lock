@@ -1502,6 +1502,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-guard"
+version = "0.1.0"
+dependencies = [
+ "nf-core-types",
+ "nf-screen",
+ "serde_json",
+]
+
+[[package]]
 name = "nf-history"
 version = "0.1.0"
 dependencies = [
@@ -1654,6 +1663,7 @@ dependencies = [
  "nf-fastpath",
  "nf-fuzzy",
  "nf-grounder",
+ "nf-guard",
  "nf-history",
  "nf-input",
  "nf-mcp",
@@ -1665,6 +1675,7 @@ dependencies = [
  "nf-testkit",
  "nf-vocab",
  "nf-voice",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

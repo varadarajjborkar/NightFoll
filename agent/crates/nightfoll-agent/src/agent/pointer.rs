@@ -480,6 +480,46 @@ pub(super) fn said(notes: &[Note], call: &ToolCall) -> Option<String> {
         .map(|(_, d)| d.clone())
 }
 
+/// The menu bar or Dock call the words "click <desc>" name, if the rules know one.
+fn outside_call(fast: &FastPath, desc: &str) -> Option<ToolCall> {
+    let said = format!("click {}", desc.trim());
+    let Decision::Match(m) = fast.decide(&said, &ContextSnapshot::default()) else {
+        return None;
+    };
+    let [call] = m.calls.as_slice() else {
+        return None;
+    };
+    let named = matches!(call.name.as_str(), "menu_select" | "menubar_click")
+        || (call.name == "app_open" && outside_windows(desc));
+    named.then(|| call.clone())
+}
+
+/// Whether the request is about the menu bar, the Dock or the desktop, which are in no window.
+fn outside_windows(request: &str) -> bool {
+    let r = request.to_lowercase();
+    [
+        "menu bar",
+        "menubar",
+        "apple menu",
+        "apple logo",
+        "dock",
+        "desktop",
+    ]
+    .iter()
+    .any(|p| r.contains(p))
+}
+
+fn in_window(app: &str, title: &str, noun: Option<&str>, target: &str) -> String {
+    let title: String = title.chars().take(80).collect();
+    let noun = noun.unwrap_or("thing");
+    let window = if title.is_empty() {
+        format!("In the {app} window")
+    } else {
+        format!("In the {app} window \"{title}\"")
+    };
+    format!("{window}, the {noun} the user means by: {target}")
+}
+
 impl Agent {
     /// Ground `q` on `shot` and check the point before anything clicks it. Order of trust: an
     /// accessibility element under the point whose label fits the description confirms it (no
@@ -494,16 +534,53 @@ impl Agent {
         q: &Query<'_>,
         els: &[Element],
     ) -> Result<Located, Miss> {
+        // The grounder is told which window the thing is in: measured on real screens it places
+        // the point far better than the words alone.
+        let told = self.told_the_window(q);
+        let q = &Query {
+            instruction: &told,
+            ..*q
+        };
         let mut trail = Trail::default();
         let res = self.locate_inner(shot, trace, q, els, &mut trail).await;
         let res = match res {
             Err(miss) => self.rescue(shot, trace, q, els, &mut trail, miss).await,
             ok => ok,
         };
+        // A point on the user's own words, printed somewhere on the screen, is no target.
+        let res = match res {
+            Ok(l) if self.on_echo(l.screen.0, l.screen.1) => {
+                trail.reason = "the point is on text that repeats the request".into();
+                trail.chosen = None;
+                Err(Miss::Unsure(unsure(q.desc)))
+            }
+            other => other,
+        };
         if self.cfg.pointer.record {
             self.record_pointing(shot, trace, q, els, &trail, &res);
         }
         res
+    }
+
+    /// A plain click described as a menu bar or Dock thing ("on the Apple logo", "Safari in the
+    /// dock"), as the call that presses it by name.
+    fn outside_window_call(&self, call: &ToolCall) -> Option<ToolCall> {
+        if call.name != "ui_click" || call.arguments.as_object()?.len() != 1 {
+            return None;
+        }
+        let desc = call.arguments.get("ref")?.as_str()?.strip_prefix(PREFIX)?;
+        outside_call(&self.fast, desc)
+    }
+
+    /// The grounder target of a click with the window it is in (arm H3-w3 of
+    /// `evals/realscreen`). Other roles, and things outside every window, keep the plain words.
+    fn told_the_window(&self, q: &Query<'_>) -> String {
+        let (app, title) = self.att_window().unwrap_or_else(|| self.px.front());
+        if !matches!(q.role, Role::Click) || app.is_empty() || outside_windows(q.request) {
+            return q.instruction.to_string();
+        }
+        let noun = nf_screen::parse_target(q.request, false).and_then(|t| t.noun);
+        in_window(&app, &title, noun.as_deref(), q.instruction)
     }
 
     async fn locate_inner(
@@ -843,6 +920,17 @@ impl Agent {
                        "frame": e.frame.map(|(x, y, w, h)| json!([x, y, w, h])), "fit": f})
             })
             .collect();
+        let elements = els
+            .iter()
+            .take(300)
+            .map(|e| {
+                json!([
+                    e.role,
+                    e.label.chars().take(60).collect::<String>(),
+                    e.frame.map(|(x, y, w, h)| json!([x, y, w, h]))
+                ])
+            })
+            .collect();
         let decision = match res {
             Ok(_) => "click",
             Err(Miss::Unsure(_)) => "ask",
@@ -878,6 +966,7 @@ impl Agent {
                 ground_ms: t.ground_ms,
                 verify_ms: t.verify_ms,
                 candidates,
+                elements,
             },
             unix_now(),
         );
@@ -897,6 +986,12 @@ impl Agent {
     ) -> Result<Vec<Note>, String> {
         let rewritten = describe_unknown_refs(calls) + trim_descriptions(calls);
         let rewritten = rewritten + fix_vague(calls, request)?;
+        // What is in no window (the menu bar, the Dock) is found by its name, not in pixels.
+        for call in calls.iter_mut() {
+            if let Some(known) = self.outside_window_call(call) {
+                *call = known;
+            }
+        }
         if rewritten > 0 {
             tracing::info!(
                 target: "nf_pointer",
@@ -963,7 +1058,15 @@ impl Agent {
             let Some(target) = parse_target(&format!("click {}", s.desc), false) else {
                 continue;
             };
-            if let Pick::Ref { r#ref, .. } = match_target(&target, &els) {
+            // the page's own elements first: its search box, not the browser's address bar
+            let mut pick = match nf_screen::page_first(request, &els) {
+                Some(page) => match_target(&target, &page),
+                None => Pick::None,
+            };
+            if pick == Pick::None {
+                pick = match_target(&target, &els);
+            }
+            if let Pick::Ref { r#ref, .. } = pick {
                 let at = els.iter().find(|e| e.r#ref == r#ref).and_then(centre);
                 log(
                     rep,
@@ -978,6 +1081,18 @@ impl Agent {
             }
         }
         // 2. The grounder, on one screenshot, checked before use.
+        // A scroll of a pane the words place ("the panel on the right") needs no pointing model.
+        for (i, s) in slots.iter().enumerate() {
+            if found[i].is_none() && calls[s.call].name == "ui_scroll" {
+                if let Some((x, y)) = nf_screen::named_pane(request, &els)
+                    .or_else(|| nf_screen::side_point(request, &els))
+                {
+                    let at = (x as f64, y as f64);
+                    log(rep, s, "ui_scroll", Some(at), "ax", None, 0.0);
+                    found[i] = Some(Found::Point(at.0, at.1));
+                }
+            }
+        }
         let mut shot: Option<Shot> = None;
         for (i, s) in slots.iter().enumerate() {
             if found[i].is_some() {
@@ -1140,6 +1255,16 @@ mod tests {
 
     fn call(name: &str, args: Value) -> ToolCall {
         ToolCall::new(name, args)
+    }
+
+    #[test]
+    fn a_menu_bar_description_needs_no_pixels() {
+        let fast =
+            FastPath::new(&nf_config::FastPathConfig::default()).with_platform(Platform::MacOs);
+        let name = |d: &str| outside_call(&fast, d).map(|c| c.name);
+        assert_eq!(name("on the Apple logo").as_deref(), Some("menu_select"));
+        assert_eq!(name("the battery icon").as_deref(), Some("menubar_click"));
+        assert_eq!(name("the blue Send button"), None);
     }
 
     #[test]

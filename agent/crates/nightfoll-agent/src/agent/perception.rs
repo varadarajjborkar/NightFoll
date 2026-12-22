@@ -25,6 +25,8 @@ struct PxInner {
     state: ScreenState,
     known: HashSet<String>,
     elements: Vec<Element>,
+    /// Frames of the elements left out of `elements` for repeating the request.
+    echo: Vec<(i64, i64, i64, i64)>,
     elements_at: Option<Instant>,
     /// Counts what can change the screen: an event of the change stream, an action that ran.
     epoch: u64,
@@ -396,12 +398,19 @@ impl Agent {
         rep: &mut RequestReport,
         reuse: Option<Duration>,
     ) -> Option<Vec<Element>> {
+        // What the screen did since the last read is asked first: a read is never trusted for
+        // its age alone, and one of an earlier request only where the config allows it.
+        if self.px.stream {
+            self.px_poll(cancel, None).await;
+        }
+        let across = self.cfg.perception.tree_clean_ms > 0;
         let held = {
             let g = self.px.lock();
             match g.elements_at {
                 Some(t)
                     if reuse.is_some_and(|max| t.elapsed() <= max)
-                        && g.elements_epoch == g.epoch =>
+                        && g.elements_epoch == g.epoch
+                        && (across || g.read_trace == rep.trace_id) =>
                 {
                     return Some(g.elements.clone())
                 }
@@ -422,7 +431,8 @@ impl Agent {
         }
         // The window the user attends to, not the host terminal in front of it.
         let epoch0 = self.px.epoch();
-        if let Some(els) = self.attended_elements(cancel, rep, reuse).await {
+        if let Some(mut els) = self.attended_elements(cancel, rep, reuse).await {
+            self.drop_echoes(&mut els, &rep.transcript);
             let mut g = self.px.lock();
             g.elements.clone_from(&els);
             g.elements_at = Some(Instant::now());
@@ -450,7 +460,11 @@ impl Agent {
             self.px.lock().elements_at = None;
             return None;
         }
-        let els = parse_tree(o.data.get("tree").and_then(Value::as_str).unwrap_or(""));
+        let mut els = parse_tree(o.data.get("tree").and_then(Value::as_str).unwrap_or(""));
+        if let Some(b) = self.att_bounds() {
+            els.retain(|e| nf_attention::within(&b, e));
+        }
+        self.drop_echoes(&mut els, &rep.transcript);
         let mut g = self.px.lock();
         g.elements.clone_from(&els);
         g.elements_at = Some(Instant::now());
@@ -459,6 +473,31 @@ impl Agent {
         drop(g);
         self.note_list(&els, epoch0);
         Some(els)
+    }
+
+    /// Text that quotes the request (a log or terminal printing it) is neither matched nor
+    /// clicked; where it is, is kept so a grounder point on it is refused too.
+    fn drop_echoes(&self, els: &mut Vec<Element>, said: &str) {
+        let said = [said.to_string()];
+        let mut at = Vec::new();
+        els.retain(|e| {
+            let echo = [&e.label, &e.value]
+                .iter()
+                .any(|t| nf_screen::is_echo(&e.role, t, &said));
+            if echo {
+                at.extend(e.frame);
+            }
+            !echo
+        });
+        self.px.lock().echo = at;
+    }
+
+    /// Whether the point lies on text that quotes the request.
+    pub(super) fn on_echo(&self, x: f64, y: f64) -> bool {
+        self.px.lock().echo.iter().any(|&(l, t, w, h)| {
+            let (x, y) = (x.round() as i64, y.round() as i64);
+            x >= l && x <= l + w && y >= t && y <= t + h
+        })
     }
 
     /// The elements for a step of this request: the read this request already made when nothing
@@ -498,7 +537,11 @@ impl Agent {
         rep: &mut RequestReport,
     ) -> Option<ToolCall> {
         let cfg = &self.cfg.perception;
-        if !cfg.enabled || !cfg.direct_click || !tr.text.to_lowercase().contains("open") {
+        if !cfg.enabled
+            || !cfg.direct_click
+            || !tr.text.to_lowercase().contains("open")
+            || self.opens_app_in_front(&tr.text, cancel).await
+        {
             return None;
         }
         let els = self
@@ -598,18 +641,39 @@ impl Agent {
         // "Open Aryan Morkar": a name that is no app, asked while a list of people is in front,
         // is a row of that list, not an app to launch.
         let mut contact = false;
+        if self.opens_app_in_front(&tr.text, cancel).await {
+            return ScreenRoute::Planner;
+        }
         if !is_screen_request(&tr.text, blocking) {
             if !self.names_a_contact(&tr.text) {
                 return ScreenRoute::Planner;
             }
             contact = true;
         }
-        let Some(target) = parse_target(&tr.text, blocking) else {
+        let Some(mut target) = parse_target(&tr.text, blocking) else {
             return ScreenRoute::Planner;
         };
+        // "the first video": a kind of content, not a name to look for in labels.
+        let content = nf_screen::content_kind(&tr.text);
+        if let Some(kind) = content {
+            if target.quant.is_some() && target.name == [kind] {
+                target.name.clear();
+                target.noun = Some("result".into());
+            }
+        }
         let g = trace.stage("screen");
         self.px_poll(cancel, Some(rep)).await;
-        let els = self.px_elements_req(cancel, rep, None).await;
+        let mut els = self.px_elements_req(cancel, rep, None).await;
+        // A page that shows nothing of the kind asked for may still be loading: read it once
+        // more before pointing at the screenshot.
+        if content.is_some()
+            && els.as_deref().is_some_and(|e| {
+                match_target(&target, &nf_screen::content_elements(e)) == Pick::None
+            })
+        {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            els = self.px_elements_req(cancel, rep, None).await;
+        }
         g.finish();
         if contact && !els.as_deref().is_some_and(nf_screen::looks_like_list) {
             return ScreenRoute::Planner;
@@ -617,8 +681,18 @@ impl Agent {
         if contact {
             rep.rules.push("contact_row".into());
         }
+        // Content is never looked for in the bars, so there is no second try on the whole window.
+        if content.is_some() {
+            els = els.map(|e| nf_screen::content_elements(&e));
+        }
         let mut pick = match &els {
-            Some(e) => match_target(&target, e),
+            Some(e) => match nf_screen::page_first(&tr.text, e) {
+                Some(page) => match match_target(&target, &page) {
+                    Pick::None => match_target(&target, e),
+                    found => found,
+                },
+                None => match_target(&target, e),
+            },
             None => Pick::None,
         };
         // "the chat at the top": a kind and a place, or two equal matches told apart by place.

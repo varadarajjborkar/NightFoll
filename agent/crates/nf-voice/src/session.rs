@@ -411,6 +411,10 @@ impl Worker {
     }
 
     fn finalize(&mut self, eos: Instant, waited_ms: u64) {
+        if self.heard_speech {
+            let empty = String::new;
+            self.emit_marker(empty(), waited_ms);
+        }
         let (text, raw, changes, conf, words) = if !self.heard_speech {
             (String::new(), String::new(), Vec::new(), None, Vec::new())
         } else if !self.speech_since_partial
@@ -486,6 +490,25 @@ impl Worker {
         }
     }
 
+    /// The end of speech, before the decode: see [`Transcript::ended`].
+    fn emit_marker(&self, text: String, endpoint_wait_ms: u64) {
+        let _ = self.out.send(Transcript {
+            turn: self.turn,
+            ended: true,
+            raw_text: text.clone(),
+            text,
+            corrections: Vec::new(),
+            is_final: false,
+            start_ms: self.turn_start_pos / MS as u64,
+            end_ms: self.last_speech_pos / MS as u64,
+            latency_ms: 0,
+            endpoint_wait_ms,
+            confidence: None,
+            words: Vec::new(),
+            emitted_at: Instant::now(),
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit(
         &self,
@@ -506,6 +529,7 @@ impl Worker {
         };
         let _ = self.out.send(Transcript {
             turn: self.turn,
+            ended: false,
             text,
             raw_text,
             corrections,

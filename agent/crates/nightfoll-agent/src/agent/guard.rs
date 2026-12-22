@@ -189,6 +189,10 @@ pub(crate) fn is_unasked_repeat(
         && last.call.arguments == call.arguments
         && !nf_chains::gate::has_verb(request)
         && !words(request).iter().any(|w| REPEAT.contains(&w.as_str()))
+        // "you haven't clicked it yet": the last try did not do it.
+        && !["haven't", "didn't", "hasn't", "haven\u{2019}t", "didn\u{2019}t"]
+            .iter()
+            .any(|n| request.to_lowercase().contains(n))
 }
 
 /// An utterance longer than this many words is a ramble: a destructive verb counts only in its

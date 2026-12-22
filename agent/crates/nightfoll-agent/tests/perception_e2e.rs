@@ -463,7 +463,7 @@ async fn the_safety_floor_still_guards_a_screen_click() {
     let r = say(&a, "click unlock").await;
     assert_eq!(r.route, Route::Refused, "{}", r.render());
     assert!(
-        r.message.contains("floor.protected_surface"),
+        r.floor.iter().any(|e| e.code == "floor.protected_surface"),
         "{}",
         r.message
     );

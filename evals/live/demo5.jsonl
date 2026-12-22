@@ -1,0 +1,13 @@
+{"source": "demo5", "text": "I don't know what is going on, it keeps clicking something odd. Why is it like this?", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo5", "text": "It's not choosing and picking.", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo5", "text": "This is really getting bad, you are so random.", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo5", "text": "All right.", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo5", "text": "Yeah, okay.", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo5", "text": "It seems this model is fine but it is doing so badly, I don't know what's the issue.", "expect": ["reply", "ignored"], "args": {}}
+{"source": "demo5", "text": "Why is it so bad? Anyways, close this tab.", "expect": ["browser_tab_close"], "args": {}}
+{"source": "demo5", "text": "you keep getting it wrong. Uh could you please open Notes?", "expect": ["app_open", "app_focus"], "args": {}}
+{"source": "demo5", "text": "that didn't work at all. Please reduce the brightness by ten percent.", "expect": ["display_change_brightness"], "args": {"delta": -10}}
+{"source": "demo5", "text": "Uh could you please open Safari and search for um github dot com?", "expect": ["browser_open_url", "browser_tab_new"], "args": {"url": "*github.com*"}, "anywhere": true}
+{"source": "demo5", "text": "open Chrome and search uh quickly for desk lamps?", "expect": ["browser_open_url"], "args": {"url": "*desk+lamps*"}, "anywhere": true}
+{"source": "demo5", "text": "close the previous tab", "expect": ["reply"], "args": {}}
+{"source": "demo5", "text": "could you please increase the volume by uh no not that don't do anything, could you increase the brightness by three percent", "expect": ["display_change_brightness"], "args": {"delta": 3}}

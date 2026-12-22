@@ -153,6 +153,28 @@ pub(crate) fn has_document_view(tree: &str) -> bool {
         .any(|e| matches!(e.role.as_str(), "WebArea" | "TextArea"))
 }
 
+/// -1 for "scroll up", 1 for "scroll down"; `None` for anything else, a negated one too.
+fn scroll_direction(text: &str) -> Option<i64> {
+    let w: Vec<String> = text
+        .to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    let at = w.iter().position(|x| x == "scroll")?;
+    if w[..at]
+        .iter()
+        .any(|x| matches!(x.as_str(), "not" | "don't" | "stop" | "never"))
+    {
+        return None;
+    }
+    w[at + 1..].iter().take(3).find_map(|x| match x.as_str() {
+        "up" => Some(-1),
+        "down" => Some(1),
+        _ => None,
+    })
+}
+
 fn squash(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_alphanumeric())
@@ -182,6 +204,19 @@ impl Agent {
         let choice = nf_screen::parse_choice(text);
         let pane = nf_fastpath::parse_pane_scroll(text);
         let media = nf_fastpath::parse_media_view(text);
+        // "scroll up for Claude Code": a pane called by its own title.
+        if pane.is_none() {
+            if let Some(dir) = scroll_direction(text) {
+                if let Some(at) = self.titled_pane_point(text, cancel).await {
+                    rep.rules.push("scroll.titled".into());
+                    let call =
+                        ToolCall::new("ui_scroll", json!({"x": at.0, "y": at.1, "dy": dir * 5}));
+                    let steps = self.run_one(call, tr, trace, cancel, rep, started).await;
+                    self.finish_fast(tr, &steps, rep);
+                    return true;
+                }
+            }
+        }
         if pane.is_none()
             && media.is_none()
             && extent.is_none()
@@ -565,12 +600,8 @@ impl Agent {
         true
     }
 
-    /// The centre of the pane the words mean, from the accessibility tree of the front window.
-    async fn pane_point(
-        &self,
-        role: nf_fastpath::PaneRole,
-        cancel: &CancelToken,
-    ) -> Option<(i64, i64)> {
+    /// The centre of the pane whose title the request says, in the window in front.
+    async fn titled_pane_point(&self, text: &str, cancel: &CancelToken) -> Option<(i64, i64)> {
         let o = self
             .mcp
             .call_tool(
@@ -582,11 +613,40 @@ impl Agent {
             .ok()
             .filter(|o| o.ok)?;
         let els = nf_screen::parse_tree(o.data.get("tree").and_then(Value::as_str).unwrap_or(""));
+        let at = nf_screen::named_pane(text, &els);
+        if at.is_some() {
+            *self.last_pane.lock().unwrap_or_else(|e| e.into_inner()) = at;
+        }
+        at
+    }
+
+    /// The centre of the pane the words mean, from the accessibility tree of the front window.
+    async fn pane_point(
+        &self,
+        role: nf_fastpath::PaneRole,
+        cancel: &CancelToken,
+    ) -> Option<(i64, i64)> {
         let place = match role {
             nf_fastpath::PaneRole::List => nf_screen::PanePlace::List,
             nf_fastpath::PaneRole::Main => nf_screen::PanePlace::Main,
+            nf_fastpath::PaneRole::Same => {
+                return *self.last_pane.lock().unwrap_or_else(|e| e.into_inner());
+            }
         };
-        nf_screen::pick_pane(&els, place)
+        let o = self
+            .mcp
+            .call_tool(
+                "ui_tree",
+                json!({"max_depth": 14, "max_nodes": 300}),
+                Self::call_opts(cancel, 4000),
+            )
+            .await
+            .ok()
+            .filter(|o| o.ok)?;
+        let els = nf_screen::parse_tree(o.data.get("tree").and_then(Value::as_str).unwrap_or(""));
+        let at = nf_screen::pick_pane(&els, place);
+        *self.last_pane.lock().unwrap_or_else(|e| e.into_inner()) = at;
+        at
     }
 
     pub(super) async fn tabs_of(
@@ -902,7 +962,8 @@ impl Agent {
         rep: &mut RequestReport,
         started: Instant,
     ) -> bool {
-        if self.fast.resolver().is_app_exactly(name) {
+        // "close my account" ends an account; a window called "Account" is not the thing meant.
+        if self.fast.resolver().is_app_exactly(name) || nf_chains::risk::ends_account(&tr.text) {
             return false;
         }
         let Ok(o) = self

@@ -53,9 +53,12 @@ impl Drop for MockOpenAi {
 impl MockOpenAi {
     /// Bind to `127.0.0.1:0` and start serving.
     pub async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock server");
+        Self::start_at("127.0.0.1:0").await
+    }
+
+    /// Bind to `addr` and start serving: a host that comes back where it was.
+    pub async fn start_at(addr: &str) -> Self {
+        let listener = TcpListener::bind(addr).await.expect("bind mock server");
         let addr = listener.local_addr().expect("local addr");
         let shared = Arc::new(Shared {
             script: Mutex::new(VecDeque::new()),

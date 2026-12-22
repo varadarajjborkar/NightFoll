@@ -212,6 +212,8 @@ enum Act {
     PageSearch,
     Link(String),
     Suggestion(usize),
+    /// A result of a sent social search.
+    Found(usize),
     PlayPause,
     Button(String),
     Text,
@@ -1094,15 +1096,15 @@ fn page_tree(t: &mut Tree, tab: Tab, b: &Browser) {
                     }
                 }
                 SocialState::Results => {
-                    for i in 0..4 {
+                    for (i, r) in sites::social_results(query).iter().enumerate() {
                         t.el(
                             1,
                             "Link",
-                            &clean_label(&format!("Post {} about {query} | @user{}", i + 1, i + 1)),
+                            &clean_label(&format!("{r} | @user{}", i + 1)),
                             None,
                             (20, 120 + 70 * i as i64, 600, 60),
                             "",
-                            Act::Noop,
+                            Act::Found(i),
                         );
                     }
                 }
@@ -1592,6 +1594,25 @@ impl World {
                     return ok();
                 }
                 Self::navigate(s, &front, &url, false);
+            }
+            Act::Found(i) => {
+                let pick = if wrong { i + 1 } else { i };
+                let mut ev: Option<String> = None;
+                if let Some(AppKind::Browser(b)) = s.apps.get_mut(&front) {
+                    if let Some(tab) = b.tabs.get_mut(b.active) {
+                        if let Page::Social { query, state } = &mut tab.page {
+                            let label = sites::social_results(query)
+                                .get(pick)
+                                .cloned()
+                                .unwrap_or_default();
+                            *state = SocialState::Picked(label.clone());
+                            ev = Some(format!("picked:{front}:{label}"));
+                        }
+                    }
+                }
+                if let Some(e) = ev {
+                    s.push_ev(e);
+                }
             }
             Act::Suggestion(i) => {
                 let pick = if wrong { i + 1 } else { i };

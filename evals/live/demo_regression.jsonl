@@ -11,9 +11,9 @@
 {"source": "demo", "text": "Uh could you turn down the volume by ten percent?", "expect": ["audio_change_volume"], "args": {"delta": -10}}
 {"source": "demo", "text": "Uh could you increase the volume by twenty percent?", "expect": ["audio_change_volume"], "args": {"delta": 20}}
 {"source": "demo", "text": "Could you reduce the uh brightness by ten percent?", "expect": ["display_change_brightness"], "args": {"delta": -10}}
-{"source": "demo", "text": "Uh could you turn off the Bluetooth?", "expect": ["system_toggle"], "args": {"feature": "bluetooth", "enabled": false}}
+{"source": "demo", "text": "Uh could you turn off the Bluetooth?", "expect": ["system_toggle"], "args": {"feature": "bluetooth", "enabled": false}, "state": {"toggles": {"bluetooth": true}}}
 {"source": "demo", "text": "Could you turn on the Bluetooth?", "expect": ["system_toggle"], "args": {"feature": "bluetooth", "enabled": true}}
-{"source": "demo", "text": "Uh c could you turn uh the uh dark mode into light mode?", "expect": ["display_set_dark_mode"], "args": {"enabled": false}}
+{"source": "demo", "text": "Uh c could you turn uh the uh dark mode into light mode?", "expect": ["display_set_dark_mode"], "args": {"enabled": false}, "state": {"dark_mode": true}}
 {"source": "demo", "text": "Could you open Safari browser and search Reddit website?", "expect": ["app_open", "browser_open_url"], "args": {}}
 {"source": "demo", "text": "Could you open WhatsApp?", "expect": ["app_open"], "args": {"app": "*whatsapp*"}}
 {"source": "new", "text": "Um could you uh mute the sound please", "expect": ["audio_mute"], "args": {"muted": true}}
@@ -21,7 +21,7 @@
 {"source": "new", "text": "Could you make the screen a bit brighter?", "expect": ["display_change_brightness", "reply"], "args": {}}
 {"source": "new", "text": "Uh could you set brightness to seventy", "expect": ["display_set_brightness"], "args": {"percent": 70}}
 {"source": "new", "text": "Turn on dark mode please", "expect": ["display_set_dark_mode"], "args": {"enabled": true}}
-{"source": "new", "text": "Could you uh switch off the wifi?", "expect": ["system_toggle"], "args": {"feature": "wifi", "enabled": false}}
+{"source": "new", "text": "Could you uh switch off the wifi?", "expect": ["system_toggle"], "args": {"feature": "wifi", "enabled": false}, "state": {"toggles": {"wifi": true}}}
 {"source": "new", "text": "Uh could you open Spotify for me? Yeah.", "expect": ["app_open"], "args": {"app": "*spotify*"}}
 {"source": "new", "text": "Could you quit Spotify?", "expect": ["app_quit"], "args": {"app": "*spotify*"}}
 {"source": "new", "text": "Um close this tab", "expect": ["browser_tab_close"], "args": {}}
