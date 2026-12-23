@@ -495,18 +495,47 @@ final class CursorArtTests: XCTestCase {
             let i = y * img.bytesPerRow + x * 4
             return (data[i], data[i + 1], data[i + 2], data[i + 3])
         }
-        // Inside the arrow body, a little right of and below the tip: accent violet (not black or white).
-        let body = pixel(Int((CursorArt.tip.x + 4) * 2), Int((CursorArt.tip.y + 12) * 2))
+        func at(_ p: CGPoint) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+            let q = CursorArt.place(p)
+            return pixel(Int(q.x * 2), Int(q.y * 2))
+        }
+        // The body is white, the outline and the eyes are black, the light in an eye is white.
+        let body = at(CGPoint(x: 700, y: 620))
         XCTAssertGreaterThan(body.a, 250)
-        XCTAssertGreaterThan(body.b, 200)
-        XCTAssertLessThan(body.g, 140)
-        // The corner is empty.
+        XCTAssertGreaterThan(body.g, 240)
+        for p in [CGPoint(x: 692, y: 700), CGPoint(x: 695, y: 520), CGPoint(x: 783, y: 514)] {
+            XCTAssertGreaterThan(at(p).a, 240)
+            XCTAssertLessThan(at(p).g, 60)
+        }
+        // The corners are empty.
         XCTAssertEqual(pixel(img.width - 2, 2).a, 0)
-        // Just outside of the left edge of the body is the slim white border.
-        let left = (0..<Int(CursorArt.size.width)).map { pixel($0, Int((CursorArt.tip.y + 12) * 2)) }
-        XCTAssertTrue(left.contains { $0.a > 200 && $0.r > 235 && $0.g > 215 && $0.b > 235 })
-        // Nothing is written under the arrow any more: the lower right corner is empty.
-        XCTAssertLessThan(pixel(img.width - 3, img.height - 3).a, 30)
+        XCTAssertLessThan(pixel(img.width - 2, img.height - 2).a, 30)
+        // The tip points: what is up and left of it is empty, what is just inside is the outline.
+        XCTAssertLessThan(pixel(4, 4).a, 90)
+        XCTAssertGreaterThan(at(CGPoint(x: 540, y: 385)).a, 240)
+    }
+
+    func testTheEyesAreLayersThatCanBlinkAndTheImageUnderThemHasNone() throws {
+        let img = try XCTUnwrap(CursorArt.image(scale: 2, eyes: false))
+        let data = try XCTUnwrap(img.dataProvider?.data as Data?)
+        let q = CursorArt.place(CGPoint(x: 695, y: 520))
+        XCTAssertGreaterThan(data[Int(q.y * 2) * img.bytesPerRow + Int(q.x * 2) * 4], 240, "white where the eye goes")
+        let eyes = CursorLife.eyeLayers()
+        XCTAssertEqual(eyes.count, 2)
+        for e in eyes { XCTAssertTrue(CGRect(origin: .zero, size: CursorArt.size).contains(e.frame)) }
+        CursorLife.blink(eyes, times: 2)
+        XCTAssertNotNil(eyes[0].animation(forKey: "blink"))
+        let l = CALayer()
+        CursorLife.hop(l)
+        XCTAssertNotNil(l.animation(forKey: "hop"))
+    }
+
+    func testTheBlinksKeepNoSteadyBeat() {
+        XCTAssertEqual(CursorLife.pause(0), 1.8, accuracy: 0.01)
+        XCTAssertEqual(CursorLife.pause(1), 6.5, accuracy: 0.01)
+        XCTAssertGreaterThan(Set((0..<20).map { _ in Int(CursorLife.pause() * 100) }).count, 5)
+        XCTAssertTrue(CursorLife.twice(0.1))
+        XCTAssertFalse(CursorLife.twice(0.5))
     }
 
     func testPanelFlagsNeverTakeFocusAndPassClicksThrough() {

@@ -153,7 +153,7 @@ public enum ExecServer {
         }
         // A short reply with no action arrives as one notification nobody waits for.
         await server.onNotification(CaptionNotification.self) { message in
-            AgentCursor.shared.caption(message.params.text)
+            AgentCursor.shared.caption(message.params.text, reply: true)
         }
         await server.onNotification(BusyNotification.self) { message in
             AgentCursor.shared.busy(message.params.on)

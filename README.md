@@ -24,7 +24,7 @@ NightFoll is an open voice agent that controls your computer. It understands nat
 - **Screen awareness.** Finds things by name, type, colour or position, in native apps and on the web.
 - **Multi-step tasks.** Plans, acts, checks the result and continues until the task is complete.
 - **Undo.** Remembers its own actions and can reverse them.
-- **Its own cursor.** Works with a separate on-screen cursor, so yours stays free.
+- **Its own cursor.** A small blinking character does the pointing, so your own pointer stays free.
 - **Private by design.** Speech, screen content and models stay on your own network.
 
 | You say | NightFoll |

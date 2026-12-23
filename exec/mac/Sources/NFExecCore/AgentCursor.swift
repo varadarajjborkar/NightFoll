@@ -165,13 +165,16 @@ public final class AgentCursor: @unchecked Sendable {
     /// Shows a caption under the cursor: the text the agent sent with an action or as a short reply.
     /// Draws on the main thread and returns at once, so it adds nothing to the action's time. Without
     /// the overlay (tests, dry runs) nothing is drawn.
-    func caption(_ raw: String?) {
+    ///
+    /// A reply or a question is shown whole and stays long enough to be read and answered.
+    func caption(_ raw: String?, reply: Bool = false) {
         let c = config
         guard c.enabled, c.caption else { return }
-        let text = CaptionText.clip(raw, max: c.captionChars)
+        let text = CaptionText.clip(raw, max: c.captionChars, reply: reply)
         guard !text.isEmpty else { return }
         let r = renderer
-        r.showCaption(text, at: r.position ?? Mouse.location(), holdMs: max(c.idleFadeMs, 2600))
+        let hold = reply ? CaptionText.replyHoldMs(text) : 2600
+        r.showCaption(text, at: r.position ?? Mouse.location(), holdMs: max(c.idleFadeMs, hold))
     }
 
     /// Longest the "working" mark stays with nothing else said.

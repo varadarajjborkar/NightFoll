@@ -4,45 +4,83 @@ import Foundation
 import QuartzCore
 import ScreenCaptureKit
 
-/// The look of the NightFoll cursor: the violet arrow with three round corners (the user's design of
-/// 22 December 2026) with a very slim white edge, nothing like the system arrow. Drawn as a path, so it
-/// is sharp at every scale, into a bitmap a unit test can check without any window.
+/// The look of the NightFoll cursor: a small round character with a pointed ear that is the tip, a thick black
+/// outline and two eyes that look where it points. Drawn as paths, so
+/// it is sharp at every scale, into a bitmap a unit test can check without any window.
 enum CursorArt {
-    /// Logical size of the image and the point of the arrow tip inside it (top-left origin).
-    static let size = CGSize(width: 38, height: 38)
-    static let tip = CGPoint(x: 8, y: 8)
-    /// #B879FC, the colour of the design.
-    static let accent = CGColor(srgbRed: 184 / 255, green: 121 / 255, blue: 252 / 255, alpha: 1)
-    /// Width of the white edge that shows around the arrow.
-    static let edge: CGFloat = 0.8
+    /// Logical size of the image and the point of the tip inside it (top-left origin).
+    static let size = CGSize(width: 44, height: 41)
+    static let tip = CGPoint(x: 6, y: 6)
+    /// #63C8FD, the sky blue behind the character in the design: the colour of the pill and the rings.
+    static let accent = CGColor(srgbRed: 99 / 255, green: 200 / 255, blue: 253 / 255, alpha: 1)
+    /// The black of the outline, also for words on the blue.
+    static let ink = CGColor(srgbRed: 0.03, green: 0.04, blue: 0.06, alpha: 1)
 
-    /// Height of the arrow in points; the design is 942 units high.
-    static let arrowHeight: CGFloat = 27
-    /// Where it points, in units of the design: the outermost spot of the round corner at the top left.
-    static let hot = CGPoint(x: 343, y: 192)
+    /// Height of the character in points; the design is 353 units high.
+    static let arrowHeight: CGFloat = 32
+    static let unit: CGFloat = arrowHeight / 353
+    /// Where it points, in units of the design: the outermost spot of the ear at the top left.
+    static let hot = CGPoint(x: 523.6, y: 376.6)
 
-    /// The outline in units of the design (1254 x 1254, y down), measured from the picture: round corners at
-    /// the tip, the right and the bottom, straight edges that touch them, and one hollow between the last two.
-    static let design: CGPath = {
-        let p = CGMutablePath()
-        let deg = CGFloat.pi / 180
-        p.addRelativeArc(center: CGPoint(x: 422, y: 270), radius: 112, startAngle: 177 * deg, delta: 132.4 * deg)
-        p.addRelativeArc(center: CGPoint(x: 1005, y: 728), radius: 94, startAngle: -50.6 * deg, delta: 140.6 * deg)
-        p.addRelativeArc(center: CGPoint(x: 795, y: 1010), radius: 188, startAngle: -90 * deg, delta: -53.3 * deg)
-        p.addRelativeArc(center: CGPoint(x: 444, y: 1004), radius: 96, startAngle: 36.7 * deg, delta: 140.3 * deg)
-        p.closeSubpath()
-        return p
-    }()
+    /// The outline and the white body in units of the design (y down), measured from the picture.
+    private static let outer: [(CGFloat, CGFloat)] = [
+        (871.0, 545.0), (863.4, 590.9), (843.9, 632.7), (815.2, 668.2), (778.7, 695.1), (736.7, 711.9), (692.0, 717.5),
+        (647.2, 712.2), (604.9, 695.9), (567.5, 669.5), (537.8, 634.0), (518.7, 591.4), (512.7, 545.0), (514.2, 526.3),
+        (517.3, 507.9), (520.3, 489.2), (520.3, 464.9), (517.5, 448.3), (514.5, 429.7), (513.0, 410.1), (515.5, 391.6),
+        (523.6, 376.6), (537.7, 367.4), (558.5, 367.8), (586.0, 381.8), (607.8, 393.1), (622.0, 394.9), (633.5, 392.5),
+        (641.8, 390.4), (658.3, 386.5), (675.0, 383.6), (692.0, 382.0), (734.9, 384.9), (776.8, 398.1), (815.0, 422.0),
+        (845.7, 456.3), (865.2, 498.6),
+    ]
+    private static let inner: [(CGFloat, CGFloat)] = [
+        (846.3, 545.0), (838.7, 584.3), (820.4, 619.1), (793.5, 646.5), (761.6, 665.5), (727.1, 676.0), (692.0, 678.4),
+        (657.6, 673.5), (625.2, 660.7), (596.4, 640.6), (572.9, 613.8), (557.1, 581.1), (550.5, 545.0), (550.8, 530.2),
+        (552.5, 515.3), (554.9, 500.4), (557.3, 482.2), (557.1, 470.2), (555.0, 456.1), (550.6, 438.4), (545.0, 417.3),
+        (546.1, 399.1), (567.9, 402.2), (597.3, 419.4), (613.6, 424.2), (624.6, 423.5), (634.0, 420.7), (642.9, 417.1),
+        (649.6, 414.6), (663.4, 410.6), (677.6, 407.8), (692.0, 406.3), (728.5, 408.6), (764.5, 419.4), (797.6, 439.4),
+        (824.4, 468.5), (841.5, 504.9),
+    ]
 
-    /// The arrow with the spot it points at on `origin`.
-    static func arrowPath(origin o: CGPoint) -> CGPath {
-        let k = arrowHeight / 942
-        var t = CGAffineTransform(translationX: o.x - hot.x * k, y: o.y - hot.y * k).scaledBy(x: k, y: k)
-        return design.copy(using: &t) ?? design
+    /// An eye: the black disc and the light in it, which reaches over its edge.
+    struct Eye {
+        var centre: CGPoint, radius: CGFloat
+        var light: CGPoint, lightRadius: CGFloat
+    }
+    static let eyes = [
+        Eye(centre: CGPoint(x: 688.5, y: 512.5), radius: 34.5, light: CGPoint(x: 663.5, y: 493.5), lightRadius: 13.5),
+        Eye(centre: CGPoint(x: 776.5, y: 506), radius: 34.3, light: CGPoint(x: 752, y: 487.5), lightRadius: 13),
+    ]
+
+    /// A smooth closed curve through the points.
+    static func curve(_ p: [(CGFloat, CGFloat)]) -> CGPath {
+        let path = CGMutablePath()
+        let n = p.count
+        func far(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat)) -> CGFloat { hypot(a.0 - b.0, a.1 - b.1) }
+        // The direction at a point: the nearer neighbour counts more, so points at uneven distances make no corner.
+        func slope(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat), _ c: (CGFloat, CGFloat)) -> (CGFloat, CGFloat) {
+            let l = far(a, b), r = far(b, c)
+            func one(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat) -> CGFloat { ((b - a) / l * r + (c - b) / r * l) / (l + r) }
+            return (one(a.0, b.0, c.0), one(a.1, b.1, c.1))
+        }
+        path.move(to: CGPoint(x: p[0].0, y: p[0].1))
+        for i in 0..<n {
+            let a = p[(i + n - 1) % n], b = p[i], c = p[(i + 1) % n], d = p[(i + 2) % n]
+            let third = far(b, c) / 3, out = slope(a, b, c), into = slope(b, c, d)
+            path.addCurve(to: CGPoint(x: c.0, y: c.1),
+                          control1: CGPoint(x: b.0 + out.0 * third, y: b.1 + out.1 * third),
+                          control2: CGPoint(x: c.0 - into.0 * third, y: c.1 - into.1 * third))
+        }
+        path.closeSubpath()
+        return path
     }
 
-    /// Renders the cursor at `scale` pixels per point. The CGContext is top-left origin inside.
-    static func image(scale: CGFloat = 2) -> CGImage? {
+    /// A point of the design in the image (top-left origin).
+    static func place(_ p: CGPoint) -> CGPoint {
+        CGPoint(x: tip.x + (p.x - hot.x) * unit, y: tip.y + (p.y - hot.y) * unit)
+    }
+
+    /// Renders the cursor at `scale` pixels per point, with or without its eyes (on the screen they are layers of
+    /// their own, so that they can blink). The CGContext is top-left origin inside.
+    static func image(scale: CGFloat = 2, eyes withEyes: Bool = true) -> CGImage? {
         let w = Int(size.width * scale), h = Int(size.height * scale)
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -50,21 +88,89 @@ enum CursorArt {
         // Flip so (0,0) is the top-left, like screen coordinates.
         ctx.translateBy(x: 0, y: size.height)
         ctx.scaleBy(x: 1, y: -1)
-
-        // The edge with a soft shadow that lifts it off any page, then the arrow as designed on it.
-        let arrow = arrowPath(origin: tip)
+        var t = CGAffineTransform(translationX: tip.x - hot.x * unit, y: tip.y - hot.y * unit).scaledBy(x: unit, y: unit)
+        guard let line = curve(outer).copy(using: &t), let body = curve(inner).copy(using: &t) else { return nil }
+        // A slim light edge keeps the black outline visible on a dark page, a soft shadow lifts it off a light one.
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 3.5, color: CGColor(gray: 0, alpha: 0.4))
-        ctx.addPath(arrow)
-        ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
-        ctx.setLineWidth(edge * 2)
+        ctx.setShadow(offset: CGSize(width: 0, height: -1.2), blur: 3, color: CGColor(gray: 0, alpha: 0.35))
+        ctx.addPath(line)
+        ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.9))
+        ctx.setLineWidth(1.2)
         ctx.setLineJoin(.round)
         ctx.strokePath()
         ctx.restoreGState()
-        ctx.addPath(arrow)
-        ctx.setFillColor(accent)
+        ctx.addPath(line)
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
         ctx.fillPath()
+        ctx.addPath(body)
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fillPath()
+        if withEyes {
+            func disc(_ c: CGPoint, _ r: CGFloat, _ colour: CGColor) {
+                let p = place(c), r = r * unit
+                ctx.setFillColor(colour)
+                ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+            }
+            for e in eyes {
+                disc(e.centre, e.radius, CGColor(gray: 0, alpha: 1))
+                disc(e.light, e.lightRadius, CGColor(gray: 1, alpha: 1))
+            }
+        }
         return ctx.makeImage()
+    }
+}
+
+/// What makes the character alive: it blinks now and then, and it hops once when it asks something.
+enum CursorLife {
+    /// Seconds to the next blink: never at a steady beat.
+    static func pause(_ random: Double = .random(in: 0..<1)) -> Double { 1.8 + 4.7 * random }
+    /// Now and then it blinks twice.
+    static func twice(_ random: Double = .random(in: 0..<1)) -> Bool { random < 0.22 }
+    /// One blink.
+    static let blink = 0.17
+    /// Height of the hop in points: enough to be noticed, not to be in the way.
+    static let hop: CGFloat = 7
+
+    /// The two eyes as layers of the cursor (layer coordinates, y up).
+    static func eyeLayers() -> [CALayer] {
+        CursorArt.eyes.map { e in
+            let u = CursorArt.unit, r = e.radius * u
+            let c = CursorArt.place(e.centre)
+            let layer = CALayer()
+            layer.bounds = CGRect(x: 0, y: 0, width: r * 2, height: r * 2)
+            layer.position = CGPoint(x: c.x, y: CursorArt.size.height - c.y)
+            layer.cornerRadius = r
+            layer.backgroundColor = CGColor(gray: 0, alpha: 1)
+            let l = e.lightRadius * u
+            let light = CALayer()
+            light.bounds = CGRect(x: 0, y: 0, width: l * 2, height: l * 2)
+            light.position = CGPoint(x: r + (e.light.x - e.centre.x) * u, y: r - (e.light.y - e.centre.y) * u)
+            light.cornerRadius = l
+            light.backgroundColor = CGColor(gray: 1, alpha: 1)
+            layer.addSublayer(light)
+            return layer
+        }
+    }
+
+    static func blink(_ eyes: [CALayer], times: Int) {
+        for e in eyes {
+            let a = CAKeyframeAnimation(keyPath: "transform.scale.y")
+            a.values = [1, 0.14, 0.14, 1]
+            a.keyTimes = [0, 0.4, 0.55, 1]
+            a.duration = blink
+            a.repeatCount = Float(times)
+            e.add(a, forKey: "blink")
+        }
+    }
+
+    /// One small hop with a soft landing. The pill hangs on the cursor and hops with it.
+    static func hop(_ layer: CALayer) {
+        let a = CAKeyframeAnimation(keyPath: "transform.translation.y")
+        a.values = [0, hop, 0, hop * 0.22, 0]
+        a.keyTimes = [0, 0.36, 0.7, 0.85, 1]
+        a.timingFunctions = [.easeOut, .easeIn, .easeOut, .easeIn].map { CAMediaTimingFunction(name: $0) }
+        a.duration = 0.46
+        layer.add(a, forKey: "hop")
     }
 }
 
@@ -151,6 +257,7 @@ final class StatusOrb {
     private var running = false
 
     private static let white = CGColor(gray: 1, alpha: 1)
+    private static let petal = CursorArt.ink.copy(alpha: 0.42)
 
     init() {
         let d = Self.size
@@ -175,7 +282,7 @@ final class StatusOrb {
             leaf.bounds = CGRect(x: 0, y: 0, width: p, height: p)
             leaf.cornerRadius = p / 2
             leaf.position = CGPoint(x: d / 2 + cos(a) * d * 0.23, y: d / 2 + sin(a) * d * 0.23)
-            leaf.backgroundColor = CGColor(gray: 1, alpha: 0.5)
+            leaf.backgroundColor = Self.petal
             petals.addSublayer(leaf)
         }
         let core = CALayer()
@@ -234,6 +341,7 @@ final class OverlaySurface {
     let captionLayer = CALayer()
     /// The "working" mark: the status pill with the word for it and the living mark.
     let busyLayer = CALayer()
+    let eyes = CursorLife.eyeLayers()
     private(set) var captionSize: CGSize = .zero
     let scale: CGFloat
 
@@ -245,11 +353,15 @@ final class OverlaySurface {
         view.wantsLayer = true
         panel.contentView = view
         cursorLayer.contents = image
-        cursorLayer.contentsScale = scale
+        cursorLayer.contentsScale = 3
         cursorLayer.bounds = CGRect(origin: .zero, size: CursorArt.size)
         // The anchor is the arrow tip, so `position` is where the tip is. Layer y grows upward.
         cursorLayer.anchorPoint = CGPoint(x: CursorArt.tip.x / CursorArt.size.width, y: 1 - CursorArt.tip.y / CursorArt.size.height)
         cursorLayer.opacity = 0
+        for e in eyes {
+            e.contentsScale = scale
+            cursorLayer.addSublayer(e)
+        }
         view.layer?.addSublayer(cursorLayer)
         captionLayer.anchorPoint = .zero
         captionLayer.contentsScale = 2  // CaptionArt renders at 2 pixels per point
@@ -332,6 +444,7 @@ final class CursorOverlay: CursorRenderer {
     private var visible = false
     private var fadeWork: DispatchWorkItem?
     private var captionText: String?
+    private var blinkWork: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
 
     var position: CGPoint? { lock.lock(); defer { lock.unlock() }; return _position }
@@ -360,7 +473,7 @@ final class CursorOverlay: CursorRenderer {
 
     private func rebuild() {
         for s in surfaces { s.panel.orderOut(nil) }
-        let image = CursorArt.image(scale: 2)
+        let image = CursorArt.image(scale: 3, eyes: false)
         surfaces = NSScreen.screens.compactMap { sc in
             guard let n = sc.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
             return OverlaySurface(displayID: CGDirectDisplayID(n.uint32Value), screen: sc, image: image)
@@ -415,6 +528,22 @@ final class CursorOverlay: CursorRenderer {
             }
         }
         visible = true
+        keepBlinking()
+    }
+
+    /// The next blink, at no steady beat, for as long as the cursor is on screen.
+    private func keepBlinking() {
+        guard blinkWork == nil, !PillMotion.reduced else { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.blinkWork = nil
+            guard self.visible else { return }
+            let times = CursorLife.twice() ? 2 : 1
+            for s in self.surfaces where s.panel.isVisible { CursorLife.blink(s.eyes, times: times) }
+            self.keepBlinking()
+        }
+        blinkWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + CursorLife.pause(), execute: w)
     }
 
     private func ring(at p: CGPoint, radius: CGFloat, duration: Double) {
@@ -536,6 +665,10 @@ final class CursorOverlay: CursorRenderer {
             }
             // The cursor appears (or stays) where it is; the user's own pointer is never touched.
             move(from: old ?? p, to: p, duration: 0.01, timing: CAMediaTimingFunction(name: .linear))
+            // A question hops once, so that it is seen and answered.
+            if text.hasSuffix("?"), !PillMotion.reduced {
+                for s in surfaces where s.panel.isVisible { CursorLife.hop(s.cursorLayer) }
+            }
             scheduleFade(holdMs)
         }
     }
@@ -547,7 +680,8 @@ final class CursorOverlay: CursorRenderer {
             guard on else {
                 let marked = surfaces.contains { $0.busyLayer.opacity > 0 }
                 for s in surfaces { s.setBusy(false) }
-                if marked { scheduleFade(600) }
+                // Words that came while the mark was up keep the time they were given.
+                if marked, captionText == nil { scheduleFade(600) }
                 return
             }
             // the last reply's text would cover the mark

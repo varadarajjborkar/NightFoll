@@ -14,12 +14,20 @@ enum CaptionText {
     /// Longest caption any setting allows.
     static let hardMax = 60
     static let ellipsis = "\u{2026}"
+    /// Longest reply or question. It is read, so it is shown whole where an action gets a few words.
+    static let replyMax = 160
+
+    /// How long a reply stays: the time to read it, and a question long enough to answer it.
+    static func replyHoldMs(_ text: String) -> Int {
+        let read = 1600 + text.count * 65
+        return text.hasSuffix("?") ? Swift.max(10_000, read) : Swift.min(Swift.max(2600, read), 12_000)
+    }
 
     /// One line without control characters, at most `max` characters, cut at a word with an ellipsis.
     /// Empty when there is nothing to show.
-    static func clip(_ raw: String?, max: Int) -> String {
+    static func clip(_ raw: String?, max: Int, reply: Bool = false) -> String {
         guard let raw else { return "" }
-        let limit = Swift.min(Swift.max(max, 12), hardMax)
+        let limit = reply ? replyMax : Swift.min(Swift.max(max, 12), hardMax)
         let words = raw.split(whereSeparator: { $0.isWhitespace || $0.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } })
         let one = words.joined(separator: " ")
         if one.count <= limit { return one }
@@ -89,24 +97,36 @@ enum CaptionPlacement {
     }
 }
 
-/// The look of the status pill: the violet of the cursor with a slim white edge, white words, and room at the
+/// The look of the status pill: the sky blue of the design with the black line of the character, black words, and room at the
 /// left for the living mark (`StatusOrb`). Drawn into a bitmap.
 enum CaptionArt {
     static let height: CGFloat = 22
     /// Transparent border around the label for its shadow.
     static let border: CGFloat = 4
     static let padding: CGFloat = 9
-    static let maxWidth: CGFloat = 300
+    static let maxWidth: CGFloat = 380
     /// Room for the mark and the gap after it.
     static let leading: CGFloat = StatusOrb.size + 5
     static let fill = CursorArt.accent
-    static let edge = CGColor(gray: 1, alpha: 1)
+    static let edge = CursorArt.ink
     static let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
 
-    /// Size of the label for `text` (points).
+    /// Most lines a long reply gets.
+    static let maxLines = 4
+    static let lineHeight: CGFloat = ceil(font.ascender - font.descender + font.leading)
+
+    /// Size of the label for `text` (points). It stretches with the words: first to the side, then down.
     static func size(for text: String) -> CGSize {
-        let w = (text as NSString).size(withAttributes: [.font: font]).width
-        return CGSize(width: Swift.min(maxWidth, ceil(w) + leading + padding * 2 + 2), height: height)
+        let around = leading + padding * 2 + 2
+        let w = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        if w + around <= maxWidth { return CGSize(width: w + around, height: height) }
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byWordWrapping
+        let box = (text as NSString).boundingRect(
+            with: CGSize(width: maxWidth - around, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .paragraphStyle: para])
+        let lines = Swift.min(maxLines, Swift.max(1, Int((box.height / lineHeight).rounded())))
+        return CGSize(width: Swift.min(maxWidth, ceil(box.width) + around), height: height + CGFloat(lines - 1) * lineHeight)
     }
 
     /// Renders the label at `scale` pixels per point. The image has a 4 point transparent border for the shadow.
@@ -121,7 +141,7 @@ enum CaptionArt {
         ctx.translateBy(x: 0, y: total.height)
         ctx.scaleBy(x: 1, y: -1)
         let rect = CGRect(x: border, y: border, width: inner.width, height: inner.height)
-        let path = CGPath(roundedRect: rect, cornerWidth: inner.height / 2, cornerHeight: inner.height / 2, transform: nil)
+        let path = CGPath(roundedRect: rect, cornerWidth: Self.height / 2, cornerHeight: Self.height / 2, transform: nil)
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 2.5, color: CGColor(gray: 0, alpha: 0.3))
         ctx.addPath(path)
@@ -130,26 +150,23 @@ enum CaptionArt {
         ctx.restoreGState()
         ctx.addPath(path)
         ctx.setStrokeColor(edge)
-        ctx.setLineWidth(0.8)
+        ctx.setLineWidth(1.4)
         ctx.strokePath()
 
         let gc = NSGraphicsContext(cgContext: ctx, flipped: true)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = gc
         let para = NSMutableParagraphStyle()
-        para.alignment = .center
-        para.lineBreakMode = .byTruncatingTail
-        // White on this violet needs a hint of shade behind the letters to be read at this size.
-        let shade = NSShadow()
-        shade.shadowColor = NSColor(srgbRed: 0.24, green: 0.05, blue: 0.5, alpha: 0.75)
-        shade.shadowBlurRadius = 1.5
-        shade.shadowOffset = NSSize(width: 0, height: -0.5)
+        let many = inner.height > height
+        para.alignment = many ? .left : .center
+        para.lineBreakMode = many ? .byWordWrapping : .byTruncatingTail
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: font, .foregroundColor: NSColor.white, .paragraphStyle: para, .shadow: shade,
+            .font: font, .foregroundColor: NSColor(cgColor: CursorArt.ink) ?? .black, .paragraphStyle: para,
         ]
-        let textH = ceil(font.ascender - font.descender)
+        let textH = many ? inner.height - height + lineHeight : ceil(font.ascender - font.descender)
         NSAttributedString(string: text, attributes: attrs)
-            .draw(in: CGRect(x: rect.minX + padding + leading, y: rect.minY + (rect.height - textH) / 2, width: rect.width - padding * 2 - leading, height: textH))
+            .draw(with: CGRect(x: rect.minX + padding + leading, y: rect.minY + (rect.height - textH) / 2, width: rect.width - padding * 2 - leading, height: textH),
+                  options: many ? [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin])
         NSGraphicsContext.restoreGraphicsState()
         guard let img = ctx.makeImage() else { return nil }
         return (img, total)
