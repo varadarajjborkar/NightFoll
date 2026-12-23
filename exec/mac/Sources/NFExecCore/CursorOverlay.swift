@@ -11,10 +11,8 @@ enum CursorArt {
     /// Logical size of the image and the point of the tip inside it (top-left origin).
     static let size = CGSize(width: 44, height: 41)
     static let tip = CGPoint(x: 6, y: 6)
-    /// #63C8FD, the sky blue behind the character in the design: the colour of the pill and the rings.
-    static let accent = CGColor(srgbRed: 99 / 255, green: 200 / 255, blue: 253 / 255, alpha: 1)
-    /// The black of the outline, also for words on the blue.
-    static let ink = CGColor(srgbRed: 0.03, green: 0.04, blue: 0.06, alpha: 1)
+    /// #0014BB, the deep blue behind the character in the design: the colour of the pill and the rings.
+    static let accent = CGColor(srgbRed: 0, green: 20 / 255, blue: 187 / 255, alpha: 1)
 
     /// Height of the character in points; the design is 353 units high.
     static let arrowHeight: CGFloat = 32
@@ -46,8 +44,8 @@ enum CursorArt {
         var light: CGPoint, lightRadius: CGFloat
     }
     static let eyes = [
-        Eye(centre: CGPoint(x: 688.5, y: 512.5), radius: 34.5, light: CGPoint(x: 663.5, y: 493.5), lightRadius: 13.5),
-        Eye(centre: CGPoint(x: 776.5, y: 506), radius: 34.3, light: CGPoint(x: 752, y: 487.5), lightRadius: 13),
+        Eye(centre: CGPoint(x: 688.5, y: 518.2), radius: 35, light: CGPoint(x: 699, y: 548), lightRadius: 12.8),
+        Eye(centre: CGPoint(x: 778, y: 513.8), radius: 34.8, light: CGPoint(x: 789.3, y: 543.3), lightRadius: 12.8),
     ]
 
     /// A smooth closed curve through the points.
@@ -163,7 +161,10 @@ enum CursorLife {
         }
     }
 
-    /// One small hop with a soft landing. The pill hangs on the cursor and hops with it.
+    /// A question that gets no answer hops again after this long, every time.
+    static let hopEvery = 18.0
+
+    /// One small hop with a soft landing.
     static func hop(_ layer: CALayer) {
         let a = CAKeyframeAnimation(keyPath: "transform.translation.y")
         a.values = [0, hop, 0, hop * 0.22, 0]
@@ -257,7 +258,7 @@ final class StatusOrb {
     private var running = false
 
     private static let white = CGColor(gray: 1, alpha: 1)
-    private static let petal = CursorArt.ink.copy(alpha: 0.42)
+    private static let petal = CGColor(gray: 1, alpha: 0.5)
 
     init() {
         let d = Self.size
@@ -341,6 +342,8 @@ final class OverlaySurface {
     let captionLayer = CALayer()
     /// The "working" mark: the status pill with the word for it and the living mark.
     let busyLayer = CALayer()
+    /// The character itself: a layer of its own, so that it can hop while the pill beside it stands still.
+    let bodyLayer = CALayer()
     let eyes = CursorLife.eyeLayers()
     private(set) var captionSize: CGSize = .zero
     let scale: CGFloat
@@ -352,16 +355,18 @@ final class OverlaySurface {
         let view = NSView(frame: CGRect(origin: .zero, size: screen.frame.size))
         view.wantsLayer = true
         panel.contentView = view
-        cursorLayer.contents = image
-        cursorLayer.contentsScale = 3
+        bodyLayer.contents = image
+        bodyLayer.contentsScale = 3
+        bodyLayer.frame = CGRect(origin: .zero, size: CursorArt.size)
         cursorLayer.bounds = CGRect(origin: .zero, size: CursorArt.size)
         // The anchor is the arrow tip, so `position` is where the tip is. Layer y grows upward.
         cursorLayer.anchorPoint = CGPoint(x: CursorArt.tip.x / CursorArt.size.width, y: 1 - CursorArt.tip.y / CursorArt.size.height)
         cursorLayer.opacity = 0
         for e in eyes {
             e.contentsScale = scale
-            cursorLayer.addSublayer(e)
+            bodyLayer.addSublayer(e)
         }
+        cursorLayer.addSublayer(bodyLayer)
         view.layer?.addSublayer(cursorLayer)
         captionLayer.anchorPoint = .zero
         captionLayer.contentsScale = 2  // CaptionArt renders at 2 pixels per point
@@ -445,6 +450,7 @@ final class CursorOverlay: CursorRenderer {
     private var fadeWork: DispatchWorkItem?
     private var captionText: String?
     private var blinkWork: DispatchWorkItem?
+    private var hopWork: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
 
     var position: CGPoint? { lock.lock(); defer { lock.unlock() }; return _position }
@@ -546,6 +552,16 @@ final class CursorOverlay: CursorRenderer {
         DispatchQueue.main.asyncAfter(deadline: .now() + CursorLife.pause(), execute: w)
     }
 
+    /// The character hops once when a question comes up, so that it is seen, and again at a steady, long
+    /// interval for as long as that question stands. New words or an answer end it.
+    private func keepHopping(for question: String) {
+        guard visible, captionText == question, !PillMotion.reduced else { return }
+        for s in surfaces where s.panel.isVisible { CursorLife.hop(s.bodyLayer) }
+        let w = DispatchWorkItem { [weak self] in self?.keepHopping(for: question) }
+        hopWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + CursorLife.hopEvery, execute: w)
+    }
+
     private func ring(at p: CGPoint, radius: CGFloat, duration: Double) {
         ensureSurfaces()
         for s in surfaces where s.contains(p) && s.panel.isVisible {
@@ -554,6 +570,11 @@ final class CursorOverlay: CursorRenderer {
             r.fillColor = CursorArt.accent.copy(alpha: 0.18)
             r.strokeColor = CursorArt.accent
             r.lineWidth = 2
+            // A light rim, or the deep blue is lost on a dark page.
+            r.shadowColor = CGColor(gray: 1, alpha: 1)
+            r.shadowOpacity = 0.9
+            r.shadowRadius = 1.5
+            r.shadowOffset = .zero
             r.position = s.local(p)
             r.opacity = 0
             s.panel.contentView?.layer?.addSublayer(r)
@@ -665,10 +686,9 @@ final class CursorOverlay: CursorRenderer {
             }
             // The cursor appears (or stays) where it is; the user's own pointer is never touched.
             move(from: old ?? p, to: p, duration: 0.01, timing: CAMediaTimingFunction(name: .linear))
-            // A question hops once, so that it is seen and answered.
-            if text.hasSuffix("?"), !PillMotion.reduced {
-                for s in surfaces where s.panel.isVisible { CursorLife.hop(s.cursorLayer) }
-            }
+            hopWork?.cancel()
+            hopWork = nil
+            if text.hasSuffix("?") { keepHopping(for: text) }
             scheduleFade(holdMs)
         }
     }

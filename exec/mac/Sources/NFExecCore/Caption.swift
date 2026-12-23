@@ -17,11 +17,11 @@ enum CaptionText {
     /// Longest reply or question. It is read, so it is shown whole where an action gets a few words.
     static let replyMax = 160
 
-    /// How long a reply stays: the time to read it, and a question long enough to answer it.
+    /// How long a reply stays: the time to read it. A question waits for its answer.
     static func replyHoldMs(_ text: String) -> Int {
-        let read = 1600 + text.count * 65
-        return text.hasSuffix("?") ? Swift.max(10_000, read) : Swift.min(Swift.max(2600, read), 12_000)
+        text.hasSuffix("?") ? questionMs : Swift.min(Swift.max(2600, 1600 + text.count * 65), 12_000)
     }
+    static let questionMs = 120_000
 
     /// One line without control characters, at most `max` characters, cut at a word with an ellipsis.
     /// Empty when there is nothing to show.
@@ -97,7 +97,7 @@ enum CaptionPlacement {
     }
 }
 
-/// The look of the status pill: the sky blue of the design with the black line of the character, black words, and room at the
+/// The look of the status pill: the deep blue of the design with a slim white edge, white words, and room at the
 /// left for the living mark (`StatusOrb`). Drawn into a bitmap.
 enum CaptionArt {
     static let height: CGFloat = 22
@@ -108,7 +108,7 @@ enum CaptionArt {
     /// Room for the mark and the gap after it.
     static let leading: CGFloat = StatusOrb.size + 5
     static let fill = CursorArt.accent
-    static let edge = CursorArt.ink
+    static let edge = CGColor(gray: 1, alpha: 1)
     static let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
 
     /// Most lines a long reply gets.
@@ -150,7 +150,7 @@ enum CaptionArt {
         ctx.restoreGState()
         ctx.addPath(path)
         ctx.setStrokeColor(edge)
-        ctx.setLineWidth(1.4)
+        ctx.setLineWidth(1)
         ctx.strokePath()
 
         let gc = NSGraphicsContext(cgContext: ctx, flipped: true)
@@ -161,7 +161,7 @@ enum CaptionArt {
         para.alignment = many ? .left : .center
         para.lineBreakMode = many ? .byWordWrapping : .byTruncatingTail
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: font, .foregroundColor: NSColor(cgColor: CursorArt.ink) ?? .black, .paragraphStyle: para,
+            .font: font, .foregroundColor: NSColor.white, .paragraphStyle: para,
         ]
         let textH = many ? inner.height - height + lineHeight : ceil(font.ascender - font.descender)
         NSAttributedString(string: text, attributes: attrs)

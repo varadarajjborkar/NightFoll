@@ -503,7 +503,7 @@ final class CursorArtTests: XCTestCase {
         let body = at(CGPoint(x: 700, y: 620))
         XCTAssertGreaterThan(body.a, 250)
         XCTAssertGreaterThan(body.g, 240)
-        for p in [CGPoint(x: 692, y: 700), CGPoint(x: 695, y: 520), CGPoint(x: 783, y: 514)] {
+        for p in [CGPoint(x: 692, y: 700), CGPoint(x: 688, y: 510), CGPoint(x: 778, y: 505)] {
             XCTAssertGreaterThan(at(p).a, 240)
             XCTAssertLessThan(at(p).g, 60)
         }
@@ -518,7 +518,7 @@ final class CursorArtTests: XCTestCase {
     func testTheEyesAreLayersThatCanBlinkAndTheImageUnderThemHasNone() throws {
         let img = try XCTUnwrap(CursorArt.image(scale: 2, eyes: false))
         let data = try XCTUnwrap(img.dataProvider?.data as Data?)
-        let q = CursorArt.place(CGPoint(x: 695, y: 520))
+        let q = CursorArt.place(CGPoint(x: 688, y: 510))
         XCTAssertGreaterThan(data[Int(q.y * 2) * img.bytesPerRow + Int(q.x * 2) * 4], 240, "white where the eye goes")
         let eyes = CursorLife.eyeLayers()
         XCTAssertEqual(eyes.count, 2)
@@ -528,6 +528,7 @@ final class CursorArtTests: XCTestCase {
         let l = CALayer()
         CursorLife.hop(l)
         XCTAssertNotNil(l.animation(forKey: "hop"))
+        XCTAssertTrue((15...20).contains(CursorLife.hopEvery))
     }
 
     func testTheBlinksKeepNoSteadyBeat() {

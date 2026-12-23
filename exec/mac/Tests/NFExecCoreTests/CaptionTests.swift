@@ -30,7 +30,8 @@ final class CaptionTextTests: XCTestCase {
         let q = "Which one: Models on the left, Models at the top or Model Fallbacks?"
         XCTAssertEqual(CaptionText.clip(q, max: 32, reply: true), q)
         XCTAssertLessThanOrEqual(CaptionText.clip(String(repeating: "word ", count: 90), max: 32, reply: true).count, CaptionText.replyMax)
-        XCTAssertGreaterThanOrEqual(CaptionText.replyHoldMs(q), 10_000)
+        // Long enough for the character to hop a few times before the question is given up.
+        XCTAssertGreaterThan(Double(CaptionText.replyHoldMs(q)) / 1000, CursorLife.hopEvery * 4)
         XCTAssertEqual(CaptionText.replyHoldMs("Already on"), 2600)
         XCTAssertLessThanOrEqual(CaptionText.replyHoldMs(String(repeating: "a", count: 160)), 12_000)
     }
@@ -154,7 +155,7 @@ private struct Pixels {
 }
 
 final class CaptionArtTests: XCTestCase {
-    func testTheLabelRendersToABitmapWithAFillAndDarkText() throws {
+    func testTheLabelRendersToABitmapWithAFillAndWhiteText() throws {
         let art = try XCTUnwrap(CaptionArt.image(text: "Opening YouTube", scale: 2))
         XCTAssertEqual(art.image.width, Int(ceil(art.size.width * 2)))
         let px = try XCTUnwrap(Pixels(art.image))
@@ -162,13 +163,13 @@ final class CaptionArtTests: XCTestCase {
         XCTAssertEqual(px.rgba(1, 1).a, 0)
         let mid = px.rgba(Int(CaptionArt.border * 2) + 6, px.h / 2)
         XCTAssertGreaterThan(mid.a, 200)
-        XCTAssertEqual(Int(mid.r), 99, accuracy: 12, "the sky blue of the design")
-        XCTAssertEqual(Int(mid.b), 253, accuracy: 12)
-        // dark text pixels in the middle, away from the edge ring
+        XCTAssertLessThan(mid.r, 20, "the deep blue of the design")
+        XCTAssertEqual(Int(mid.b), 187, accuracy: 12)
+        // white text pixels in the middle, away from the edge ring
         let textZone = (Int(CaptionArt.border * 2) + 16)...(px.w - Int(CaptionArt.border * 2) - 16)
-        var dark = 0
-        for y in (px.h / 2 - 8)...(px.h / 2 + 8) { for x in textZone where px.rgba(x, y).b < 90 { dark += 1 } }
-        XCTAssertGreaterThan(dark, 40, "text drawn in black")
+        var white = 0
+        for y in (px.h / 2 - 8)...(px.h / 2 + 8) { for x in textZone where px.rgba(x, y).r > 200 { white += 1 } }
+        XCTAssertGreaterThan(white, 40, "text drawn in white")
     }
 
     func testLongerTextMakesAWiderLabelUpToTheCap() throws {
@@ -182,14 +183,13 @@ final class CaptionArtTests: XCTestCase {
         XCTAssertLessThanOrEqual(CGFloat(art.image.width), CaptionArt.maxWidth + CaptionArt.border * 2)
     }
 
-    /// White on this blue has a contrast of only 1.9: the words are black, as the line of the character is.
     func testTheWordsCanBeReadOnTheBlue() throws {
         XCTAssertEqual(CaptionArt.fill, CursorArt.accent)
         func light(_ c: CGColor) -> CGFloat {
             let v = (c.components ?? []).prefix(3).map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
             return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
         }
-        XCTAssertGreaterThan((light(CaptionArt.fill) + 0.05) / (light(CursorArt.ink) + 0.05), 7)
+        XCTAssertGreaterThan(1.05 / (light(CaptionArt.fill) + 0.05), 7, "white on the fill")
     }
 
     func testRenderingIsCheap() throws {
