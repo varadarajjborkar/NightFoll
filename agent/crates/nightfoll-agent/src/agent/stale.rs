@@ -249,6 +249,124 @@ impl Agent {
             .is_some_and(|e| super::guard::is_send_label(&e.label))
     }
 
+    /// A press on the browser's own Reload, Back or Forward that nobody asked for: a page that is
+    /// still loading looks empty, and loading it again helps nobody.
+    pub(super) fn is_unasked_page_turn(&self, request: &str, call: &ToolCall) -> bool {
+        if call.name != "ui_click" || asks_to_turn(request) {
+            return false;
+        }
+        let Some(r) = call.arguments.get("ref").and_then(Value::as_str) else {
+            return false;
+        };
+        let els = self.known_elements();
+        // In a program that is no browser "Back" may be the step they mean.
+        els.iter().any(nf_screen::is_address_field)
+            && els
+                .iter()
+                .find(|e| e.r#ref == r)
+                .is_some_and(|e| e.role == "Button" && turns_the_page(&e.label))
+    }
+
+    /// A press that would ring somebody up when nobody was to be called: "could we go on calls?" is
+    /// about the list of calls. In a request about calls a control without a name is not pressed
+    /// either: it may be the receiver.
+    pub(super) fn is_unasked_ring(&self, request: &str, call: &ToolCall) -> bool {
+        if call.name != "ui_click" || asks_to_ring(request) {
+            return false;
+        }
+        let els = self.known_elements();
+        let Some(e) = Self::guard_target(call, &els) else {
+            return false;
+        };
+        let said = spoken_words(request);
+        let label = spoken_words(e.lead());
+        if label.is_empty() {
+            return e.role == "Button" && said.iter().any(|w| w.starts_with("call"));
+        }
+        rings(&label) && !label.iter().all(|w| said.contains(w))
+    }
+
+    /// Whether the thing a call presses is called more than what was said ("notes.txt" for "Notes").
+    pub(super) fn label_says_more(&self, call: &ToolCall, said: &str) -> bool {
+        let split = |t: &str| -> Vec<String> {
+            t.to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let r = call.arguments.get("ref").and_then(Value::as_str);
+        let said = split(said);
+        self.known_elements()
+            .iter()
+            .find(|e| Some(e.r#ref.as_str()) == r)
+            .is_some_and(|e| split(e.lead()).iter().any(|w| !said.contains(w)))
+    }
+
+    /// Remember the app a request ended by opening.
+    pub(super) fn note_opened(&self, rep: &RequestReport) {
+        let name = rep
+            .calls
+            .last()
+            .filter(|c| c.ok == Some(true))
+            .and_then(|c| match c.tool.as_str() {
+                "settings_open" if self.platform == Platform::MacOs => {
+                    Some("System Settings".to_string())
+                }
+                "app_open" => Some(c.args.get("app")?.as_str()?.to_string()),
+                _ => None,
+            });
+        *self.coming_up.lock().unwrap_or_else(|e| e.into_inner()) =
+            name.map(|n| (std::time::Instant::now(), n));
+    }
+
+    /// The next request is about the app that was just opened: until its window is in front, the
+    /// screen still shows the one before it.
+    pub(super) async fn wait_for_the_opened(&self, cancel: &CancelToken) {
+        let opened = self
+            .coming_up
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some((_, name)) = opened.filter(|(at, _)| at.elapsed() < Duration::from_secs(4)) else {
+            return;
+        };
+        if !self.cfg.perception.enabled || !self.cfg.context.enabled {
+            return;
+        }
+        // An app that starts cold takes some seconds. Between two apps no app is in front.
+        let mut nobody = 0;
+        for i in 0..25 {
+            let front = self.refresh_front(cancel).await.unwrap_or_default();
+            nobody += usize::from(front.is_empty());
+            if nobody > 8 {
+                return;
+            }
+            if is_the_opened(&front, &name) {
+                if i > 0 {
+                    // Its window comes a moment after its name.
+                    Self::nap(Duration::from_millis(300), cancel).await;
+                    self.px.bump();
+                }
+                return;
+            }
+            Self::nap(Duration::from_millis(200), cancel).await;
+            if cancel.is_cancelled() {
+                return;
+            }
+        }
+    }
+
+    /// Whether the request before this one opened an app, a few seconds ago: it may still be
+    /// putting up its menus and its first window.
+    pub(super) fn just_opened(&self) -> bool {
+        self.coming_up
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(8))
+    }
+
     /// What the refs of the failed calls stood for, from the last reads (the tree the planner or
     /// the screen route used, and the attention view). Taken before the tree is read again.
     pub(super) fn seen_refs(&self, steps: &[PriorStep]) -> Vec<(ToolCall, Option<Seen>)> {
@@ -300,6 +418,110 @@ impl Agent {
     }
 }
 
+/// Typing that follows a click on a text box is for that box, and says so: the executor then makes
+/// sure the box has the keyboard. After a tab or return the words go elsewhere.
+pub(super) fn name_the_box(calls: &mut [ToolCall], els: &[Element]) {
+    let mut boxed: Option<String> = None;
+    for c in calls.iter_mut() {
+        let r = c.arguments.get("ref").and_then(Value::as_str);
+        match c.name.as_str() {
+            "ui_click" => {
+                boxed = r
+                    .filter(|r| els.iter().any(|e| e.r#ref == *r && e.is_text_input()))
+                    .map(str::to_string);
+            }
+            "ui_type" if r.is_none() => {
+                if let (Some(b), Some(o)) = (&boxed, c.arguments.as_object_mut()) {
+                    o.insert("ref".into(), Value::String(b.clone()));
+                }
+            }
+            "ui_key"
+                if c.arguments
+                    .get("chord")
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| k.ends_with("+a")) => {}
+            _ => boxed = None,
+        }
+    }
+}
+
+fn spoken_words(t: &str) -> Vec<String> {
+    t.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The names of buttons that start or take a call.
+fn rings(label: &[String]) -> bool {
+    let has = |l: &[&str]| label.iter().any(|w| l.contains(&w.as_str()));
+    label.len() <= 4
+        && (has(&["call", "dial", "facetime"])
+            || label.len() == 1 && has(&["voice", "video", "audio", "ring", "join"])
+            || has(&["join"]) && has(&["meeting", "now", "call"]))
+}
+
+/// Whether the words ask to call somebody or to take a call.
+fn asks_to_ring(request: &str) -> bool {
+    let w = spoken_words(request);
+    w.iter().any(|x| {
+        matches!(
+            x.as_str(),
+            "call" | "dial" | "ring" | "facetime" | "phone" | "answer" | "join" | "redial"
+        )
+    })
+}
+
+/// The buttons of a browser that leave or reload the page.
+fn turns_the_page(label: &str) -> bool {
+    let l = label.trim().to_lowercase();
+    matches!(
+        l.as_str(),
+        "reload" | "reload this page" | "refresh" | "back" | "go back" | "forward" | "go forward"
+    )
+}
+
+/// Whether the words ask to load again or to go to a page seen before.
+fn asks_to_turn(request: &str) -> bool {
+    request
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| {
+            matches!(
+                w,
+                "reload"
+                    | "refresh"
+                    | "reloaded"
+                    | "back"
+                    | "forward"
+                    | "previous"
+                    | "return"
+                    | "again"
+                    | "undo"
+                    | "before"
+                    | "earlier"
+                    | "last"
+                    | "next"
+                    | "leave"
+                    | "arrow"
+            )
+        })
+}
+
+/// Whether the app in front is the one that was opened: "Google Chrome" for "chrome", "TextEdit"
+/// for "text editor".
+fn is_the_opened(front: &str, opened: &str) -> bool {
+    let plain = |t: &str| -> String {
+        t.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let (f, o) = (plain(front), plain(opened));
+    !f.is_empty() && (f.contains(&o) || o.contains(&f))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +531,74 @@ mod tests {
         Seen {
             role: role.into(),
             label: label.into(),
+        }
+    }
+
+    #[test]
+    fn the_app_that_was_opened_is_known_by_its_name() {
+        for (front, opened) in [
+            ("Google Chrome", "Chrome"),
+            ("TextEdit", "text editor"),
+            ("Code", "VS Code"),
+            ("System Settings", "System Settings"),
+        ] {
+            assert!(is_the_opened(front, opened), "{front} {opened}");
+        }
+        assert!(!is_the_opened("Finder", "System Settings"));
+        assert!(!is_the_opened("", "System Settings"));
+    }
+
+    #[test]
+    fn typing_after_a_click_on_a_box_is_for_that_box() {
+        let els = nf_screen::parse_tree(
+            "e1 TextField \"Search\" @1,1,90,20\ne2 Button \"Go\" @1,40,90,20",
+        );
+        let mut c = vec![
+            ToolCall::new("ui_click", json!({ "ref": "e1" })),
+            ToolCall::new("ui_key", json!({ "chord": "cmd+a" })),
+            ToolCall::new("ui_type", json!({ "text": "a" })),
+            ToolCall::new("ui_key", json!({ "chord": "tab" })),
+            ToolCall::new("ui_type", json!({ "text": "b" })),
+        ];
+        name_the_box(&mut c, &els);
+        assert_eq!(c[2].arguments["ref"], "e1");
+        assert!(c[4].arguments.get("ref").is_none());
+        let mut c = vec![
+            ToolCall::new("ui_click", json!({ "ref": "e2" })),
+            ToolCall::new("ui_type", json!({ "text": "a" })),
+        ];
+        name_the_box(&mut c, &els);
+        assert!(c[1].arguments.get("ref").is_none());
+    }
+
+    #[test]
+    fn nobody_is_rung_up_unasked() {
+        let l = spoken_words;
+        for t in [
+            "Voice",
+            "Video call",
+            "Start voice call",
+            "Join now",
+            "Call",
+        ] {
+            assert!(rings(&l(t)), "{t}");
+        }
+        for t in ["Calls", "Voice memos and notes", "Chats", "Video settings"] {
+            assert!(!rings(&l(t)), "{t}");
+        }
+        assert!(!asks_to_ring("could we go on calls?"));
+        assert!(asks_to_ring("call my family") && asks_to_ring("start a video call with Asha"));
+    }
+
+    #[test]
+    fn the_page_is_loaded_again_only_when_it_was_asked() {
+        assert!(turns_the_page("Reload") && turns_the_page("Back"));
+        assert!(!turns_the_page("Backpacks") && !turns_the_page("Search"));
+        assert!(!asks_to_turn(
+            "open a new tab and search for noise cancelling headphones"
+        ));
+        for t in ["reload the page", "go back", "load it again please"] {
+            assert!(asks_to_turn(t), "{t}");
         }
     }
 

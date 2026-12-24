@@ -211,14 +211,6 @@ impl BoardGeometry {
             orientation: self.orientation,
         }
     }
-
-    /// The same board with the other orientation.
-    pub fn with_orientation(&self, o: Orientation) -> BoardGeometry {
-        BoardGeometry {
-            orientation: o,
-            ..*self
-        }
-    }
 }
 
 #[cfg(test)]

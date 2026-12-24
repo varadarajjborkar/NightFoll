@@ -151,11 +151,6 @@ impl WindowView {
     pub fn is_browser(&self) -> bool {
         is_browser(&self.app)
     }
-
-    /// Visible area in square points.
-    pub fn visible_area(&self) -> f64 {
-        self.bounds.area() * self.visible
-    }
 }
 
 /// What the executor reported: windows front to back plus the trees it read.

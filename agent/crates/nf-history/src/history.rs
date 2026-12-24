@@ -388,19 +388,6 @@ impl History {
         Ok(())
     }
 
-    /// Mark an episode finished: it is not offered again unless the user names it.
-    pub fn mark_done(&mut self, id: i64) -> Result<()> {
-        if let Some(mut e) = self.store.episode(id)? {
-            e.status = Some(Status::Done);
-            e.open_loop = false;
-            self.store.save_episode(&e)?;
-            if self.cur.as_ref().is_some_and(|c| c.id == id) {
-                self.cur = Some(e);
-            }
-        }
-        Ok(())
-    }
-
     /// Delete what has outlived its retention. Returns (events, episodes) removed.
     pub fn prune(&mut self, now: i64) -> Result<(usize, usize)> {
         let r = self.store.prune(now, &self.cfg)?;

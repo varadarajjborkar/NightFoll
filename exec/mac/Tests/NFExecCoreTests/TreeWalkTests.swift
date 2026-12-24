@@ -3,6 +3,12 @@ import XCTest
 @testable import NFExecCore
 
 final class TreeWalkTests: XCTestCase {
+    func testAFoundLinkIsWrittenAsTheTreeWritesIt() {
+        XCTAssertEqual(PageFind.line(3, role: "AXLink", label: "Next \"page\"\n2", frame: CGRect(x: 10, y: 1500, width: 60, height: 20), enabled: true),
+                       "e3 Link \"Next 'page' 2\" @10,1500,60,20")
+        XCTAssertEqual(PageFind.line(1, role: "AXButton", label: "Next", frame: nil, enabled: false), "e1 Button \"Next\" [disabled]")
+    }
+
     /// Thirty nameless groups around a result cost no depth; the result is still listed.
     func testWrappersAddNoDepth() {
         let walk = TreeWalk(maxDepth: 14, maxNodes: 400)

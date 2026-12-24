@@ -132,23 +132,6 @@ pub fn initial_counts(px: &Pixels, geom: &BoardGeometry) -> (u32, u32) {
     (full, empty)
 }
 
-/// Whether the picture looks like the starting position: the four outer rows full, the four
-/// middle rows empty (allowing a couple of misreads).
-pub fn looks_initial(px: &Pixels, geom: &BoardGeometry) -> bool {
-    let occ = occupied(px, geom);
-    let (mut full, mut empty) = (0, 0);
-    for s in 0..64u8 {
-        let (_, row) = geom.cell_of(s);
-        let o = occ[s as usize];
-        if !(2..=5).contains(&row) {
-            full += o as u32;
-        } else {
-            empty += !o as u32;
-        }
-    }
-    full >= 30 && empty >= 30
-}
-
 /// Which colour stands at the bottom, from a picture of the starting position: the pieces of the
 /// two bottom rows are brighter than those of the two top rows when white is at the bottom.
 /// `None` when the two sides cannot be told apart.
@@ -323,22 +306,6 @@ mod tests {
         let a = Pixels::solid(10, 10, [0; 3]);
         let b = Pixels::solid(11, 10, [0; 3]);
         assert!(diff_scores(&a, &b, &g).is_none());
-    }
-
-    #[test]
-    fn the_start_position_is_recognised_and_a_middlegame_is_not() {
-        let g = geom(Orientation::WhiteBottom);
-        assert!(looks_initial(
-            &pic(&Board::startpos(), Orientation::WhiteBottom, &[]),
-            &g
-        ));
-        let mid = Board::from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1").unwrap();
-        assert!(!looks_initial(
-            &pic(&mid, Orientation::WhiteBottom, &[]),
-            &g
-        ));
-        let empty = Pixels::solid(560, 540, [200, 200, 200]);
-        assert!(!looks_initial(&empty, &g));
     }
 
     #[test]

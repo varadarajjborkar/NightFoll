@@ -65,6 +65,16 @@ const LEAD: &[&str] = &[
     "basically",
     "alright",
     "fine",
+    "anyway",
+    "anyways",
+    "yeah",
+    "yes",
+    "no",
+    "hmm",
+    "mm",
+    "will",
+    "go",
+    "ahead",
 ];
 
 fn tokens(text: &str) -> Vec<String> {
@@ -200,7 +210,12 @@ fn is_like_label(l: &str) -> Option<bool> {
         .split(|c: char| !(c.is_alphanumeric() || c == '\''))
         .next()
         .unwrap_or("");
-    let on = l.starts_with("unlike")
+    let on = l
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w == "unlike")
+        || l.starts_with("you liked")
+        || l.starts_with("undo like")
+        || l.starts_with("remove from liked")
         || l.starts_with("remove like")
         || l.starts_with("remove your like")
         || first == "liked"
@@ -295,6 +310,8 @@ mod tests {
             "I mean could you hit the like button on this video?",
             "Uh could you uh again click on like button on this video?",
             "love this post",
+            "Anyways, uh like the video.",
+            "Yeah, like the video",
             "Also like the photo",
             "Uh basically click on like once more.",
             "tap like again",

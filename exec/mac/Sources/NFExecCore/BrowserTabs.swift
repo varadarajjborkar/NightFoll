@@ -64,6 +64,7 @@ enum BrowserKeys {
     static let newTab = "cmd+t"
     static let reopen = "cmd+shift+t"
     static let reload = "cmd+r"
+    static let address = "cmd+l"
     /// Chromium tab search (Chrome, Comet, Edge, Brave and others).
     static let search = "cmd+shift+a"
 
@@ -113,10 +114,36 @@ protocol TabDriver: AnyObject {
     func openURL(_ url: URL) async throws
     /// Presses the close button inside this 1-based tab, when the browser exposes one.
     func closeTab(_ index: Int) -> Bool
+    /// Chooses "Close Tab" in the browser's menu bar. Unlike cmd+w it can not close a window that
+    /// has no tabs. Nil when there is no such command, false when it is greyed out.
+    func closeTabCommand() -> Bool?
 }
 
 extension TabDriver {
     func closeTab(_ index: Int) -> Bool { false }
+    func closeTabCommand() -> Bool? { nil }
+}
+
+/// The blank tab that was opened last. An address said a moment later belongs into it: opening the address
+/// makes another tab, and the blank one would stay beside it.
+enum BlankTab {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var last: (bundle: String, title: String, at: Date)?
+    /// How long a blank tab waits for its address.
+    static let waits: TimeInterval = 90
+
+    static func note(_ bundle: String, title: String, at: Date = Date()) {
+        lock.lock(); defer { lock.unlock() }
+        last = title.isEmpty ? nil : (bundle, title, at)
+    }
+
+    /// Whether the tab in front is still that one. It is asked once: an address fills it.
+    static func take(_ bundle: String, title: String, now: Date = Date()) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let l = last, l.bundle == bundle, l.title == title, now.timeIntervalSince(l.at) < waits else { return false }
+        last = nil
+        return true
+    }
 }
 
 /// Tab control with the keyboard and the tab strip, no Apple Events. Every action focuses the
@@ -298,6 +325,22 @@ struct KeyboardTabs {
 
     // MARK: close
 
+    /// Close the tab that is selected now, and never a window in its place. `expected` is the tab
+    /// that was just selected; when another window or tab came to the front, nothing is closed.
+    private func closeSelected(expected: BrowserKit.Tab?, of count: Int) throws {
+        if let t = expected {
+            let now = driver.snapshot()
+            guard now.tabs.count == count, now.active?.index == t.index else {
+                throw ToolFailure(.failed, "could not bring the tab '\(t.title)' to the front in \(browser.name), so I closed nothing")
+            }
+        }
+        switch driver.closeTabCommand() {
+        case true?: return
+        case false?: throw ToolFailure(.failed, "the window of \(browser.name) in front has no tab to close, so I closed nothing")
+        case nil: try driver.press(BrowserKeys.close)
+        }
+    }
+
     func close(index: Int?, match: String?) async throws -> ToolOutput {
         try await driver.focus()
         let before = driver.snapshot()
@@ -322,7 +365,7 @@ struct KeyboardTabs {
             if let a = before.active, before.tabs.count > 1, driver.closeTab(a.index) {
                 await pause(220)
             } else {
-                try driver.press(BrowserKeys.close)
+                try closeSelected(expected: nil, of: before.tabs.count)
             }
             closed = [before.active?.title ?? (before.windowTitle.isEmpty ? "the current tab" : before.windowTitle)]
         } else {
@@ -337,7 +380,7 @@ struct KeyboardTabs {
                     throw ToolFailure(.failed, "could not select the tab '\(t.title)' in \(browser.name) to close it")
                 }
                 await pause(180)
-                try driver.press(BrowserKeys.close)
+                try closeSelected(expected: t, of: before.tabs.count - closed.count)
                 await pause(220)
                 closed.append(t.title)
             }
@@ -382,7 +425,26 @@ struct KeyboardTabs {
             try await driver.focus()
             try driver.press(BrowserKeys.newTab)
         }
-        return try await verifyAdded(before: before, keys: keys, what: "Opened a new tab", url: url)
+        let done = try await verifyAdded(before: before, keys: keys, what: "Opened a new tab", url: url)
+        if url == nil { BlankTab.note(browser.bundleID, title: driver.snapshot().windowTitle) }
+        return done
+    }
+
+    /// Leads the blank tab in front to `url` through its address field. False when no blank tab is in front.
+    func fillBlank(with url: URL) async throws -> Bool {
+        let before = driver.snapshot().windowTitle
+        guard BlankTab.take(browser.bundleID, title: before) else { return false }
+        try await driver.focus()
+        try driver.press(BrowserKeys.address)
+        await pause(120)
+        // The space at the end keeps the browser from completing the address with one it knows.
+        try driver.type(url.absoluteString + " ")
+        await pause(60)
+        try driver.press("return")
+        // A slow page keeps the old title for a while. It is on its way all the same: opening it once more
+        // would make the second tab this is here to avoid.
+        _ = await settle { $0.windowTitle != before }
+        return true
     }
 
     func reopenClosed() async throws -> ToolOutput {
@@ -394,7 +456,9 @@ struct KeyboardTabs {
 
     private func verifyAdded(before: TabSnapshot, keys: String, what: String, url: URL?) async throws -> ToolOutput {
         let grew: (TabSnapshot) -> Bool = { s in
-            !before.tabs.isEmpty && !s.tabs.isEmpty ? s.tabs.count > before.tabs.count : s.windowTitle != before.windowTitle
+            // An empty tab that is in front is filled by the address: no tab more, and another title.
+            if url != nil, !s.windowTitle.isEmpty, s.windowTitle != before.windowTitle { return true }
+            return !before.tabs.isEmpty && !s.tabs.isEmpty ? s.tabs.count > before.tabs.count : s.windowTitle != before.windowTitle
         }
         let after = await settle(grew)
         var f = fields(["keys": .string(keys)])
@@ -407,6 +471,11 @@ struct KeyboardTabs {
         if before.tabs.isEmpty {
             f["verified"] = .bool(false)
             return ToolOutput("\(what) in \(browser.name) (\(keys)); I cannot read its tabs to confirm.", f)
+        }
+        // The browser took the address and the page is slow. Called a failure, it would be opened once more, and there would be two.
+        if let url {
+            f["verified"] = .bool(false)
+            return ToolOutput("Opened \(url.host ?? url.absoluteString) in \(browser.name).", f)
         }
         throw ToolFailure(.failed, "pressed \(keys) in \(browser.name) but the tab count stayed at \(after.tabs.count)")
     }
@@ -475,6 +544,15 @@ final class AXTabDriver: TabDriver {
         if strip.isEmpty { _ = snapshot() }
         guard let el = strip.first(where: { $0.tab.index == index }), let b = TabStrip.closeButton(of: el.node) else { return false }
         return b.press()
+    }
+
+    func closeTabCommand() -> Bool? {
+        guard let bar = try? MenuBars.appBar(pid: pid) else { return nil }
+        // Only the exact command: "Close Tabs to the Right" and "Close Window" are others.
+        guard let step = try? MenuWalker.resolve(path: ["File", "Close Tab"], roots: bar).last, step.title.lowercased().hasPrefix("close tab"),
+              !step.title.lowercased().hasPrefix("close tabs") else { return nil }
+        guard step.node.enabled else { return false }
+        return step.node.press() ? true : nil
     }
 
     func type(_ text: String) throws { try Keyboard.type(text) }

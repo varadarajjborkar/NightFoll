@@ -281,24 +281,42 @@ impl Agent {
         if words(&tr.text).len() > 9 || !nf_chains::gate::has_request(&tr.text) {
             return None;
         }
-        let mut paths = self.app_menus(cancel).await;
-        let front = self.px.front().0;
+        // "Send this" with a message box in view is the button beside it. The command of the menu
+        // may be there and do nothing.
+        let sends = self
+            .compose_plan(tr)
+            .is_some_and(|p| matches!(p.steps.as_slice(), [nf_screen::Skill::Send { .. }]));
+        if sends && self.has_message_box(cancel, rep).await {
+            return None;
+        }
         let menu_like = words(&tr.text)
             .iter()
             .any(|w| matches!(w.as_str(), "new" | "show" | "hide" | "save"));
-        if menu_like
-            && paths.len() <= 5
-            && !front.is_empty()
-            && !nf_chains::observe::is_browser(&front)
-        {
-            Self::nap(Duration::from_millis(600), cancel).await;
-            paths = self.app_menus(cancel).await;
-        }
-        let p = exact(&tr.text, &paths)
-            .or_else(|| new_one(&tr.text, &paths))
-            .or_else(|| folder(&tr.text, &paths))
-            .cloned()
-            .or_else(|| turned(&tr.text, &paths))?;
+        let mut tries = 0;
+        let p = loop {
+            let paths = self.app_menus(cancel).await;
+            let p = exact(&tr.text, &paths)
+                .or_else(|| new_one(&tr.text, &paths))
+                .or_else(|| folder(&tr.text, &paths))
+                .cloned()
+                .or_else(|| turned(&tr.text, &paths));
+            // An app that was opened a moment ago has no menus yet, or not all of them.
+            let front = self.context_snapshot().frontmost_app.unwrap_or_default();
+            let wait = paths.len() <= 5 || self.just_opened();
+            if p.is_some()
+                || !menu_like
+                || !wait
+                || tries == 4
+                || front.is_empty()
+                || nf_chains::observe::is_browser(&front)
+                || cancel.is_cancelled()
+            {
+                break p;
+            }
+            tries += 1;
+            Self::nap(Duration::from_millis(500), cancel).await;
+            self.menus_changed();
+        }?;
         rep.rules.push("menu_command".into());
         Some(vec![ToolCall::new("menu_select", json!({ "path": p }))])
     }

@@ -13,12 +13,16 @@ mod bubble;
 pub mod cascade;
 mod choice;
 mod comments;
+/// What a person points at by kind, name and rough place.
+pub mod counted;
 mod drag;
 mod dupes;
 mod echo;
 mod events;
 /// The colour of an element, read from the pixels.
 pub mod hue;
+/// The page after this one, and the neighbour of a thing.
+pub mod keypad;
 mod like;
 mod media;
 mod namematch;
@@ -33,13 +37,14 @@ mod route;
 mod rowact;
 mod scope;
 mod search_ask;
+pub mod seen;
 mod settle;
 mod skills;
-/// What a person points at by kind, name and rough place.
 pub mod spatial;
 mod state;
 mod text;
 mod tree;
+pub mod turn;
 
 pub use afford::{
     classify, controls_line, Affordance, Analysis, Classified, MenuAction, ALL as ALL_AFFORDANCES,
@@ -62,8 +67,9 @@ pub use comments::{
 };
 pub use drag::{parse_drag, DragIntent, End};
 pub use dupes::{
-    choices_of, is_risky, listing, question as ambiguity_question, risky_duplicates, same_name,
-    Choice, DELETE_VERBS, REACH_VERBS, SEND_VERBS,
+    choices_of, is_risky, listing, places as choice_places, plain_ones,
+    question as ambiguity_question, risky_duplicates, same_name, short_question, Choice,
+    DELETE_VERBS, REACH_VERBS, SEND_VERBS,
 };
 pub use echo::{is_echo, mask_echo, MARK as ECHO_MARK};
 pub use events::{ChangeEvent, Kind, Poll, PollState};
@@ -76,8 +82,8 @@ pub use namematch::{
     Ranked as NameRanked, Resolution as NameResolution,
 };
 pub use page::{
-    content_elements, content_kind, headline_links, is_address_field, names_the_bars,
-    page_elements, page_first, page_search_box,
+    content_elements, content_kind, first_headline, headline_links, is_address_field,
+    names_the_bars, page_elements, page_first, page_search_box,
 };
 pub use panes::{named_pane, panes_of, pick_pane, side_point, Place as PanePlace};
 pub use phone_nav::{bottom_bar, bottom_tab, parse_bottom_item, pick_bottom, BottomItem, NavPick};
@@ -100,4 +106,4 @@ pub use search_ask::{
 pub use settle::{SettleCfg, SettleResult, Settler, Step};
 pub use skills::{ActResult, Do, Draft, Next, Runner, Scene, Scope, SendHow, Skill, Who};
 pub use state::{ScreenState, Surface};
-pub use tree::{parse_tree, Element};
+pub use tree::{parse_tree, without_marks, Element};

@@ -1,8 +1,0 @@
-{"roots": {"bookmark_bar": {"type": "folder", "name": "Bookmarks bar", "children": [
-  {"type": "url", "name": "Jira", "url": "https://acme.atlassian.net/jira"},
-  {"type": "url", "name": "Wiki", "url": "https://wiki.acme.com/"},
-  {"type": "url", "name": "Standup", "url": "https://meet.example.com/standup"},
-  {"type": "url", "name": "Notes", "url": "https://notes.example.com/"},
-  {"type": "url", "name": "Slack", "url": "https://acme.slack.com/"},
-  {"type": "url", "name": "Pricing - Example Inc", "url": "https://example.com/pricing"}
-]}}}

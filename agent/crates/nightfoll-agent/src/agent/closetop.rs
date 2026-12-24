@@ -24,7 +24,26 @@ const POPPED: &[&str] = &[
 /// What a request to close names: the words after the verb, lower case. `None` when the words are
 /// not a request to close one thing ("don't close this", "did you close it", "close the tab").
 pub(super) fn close_ask(text: &str) -> Option<Vec<String>> {
-    let low = text.to_lowercase();
+    let mut low = text.to_lowercase();
+    // "Get rid of this picture" closes what is shown large. Of a file or a mail it means something
+    // else, so only these words count.
+    if PREVIEW[..8]
+        .iter()
+        .chain(ONLY_POPPED)
+        .any(|p| low.contains(p))
+    {
+        low = low.replace("get rid of", "close");
+    }
+    for what in [
+        "whatever just opened",
+        "whatever you just opened",
+        "whatever you opened",
+        "what just opened",
+        "what you just opened",
+        "what you opened",
+    ] {
+        low = low.replace(what, "this");
+    }
     let sentence = low.split(['.', '!', '?']).rfind(|s| !s.trim().is_empty())?;
     // "Search the, uh, sorry, I mean close the search bar": what follows the correction.
     let sentence = ["i mean ", "sorry "].iter().fold(sentence, |s, c| {
@@ -82,6 +101,89 @@ const AROUND: &[&str] = &[
     "the", "this", "that", "it", "one", "of", "little", "small", "thing", "window", "up", "you",
     "have", "just", "opened",
 ];
+
+/// What a picture that opened large is called.
+const PREVIEW: &[&str] = &[
+    "preview", "image", "picture", "photo", "pic", "viewer", "lightbox", "gallery", "big", "large",
+    "enlarged", "view", "full", "screen",
+];
+
+/// Whether the words name a picture or preview that is open: "close the preview", "close that big
+/// image".
+fn names_a_preview(rest: &[String]) -> bool {
+    let is = |set: &[&str], w: &String| set.contains(&w.as_str());
+    rest.iter().all(|w| is(PREVIEW, w) || is(AROUND, w))
+        && rest.iter().any(|w| is(&PREVIEW[..8], w))
+}
+
+/// A page before something on it was pressed.
+#[derive(Debug, Clone)]
+pub(super) struct PressedOn {
+    at: Instant,
+    host: String,
+    tabs: usize,
+    picture: bool,
+}
+
+/// The site in the address field and the number of tabs.
+fn page_of(els: &[Element]) -> (String, usize) {
+    let host = els
+        .iter()
+        .find(|e| nf_screen::is_address_field(e))
+        .map(|e| {
+            let v = e.value.to_lowercase();
+            let v = v.split_once("://").map_or(v.as_str(), |(_, r)| r);
+            v.trim_start_matches("www.")
+                .split(['/', '?', '#'])
+                .next()
+                .unwrap_or("")
+                .to_string()
+        })
+        .unwrap_or_default();
+    let bar = els
+        .iter()
+        .find(|e| e.role == "TabGroup")
+        .and_then(|e| e.frame);
+    let tabs = els
+        .iter()
+        .filter(|e| matches!(e.role.as_str(), "RadioButton" | "Tab"))
+        .filter(|e| {
+            bar.zip(e.frame)
+                .is_some_and(|(b, f)| f.1 >= b.1 - 4 && f.1 + f.3 <= b.1 + b.3 + 4)
+        })
+        .count();
+    (host, tabs)
+}
+
+/// How what a press on a page brought up is closed again.
+#[derive(Debug, PartialEq)]
+enum Undo {
+    /// Its own button.
+    Press(String),
+    /// It lies over the page and has no button that can be read.
+    Escape,
+    /// It is a page of its own in a new tab.
+    CloseTab,
+    /// It took the place of the page.
+    Back,
+}
+
+fn undo_press(els: &[Element], before: Option<&PressedOn>, named: bool) -> Option<Undo> {
+    if before.is_none() && !named {
+        return None;
+    }
+    if let Some(e) = nf_screen::spatial::page_close(els) {
+        return Some(Undo::Press(e.r#ref.clone()));
+    }
+    let (host, tabs) = page_of(els);
+    match before {
+        Some(b) if b.tabs > 0 && tabs > b.tabs => Some(Undo::CloseTab),
+        Some(b) if !b.host.is_empty() && !host.is_empty() && host != b.host => Some(Undo::Back),
+        Some(b) if b.picture || named => Some(Undo::Escape),
+        None if named => Some(Undo::Escape),
+        _ => None,
+    }
+}
 
 /// Whether the words name a menu or panel. It may be open without the window's tree showing it
 /// (a menu bar panel is another process's), and Escape closes it.
@@ -162,7 +264,54 @@ fn means_top(rest: &[String], label: &str) -> bool {
         || (!named.is_empty() && named.iter().all(|n| rest.iter().any(|w| w == n)))
 }
 
+/// How long after a press on a page "return to the shop" still means the page it was on.
+const RETURNS_WITHIN: std::time::Duration = std::time::Duration::from_secs(600);
+
 impl Agent {
+    /// Whether what is in front was opened by a press on a page a little while ago.
+    pub(super) fn opened_from_a_page(&self) -> bool {
+        self.pressed_on
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|p| p.at.elapsed() < RETURNS_WITHIN)
+    }
+
+    /// The browser's way back.
+    pub(super) fn back_call(&self) -> ToolCall {
+        let mac = self.platform == Platform::MacOs;
+        ToolCall::new(
+            "ui_key",
+            json!({ "chord": if mac { "cmd+[" } else { "alt+left" } }),
+        )
+    }
+
+    /// Keep how the page was before this press on it.
+    pub(super) fn note_page(&self, els: &[Element], r: &str) {
+        let Some(e) = els.iter().find(|e| e.r#ref == r) else {
+            return;
+        };
+        let on_page = els
+            .iter()
+            .filter(|a| a.role == "WebArea")
+            .filter_map(|a| a.frame)
+            .zip(e.frame)
+            .any(|(a, f)| f.1 >= a.1 && f.0 >= a.0 && f.1 < a.1 + a.3);
+        if !on_page {
+            return;
+        }
+        let (host, tabs) = page_of(els);
+        let picture = nf_screen::spatial::pictures(els)
+            .iter()
+            .any(|p| p.r#ref == r);
+        *self.pressed_on.lock().unwrap_or_else(|e| e.into_inner()) = Some(PressedOn {
+            at: Instant::now(),
+            host,
+            tabs,
+            picture,
+        });
+    }
+
     /// The front app's window over its main one, from the last read of the windows.
     fn att_over_the_main(&self) -> Option<String> {
         self.att_window_list()
@@ -202,7 +351,39 @@ impl Agent {
         }
         let rest = close_ask(&tr.text)?;
         self.px_poll(cancel, Some(rep)).await;
-        let els = self.px_elements_req(cancel, rep, None).await?;
+        let mut els = self.px_elements_req(cancel, rep, None).await?;
+        // What a press on the page brought up comes before a bar of the browser that lies over it.
+        let named = names_a_preview(&rest);
+        if (named || only_points(&rest)) && els.iter().any(|e| e.role == "WebArea") {
+            let before = self
+                .pressed_on
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .filter(|p| p.at.elapsed() < Duration::from_secs(300));
+            // A picture was pressed a moment ago: its preview may still be coming, with the button.
+            let fresh = before
+                .as_ref()
+                .is_some_and(|b| b.picture && b.at.elapsed() < Duration::from_secs(6));
+            if fresh && nf_screen::spatial::page_close(&els).is_none() {
+                Self::nap(Duration::from_millis(500), cancel).await;
+                self.px.bump();
+                els = self.px_elements_req(cancel, rep, None).await?;
+            }
+            if let Some(u) = undo_press(&els, before.as_ref(), named) {
+                rep.rules.push("close_preview".into());
+                let mac = self.platform == Platform::MacOs;
+                return Some(vec![match u {
+                    Undo::Press(r) => ToolCall::new("ui_click", json!({ "ref": r })),
+                    Undo::Escape => ToolCall::new("ui_key", json!({ "chord": "escape" })),
+                    Undo::CloseTab => ToolCall::new("browser_tab_close", json!({})),
+                    Undo::Back => ToolCall::new(
+                        "ui_key",
+                        json!({ "chord": if mac { "cmd+[" } else { "alt+left" } }),
+                    ),
+                }]);
+            }
+        }
         let over = on_top(&els)
             .map(str::to_string)
             .or_else(|| self.att_over_the_main());
@@ -225,10 +406,13 @@ impl Agent {
             rep.rules.push("close_panel".into());
             return escape;
         }
-        if !only_points(&rest) {
+        if !only_points(&rest) && !named {
             return None;
         }
         let place = self.current_place(cancel).await;
+        if named {
+            return None;
+        }
         let ours = self
             .host_apps
             .lock()
@@ -275,6 +459,64 @@ mod tests {
         ] {
             assert_eq!(close_ask(said), None, "{said}");
         }
+    }
+
+    #[test]
+    fn what_a_press_on_a_page_brought_up_is_closed_its_own_way() {
+        let page = |url: &str, tabs: usize, close: bool| {
+            let mut t = format!(
+                "e1 Window \"w\" @0,0,1400,800\n e2 TextField \"Address and search bar\" =\"{url}\" @200,40,900,24\n"
+            );
+            t.push_str(" e3 TabGroup @0,0,1000,36\n");
+            for i in 0..tabs {
+                t.push_str(&format!(
+                    "  e{} RadioButton \"Tab {i}\" @{},2,100,30\n",
+                    10 + i,
+                    110 * i
+                ));
+            }
+            t.push_str(" e30 WebArea \"p\" @0,80,1400,720\n");
+            if close {
+                t.push_str("  e31 Button \"Close\" @1300,100,40,40");
+            }
+            parse_tree(&t)
+        };
+        let (host, tabs) = page_of(&page("https://www.google.com/search?q=a", 2, false));
+        assert_eq!((host.as_str(), tabs), ("google.com", 2));
+        let before = PressedOn {
+            at: Instant::now(),
+            host,
+            tabs,
+            picture: true,
+        };
+        let u = |els: &[Element], named: bool| undo_press(els, Some(&before), named);
+        assert_eq!(
+            u(&page("google.com/search?q=a", 2, true), false),
+            Some(Undo::Press("e31".into()))
+        );
+        assert_eq!(
+            u(&page("google.com/search?q=a#img", 2, false), false),
+            Some(Undo::Escape)
+        );
+        assert_eq!(
+            u(&page("panda.org/red", 3, false), false),
+            Some(Undo::CloseTab)
+        );
+        assert_eq!(u(&page("panda.org/red", 2, false), false), Some(Undo::Back));
+        // Nothing was pressed: "close it" is the tab, "close the preview" still the preview.
+        let plain = page("google.com", 2, false);
+        assert_eq!(undo_press(&plain, None, false), None);
+        assert_eq!(undo_press(&plain, None, true), Some(Undo::Escape));
+        let ask = |t: &str| names_a_preview(&close_ask(t).expect(t));
+        assert!(ask("get rid of this picture"));
+        assert_eq!(close_ask("get rid of that email"), None);
+        assert!(only_points(
+            &close_ask("close whatever just opened").expect("this")
+        ));
+        assert!(ask("close the preview"));
+        assert!(ask("Could you please close that big image?"));
+        assert!(!ask("close this"));
+        assert!(!ask("close Safari"));
     }
 
     #[test]

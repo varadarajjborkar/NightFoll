@@ -1626,6 +1626,7 @@ name = "nf-vocab"
 version = "0.1.0"
 dependencies = [
  "nf-fuzzy",
+ "nf-lexicon",
 ]
 
 [[package]]
@@ -1637,6 +1638,8 @@ dependencies = [
  "nf-lexicon",
  "nf-vocab",
  "rubato",
+ "serde",
+ "serde_json",
  "sherpa-onnx",
  "thiserror 2.0.21",
  "tokio",

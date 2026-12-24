@@ -302,6 +302,11 @@ pub(super) fn scroll_again(text: &str, dir: i64) -> Option<String> {
         .collect();
     let w: Vec<&str> = w.iter().map(String::as_str).collect();
     let way = if dir < 0 { "up" } else { "down" };
+    // "Scroll down once again", "draw down once again": where to is said, whatever was heard of
+    // the verb.
+    if let Some(d) = way_again(&w) {
+        return Some(format!("scroll {d}"));
+    }
     let more = w
         .iter()
         .any(|x| matches!(*x, "more" | "further" | "again" | "going"))
@@ -327,10 +332,198 @@ pub(super) fn scroll_again(text: &str, dir: i64) -> Option<String> {
     }
     match w.as_slice() {
         ["scroll", "off" | "of"] => Some("scroll up".into()),
-        ["girl" | "curl" | "scrawl" | "school" | "stroll" | "skull" | "roll" | "crawl" | "score"
-        | "squirrel", d @ ("up" | "down")] => Some(format!("scroll {d}")),
+        [v, d @ ("up" | "down")] if MISHEARD_SCROLL.contains(v) => Some(format!("scroll {d}")),
         _ => None,
     }
+}
+
+/// "Scroll" as it is misheard.
+const MISHEARD_SCROLL: &[&str] = &[
+    "girl",
+    "curl",
+    "scrawl",
+    "school",
+    "stroll",
+    "skull",
+    "roll",
+    "crawl",
+    "score",
+    "squirrel",
+    "draw",
+    "drawn",
+    "drew",
+    "troll",
+    "scrolls",
+    "scrolled",
+    "scrolling",
+    "growl",
+    "screw",
+    "scroller",
+    "strong",
+    "scrap",
+    "straw",
+    "row",
+    "scowl",
+];
+
+/// "Down" of "scroll down once again".
+fn way_again<'a>(w: &[&'a str]) -> Option<&'a str> {
+    let (head, tail) = w.split_at_checked(2)?;
+    let again = matches!(
+        tail,
+        ["again"] | ["once", "again" | "more"] | ["one", "more", "time"] | ["another", "time"]
+    );
+    match head {
+        [v, d @ ("up" | "down")] if again && (*v == "scroll" || MISHEARD_SCROLL.contains(v)) => {
+            Some(d)
+        }
+        _ => None,
+    }
+}
+
+/// "Scroll up once again", also when nothing was scrolled before.
+pub(super) fn scroll_repeated(text: &str) -> Option<String> {
+    let w: Vec<String> = text
+        .split_whitespace()
+        .map(bare)
+        .filter(|w| {
+            !BEFORE_REQUEST.contains(&w.as_str())
+                && !matches!(w.as_str(), "" | "please" | "could" | "can" | "you" | "just")
+        })
+        .collect();
+    let w: Vec<&str> = w.iter().map(String::as_str).collect();
+    (w.first() == Some(&"scroll"))
+        .then(|| way_again(&w))
+        .flatten()
+        .map(|d| format!("scroll {d}"))
+}
+
+/// The sentences of `text` as they stand. A dot inside an address ends nothing.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        let next = text[end..].chars().next();
+        if matches!(c, '.' | '?' | '!') && next.is_none_or(char::is_whitespace) {
+            out.push(text[from..end].trim());
+            from = end;
+        }
+    }
+    out.push(text[from..].trim());
+    out.retain(|s| s.chars().any(char::is_alphanumeric));
+    out
+}
+
+/// "Click on uh so now in the left you can see it's on Home. Could you click the icon below?" and
+/// "No, no, no. Reduce the sound": a request that was broken off, or a bare no, before the one
+/// that is meant. The text without them.
+pub(super) fn without_false_start(text: &str) -> Option<String> {
+    let all = sentences(text);
+    let (last, before) = all.split_last()?;
+    if before.is_empty() || !super::evidence::clearly_asks(last) {
+        return None;
+    }
+    let broken = |s: &str| {
+        let w: Vec<String> = s.split_whitespace().map(bare).collect();
+        let w: Vec<&str> = w
+            .iter()
+            .map(String::as_str)
+            .filter(|x| !matches!(*x, "" | "uh" | "um" | "please"))
+            .skip_while(|x| {
+                BEFORE_REQUEST.contains(x) || matches!(*x, "exactly" | "could" | "can" | "you")
+            })
+            .collect();
+        let mut rest = match w.as_slice() {
+            ["click" | "press" | "tap" | "open" | "select" | "go" | "search", rest @ ..] => rest,
+            _ => return false,
+        };
+        while let ["on" | "to" | "the" | "for" | "a", more @ ..] = rest {
+            rest = more;
+        }
+        matches!(
+            rest,
+            [
+                "so" | "well" | "wait" | "okay" | "actually" | "no" | "sorry" | "hmm" | "yeah",
+                _,
+                ..
+            ] | [
+                "now",
+                "in" | "you" | "we" | "it" | "it's" | "there" | "here",
+                ..
+            ]
+        )
+    };
+    // What leans on the words before it keeps them.
+    let leans = last
+        .split_whitespace()
+        .any(|w| LEANS.contains(&bare(w).as_str()));
+    let bare_no = |s: &str| {
+        !leans
+            && s.split_whitespace().map(bare).any(|w| w == "no")
+            && s.split_whitespace().map(bare).all(|w| {
+                w == "no"
+                    || BEFORE_REQUEST.contains(&w.as_str())
+                    || matches!(w.as_str(), "" | "nope" | "nah" | "oh" | "hey" | "sorry")
+            })
+    };
+    let kept: Vec<&str> = all
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(i, s)| i + 1 == all.len() || !(broken(s) || bare_no(s)))
+        .map(|(_, s)| s)
+        .collect();
+    (kept.len() < all.len()).then(|| kept.join(" "))
+}
+
+/// What was said after "Open what?" or "Search for what?", when it is only the thing that was
+/// missing: a name, no request of its own and no yes or no.
+pub(super) fn the_missing_name(text: &str) -> Option<String> {
+    let w: Vec<&str> = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !(c.is_alphanumeric() || matches!(c, '+' | '#' | '&'))))
+        .filter(|w| !w.is_empty())
+        .skip_while(|w| {
+            let w = w.to_lowercase();
+            BEFORE_REQUEST.contains(&w.as_str())
+                || matches!(w.as_str(), "for" | "the" | "it's" | "maybe" | "like")
+        })
+        .filter(|w| !matches!(w.to_lowercase().as_str(), "uh" | "um" | "uhh" | "umm"))
+        .collect();
+    let low: Vec<String> = w.iter().map(|w| w.to_lowercase()).collect();
+    let talk = low.iter().any(|x| {
+        matches!(
+            x.as_str(),
+            "no" | "nothing"
+                | "nevermind"
+                | "never"
+                | "cancel"
+                | "stop"
+                | "wait"
+                | "yes"
+                | "yep"
+                | "thanks"
+                | "sorry"
+                | "i"
+                | "i'm"
+                | "you"
+                | "don't"
+                | "what"
+                | "why"
+                | "how"
+                | "it"
+                | "that"
+                | "this"
+                | "is"
+                | "are"
+                | "was"
+                | "hello"
+                | "right"
+        )
+    });
+    let asks = super::evidence::clearly_asks(text) || nf_chains::gate::has_request(text);
+    ((1..=8).contains(&w.len()) && !talk && !asks).then(|| w.join(" "))
 }
 
 /// "You still haven't searched Barbie", "it didn't even close the X tab": what was not done is
@@ -504,6 +697,209 @@ pub(crate) fn musing(text: &str) -> bool {
         && !t.contains(" you to ")
 }
 
+/// An account of what went wrong, with nothing asked in it: "when I asked it to click on calls,
+/// which is on the left, it still went for the right one". The acts in it are the ones told of.
+pub(crate) fn tells_what_happened(text: &str) -> bool {
+    let t = text.to_lowercase().replace('\u{2019}', "'");
+    let w: Vec<&str> = t
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let told = w.windows(3).any(|p| {
+        p[0] == "i"
+            && matches!(p[1], "asked" | "told" | "said" | "ask" | "tell")
+            && matches!(p[2], "it" | "you" | "to")
+    });
+    let went = w.windows(2).any(|p| {
+        p[0] == "it"
+            && matches!(
+                p[1],
+                "still" | "went" | "goes" | "didn't" | "doesn't" | "did" | "clicked" | "opened"
+            )
+    });
+    // "... Please close it": a sentence of its own that asks.
+    let asks = t.split(['.', '?', '!']).any(|s| {
+        let first = s
+            .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+            .filter(|w| !w.is_empty())
+            .find(|w| {
+                !matches!(
+                    *w,
+                    "uh" | "um"
+                        | "so"
+                        | "and"
+                        | "okay"
+                        | "ok"
+                        | "yeah"
+                        | "now"
+                        | "anyway"
+                        | "anyways"
+                )
+            });
+        matches!(first, Some("please" | "can" | "could" | "would" | "will"))
+            || first.is_some_and(|f| {
+                matches!(
+                    f,
+                    "open"
+                        | "close"
+                        | "click"
+                        | "scroll"
+                        | "go"
+                        | "press"
+                        | "select"
+                        | "search"
+                        | "stop"
+                )
+            })
+    });
+    w.len() > 16 && told && went && !asks
+}
+
+/// "Hey, no, I didn't ask you to click that": the last act was not wanted, and the act named here
+/// is that one, not a new one. What is asked for after it still counts.
+pub(crate) fn disowns_the_act(text: &str) -> bool {
+    let mut t = text
+        .to_lowercase()
+        .replace('\u{2019}', "'")
+        .replace("did not", "didn't")
+        .replace("should not", "shouldn't");
+    // "But anyways" asks for nothing.
+    for tail in [
+        "anyways",
+        "anyway",
+        "okay",
+        "fine",
+        "whatever",
+        "never mind",
+    ] {
+        t = t.replace(&format!("but {tail}"), "");
+    }
+    let w: Vec<&str> = t
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let not_asked = w.windows(3).position(|p| {
+        p[0] == "i"
+            && matches!(p[1], "didn't" | "never")
+            && matches!(p[2], "ask" | "asked" | "tell" | "told" | "want" | "wanted")
+    });
+    // "You shouldn't have clicked twice."
+    let blamed = w
+        .windows(3)
+        .position(|p| p[0] == "you" && p[1] == "shouldn't" && p[2] == "have");
+    let Some(at) = not_asked.or(blamed) else {
+        return false;
+    };
+    let rest = &w[at + 3..];
+    let it = blamed.is_some()
+        || rest
+            .iter()
+            .take(2)
+            .any(|x| matches!(*x, "you" | "that" | "it"));
+    // "I didn't ask you to click that, I asked you to close the tab", "... please go back".
+    let more = rest.iter().any(|x| {
+        matches!(
+            *x,
+            "i" | "please" | "could" | "can" | "instead" | "undo" | "back" | "but" | "just"
+        )
+    });
+    it && !more && rest.len() < 9
+}
+
+/// "That's not my profile. My profile is at the top right": the wrong thing was pressed, and where
+/// the right one is comes with it. The request that means.
+pub(crate) fn put_right(text: &str) -> Option<String> {
+    let low = text.to_lowercase().replace('\u{2019}', "'");
+    let wrong = [" not ", " wrong ", "isn't", "wasn't", " no "]
+        .iter()
+        .any(|p| format!(" {} ", low.replace([',', '.', '!'], " ")).contains(p));
+    if !wrong {
+        return None;
+    }
+    low.split(['.', '!', ',', ';']).rev().find_map(|s| {
+        let w: Vec<&str> = s.split_whitespace().collect();
+        let at = w.iter().position(|x| *x == "is" || *x == "are")?;
+        let place = w.get(at + 1..)?;
+        let spot = place
+            .first()
+            .is_some_and(|x| matches!(*x, "at" | "on" | "in"))
+            && place.iter().any(|x| {
+                matches!(
+                    *x,
+                    "top" | "bottom" | "left" | "right" | "middle" | "corner" | "center"
+                )
+            });
+        let what: Vec<&str> = w[..at]
+            .iter()
+            .copied()
+            .skip_while(|x| matches!(*x, "uh" | "um" | "so" | "and" | "but" | "no" | "it's"))
+            .collect();
+        let named = (1..=5).contains(&what.len())
+            && !what
+                .iter()
+                .any(|x| matches!(*x, "it" | "that" | "this" | "not"));
+        (spot && named).then(|| format!("click on {} {}", what.join(" "), place.join(" ")))
+    })
+}
+
+/// "Could you please open uh yeah": the verb came and what it is about did not. The verb to ask
+/// back with.
+pub(crate) fn left_unfinished(text: &str) -> Option<&'static str> {
+    let low = text.to_lowercase().replace('\u{2019}', "'");
+    let mut w: Vec<&str> = low
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| {
+            !w.is_empty()
+                && !matches!(
+                    *w,
+                    "uh" | "um"
+                        | "umm"
+                        | "uhh"
+                        | "hmm"
+                        | "mm"
+                        | "hm"
+                        | "please"
+                        | "can"
+                        | "could"
+                        | "you"
+                        | "would"
+                        | "just"
+                        | "okay"
+                        | "ok"
+                        | "so"
+                        | "now"
+                        | "and"
+                        | "like"
+                        | "the"
+                        | "a"
+                        | "on"
+                        | "to"
+                        | "for"
+                        | "hey"
+                        | "well"
+                        | "then"
+                        | "also"
+                )
+        })
+        .collect();
+    while w
+        .last()
+        .is_some_and(|x| matches!(*x, "yeah" | "yes" | "yep" | "right"))
+    {
+        w.pop();
+    }
+    match w.as_slice() {
+        ["open"] => Some("Open what?"),
+        ["click"] => Some("Click what?"),
+        ["select"] => Some("Select what?"),
+        // "Search it" with no more to it: "it" is no word to search for.
+        ["search" | "google"] | ["search" | "google", "it" | "that" | "this"] => {
+            Some("Search for what?")
+        }
+        _ => None,
+    }
+}
+
 /// Words passed on from someone else: "open the gate at six, that's what the watchman told me",
 /// "delete it, they keep saying that in the advert". What is quoted is not asked for.
 pub(crate) fn passed_on(text: &str) -> bool {
@@ -534,6 +930,121 @@ pub(crate) fn passed_on(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_the_right_one_is_is_a_request() {
+        assert_eq!(
+            put_right("That's not my profile. My profile is at the top right.").as_deref(),
+            Some("click on my profile at the top right")
+        );
+        for t in [
+            "My profile is at the top right.",
+            "That's not it.",
+            "no, the weather is not good",
+            "that is not on the left",
+        ] {
+            assert_eq!(put_right(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_request_that_was_broken_off_is_left_out() {
+        assert_eq!(
+            without_false_start("Yeah, exactly. Uh click on uh so now in the in the left you can see it's on home. Could you please click uh on the icon below?").as_deref(),
+            Some("Yeah, exactly. Could you please click uh on the icon below?")
+        );
+        assert_eq!(
+            without_false_start(
+                "No, no, no. I'm asking you to uh reduce the sound by twenty percent."
+            )
+            .as_deref(),
+            Some("I'm asking you to uh reduce the sound by twenty percent.")
+        );
+        for t in [
+            "Open Notes. Click on the first note.",
+            "click on now playing. open the first one",
+            "No. Open the other one.",
+            "No, close it.",
+            "Click on so.",
+            "scroll down",
+        ] {
+            assert_eq!(without_false_start(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_name_alone_answers_what_was_missing() {
+        assert_eq!(
+            the_missing_name("Um Mike Dyson?").as_deref(),
+            Some("Mike Dyson")
+        );
+        assert_eq!(
+            the_missing_name("the weather in Pune").as_deref(),
+            Some("weather in Pune")
+        );
+        for t in [
+            "Um",
+            "no nothing",
+            "open Safari",
+            "scroll down",
+            "I don't know",
+            "never mind",
+        ] {
+            assert_eq!(the_missing_name(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_verb_without_its_thing_is_asked_back() {
+        assert_eq!(
+            left_unfinished("Uh could you please open uh yeah."),
+            Some("Open what?")
+        );
+        assert_eq!(left_unfinished("click on the"), Some("Click what?"));
+        for t in [
+            "open it",
+            "open Safari",
+            "yeah",
+            "close",
+            "click here",
+            "go on",
+        ] {
+            assert_eq!(left_unfinished(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn an_act_that_was_not_wanted_is_not_done_again() {
+        for t in [
+            "Hey, no, I didn't ask you to click that.",
+            "I did not ask you to open it",
+            "no I never told you to press that",
+            "I didn't want that.",
+            "No, uh you shouldn't have clicked twice. But anyways.",
+        ] {
+            assert!(disowns_the_act(t), "{t}");
+        }
+        for t in [
+            "I didn't ask you to click that, I asked you to close the tab",
+            "I didn't want that, go back",
+            "I didn't ask for the second one, open the third one please",
+            "click on that",
+            "I don't want the music to stop",
+        ] {
+            assert!(!disowns_the_act(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn an_account_of_what_went_wrong_asks_for_nothing() {
+        assert!(tells_what_happened(
+            "Also uh in here you can see when I asked it to c uh click on call uh calls which is on the left explicitly, it still went for the right one. I didn't understand it."
+        ));
+        assert!(!tells_what_happened(
+            "I asked you to open the mail and it didn't do that for some reason today. Please open it now."
+        ));
+        assert!(!tells_what_happened("I asked you to scroll down"));
+    }
 
     #[test]
     fn weighing_a_grave_step_is_not_asking_for_it() {
@@ -589,6 +1100,20 @@ mod tests {
         assert_eq!(scroll_again("Girl up.", -1).as_deref(), Some("scroll up"));
         assert_eq!(scroll_again("click on more", 1), None);
         assert_eq!(scroll_again("call up", 1), None);
+        // A new way is a new way, whatever the last one was.
+        for t in [
+            "Draw down once again.",
+            "scroll down again",
+            "uh girl down once more",
+        ] {
+            assert_eq!(scroll_again(t, -1).as_deref(), Some("scroll down"), "{t}");
+        }
+        assert_eq!(
+            scroll_repeated("Scroll up once again.").as_deref(),
+            Some("scroll up")
+        );
+        assert_eq!(scroll_repeated("Scroll down"), None);
+        assert_eq!(scroll_repeated("draw down again"), None);
     }
 
     #[test]

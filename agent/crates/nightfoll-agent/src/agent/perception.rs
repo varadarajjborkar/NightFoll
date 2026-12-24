@@ -811,6 +811,12 @@ impl Agent {
         if !cfg.enabled {
             return first;
         }
+        // The nth app of the Dock was counted and opened: that is all of the request, and the
+        // number means nothing on the screen that comes up.
+        if first.iter().all(|s| s.outcome.ok) && rep.rules.iter().any(|r| super::sense::is_whole(r))
+        {
+            return first;
+        }
         let t0 = Instant::now();
         let mut all = first.clone();
         let mut last = first;

@@ -301,7 +301,7 @@ pub(crate) fn instant(r: &mut Vec<Rule>) {
         "key.back",
         0,
         View::Numeric,
-        r"(?:go )?back(?: a page| one page)?|go back to the previous page",
+        r"(?:go )?back(?: a page| one page)?|(?:(?:go|get|take (?:me|us)|bring (?:me|us)) back|return)(?: to (?:the |that |my )?(?:(?:previous|last|search|earlier|old|other|results?|images?|main) )*(?:page|results?|site|images?|list|search|one))?|(?:open |show )?(?:the )?previous page",
         |_, e| {
             let chord = if e.platform == Platform::MacOs {
                 "cmd+[".to_string()

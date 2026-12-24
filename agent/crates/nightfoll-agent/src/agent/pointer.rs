@@ -1130,7 +1130,22 @@ impl Agent {
                 desc: &s.desc,
                 instruction: &instruction,
             };
-            match self.locate(sh, trace, &q, &els).await {
+            let mut hit = self.locate(sh, trace, &q, &els).await;
+            // Nothing there on the left: people say left for right now and then.
+            if let (true, Some(other)) = (hit.is_err(), whichone::mirrored(&s.desc)) {
+                let instruction = s.role.instruction(&other);
+                let q = Query {
+                    desc: &other,
+                    instruction: &instruction,
+                    ..q
+                };
+                let again = self.locate(sh, trace, &q, &els).await;
+                if again.is_ok() {
+                    rep.rules.push("other_side".into());
+                    hit = again;
+                }
+            }
+            match hit {
                 Ok(l) => {
                     let (x, y) = l.screen;
                     log(rep, s, &tool, Some((x, y)), "grounder", None, ms(t));

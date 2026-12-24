@@ -162,6 +162,7 @@ fn parse_line(line: &str, index: usize) -> Option<Element> {
 /// Parse the `tree` text of a `ui_tree` result. Lines that are not element
 /// lines are skipped.
 pub fn parse_tree(text: &str) -> Vec<Element> {
+    let text = &without_marks(text);
     let mut els: Vec<Element> = text
         .lines()
         .enumerate()
@@ -169,6 +170,17 @@ pub fn parse_tree(text: &str) -> Vec<Element> {
         .collect();
     name_controls(&mut els);
     els
+}
+
+/// The text without the unseen marks of writing direction some apps put before every name
+/// (WhatsApp's "Calls" starts with one): with them a name equals nothing that was said.
+pub fn without_marks(text: &str) -> std::borrow::Cow<'_, str> {
+    let mark = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    if text.contains(mark) {
+        text.replace(mark, "").into()
+    } else {
+        text.into()
+    }
 }
 
 /// Controls of a form that often come without a name of their own.
@@ -278,6 +290,12 @@ mod tests {
         assert_eq!(v.len(), 2);
         assert!(v[0].label.is_empty());
         assert!(!v[1].enabled);
+    }
+
+    #[test]
+    fn marks_of_writing_direction_are_no_part_of_a_name() {
+        let v = parse_tree("e1 Button \"\u{200e}Calls\" @10,150,60,40");
+        assert_eq!(v[0].label, "Calls");
     }
 
     #[test]

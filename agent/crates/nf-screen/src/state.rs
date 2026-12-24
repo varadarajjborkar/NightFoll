@@ -174,14 +174,6 @@ impl ScreenState {
         s.kind == Kind::Dialog || (s.kind == Kind::WindowOpened && is_chooser(&s.title))
     }
 
-    /// A banner younger than `max_age_ms` (since the newest event).
-    pub fn recent_banner(&self, max_age_ms: u64) -> Option<&Surface> {
-        self.surfaces
-            .iter()
-            .rev()
-            .find(|s| s.kind == Kind::Banner && self.age_ms(s) <= max_age_ms)
-    }
-
     /// The request was answered: what is new is no longer new.
     pub fn mark_request(&mut self) {
         self.marked_at = self.clock_ms.saturating_add(1);
@@ -277,14 +269,12 @@ mod tests {
             vec![ev(1, 1000, Kind::Banner, "Messages", "Mum: dinner?")],
             "Safari",
         ));
-        assert!(s.recent_banner(5000).is_some());
         assert!(s.blocking_surface().is_none());
         s.apply(&poll(
             2,
             vec![ev(2, 20_000, Kind::TitleChanged, "Safari", "x")],
             "Safari",
         ));
-        assert!(s.recent_banner(5000).is_none());
     }
 
     #[test]

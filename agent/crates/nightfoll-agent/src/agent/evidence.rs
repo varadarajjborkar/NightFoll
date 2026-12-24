@@ -457,6 +457,7 @@ const COMMAND_VERBS: &[&str] = &[
     "tap",
     "skip",
     "like",
+    "unlike",
     "download",
     "install",
     "empty",
@@ -499,6 +500,8 @@ const FRAMES: &[&str] = &[
     "will you",
     "i want you to",
     "i need you to",
+    "i'm asking you to",
+    "i am asking you to",
     "i would like you to",
     "i'd like you to",
     "let's",
@@ -600,6 +603,17 @@ pub(crate) fn clearly_asks(utterance: &str) -> bool {
                     && w.len() > i + 2
                     && said_no
             });
+            // "I asked you to close the assistant": it was not done, and is asked for once more.
+            let repeated = at.is_some_and(|i| {
+                w[i] == "i"
+                    && w.get(i + 1).is_some_and(|v| ["asked", "told"].contains(v))
+                    && w.get(i + 2) == Some(&"you")
+                    && w.get(i + 3) == Some(&"to")
+                    && w.get(i + 4).is_some_and(|v| COMMAND_VERBS.contains(v))
+                    && !w[i + 4..]
+                        .windows(2)
+                        .any(|p| matches!(p[0], "and" | "but") && matches!(p[1], "you" | "it"))
+            });
             // "Timer for one hour": the thing first, then how it is to be set.
             let thing = at.is_some_and(|i| {
                 matches!(w[i], "timer" | "alarm" | "reminder")
@@ -611,6 +625,7 @@ pub(crate) fn clearly_asks(utterance: &str) -> bool {
                 || thing
                 || framed
                 || again
+                || repeated
                 || text.contains(" the other one ")
                 || text.starts_with(" not that ")
         })

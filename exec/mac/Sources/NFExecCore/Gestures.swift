@@ -421,10 +421,30 @@ enum Gesture {
         s.send(.mouseUp(button, to, flags, 1))
     }
 
+    /// The keys that hold a modifier down, in the order a hand presses them.
+    static let modifierKeys: [(flag: CGEventFlags, code: CGKeyCode)] = [
+        (.maskControl, 59), (.maskAlternate, 58), (.maskShift, 56), (.maskCommand, 55),
+    ]
+
+    /// Modifiers are pressed and released as keys of their own. With the flags on the other key
+    /// alone macOS goes on believing that cmd is held: what is typed next is taken for shortcuts
+    /// and goes nowhere, and the user's own clicks become cmd-clicks.
     static func key(_ s: InputSession, code: CGKeyCode, flags: CGEventFlags, holdMs: Int) {
+        let held = modifierKeys.filter { flags.contains($0.flag) }
+        var now: CGEventFlags = []
+        for m in held {
+            now.insert(m.flag)
+            s.send(.key(m.code, true, now))
+            s.pause(4)
+        }
         s.send(.key(code, true, flags))
         s.pause(holdMs > 0 ? holdMs : 8)
         s.send(.key(code, false, flags))
+        for m in held.reversed() {
+            s.pause(4)
+            now.remove(m.flag)
+            s.send(.key(m.code, false, now))
+        }
     }
 
     /// Scroll in pixels at an optional point.

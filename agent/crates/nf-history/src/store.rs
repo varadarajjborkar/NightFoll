@@ -2,7 +2,7 @@
 //! and links between episodes. One file, on the device.
 
 use crate::types::{Entity, Episode, EventRow, Status};
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, Connection};
 use std::path::Path;
 
 /// Errors of the diary.
@@ -555,16 +555,5 @@ impl Store {
             .conn
             .query_row("SELECT COUNT(*) FROM episode", [], |r| r.get(0))?;
         Ok((e as usize, p as usize))
-    }
-
-    /// Whether a first event exists (used to tell a fresh diary from an old one).
-    pub fn newest_event_ts(&self) -> Result<Option<i64>> {
-        Ok(self
-            .conn
-            .query_row("SELECT MAX(ts) FROM event", [], |r| {
-                r.get::<_, Option<i64>>(0)
-            })
-            .optional()?
-            .flatten())
     }
 }

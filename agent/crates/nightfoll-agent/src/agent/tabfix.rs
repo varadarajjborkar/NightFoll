@@ -80,6 +80,20 @@ fn names(tabs: &[TabEntry], ix: &[usize]) -> String {
     }
 }
 
+/// "Return to the shop", "go back to the list of books": the way back, whatever it is called.
+/// "Switch to the shop" is a tab.
+pub(crate) fn returns_to(request: &str) -> bool {
+    let w: Vec<String> = request
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    w.windows(2)
+        .any(|p| matches!(p[0].as_str(), "return" | "back") && p[1] == "to")
+        && !w.iter().any(|x| x == "tab" || x == "tabs")
+}
+
 /// What to say when the spoken name fits no tab, or two.
 pub(crate) fn question(
     spoken: &str,
@@ -240,6 +254,24 @@ mod tests {
 
     fn close(m: &str) -> ToolCall {
         ToolCall::new("browser_tab_close", json!({"match": m}))
+    }
+
+    #[test]
+    fn the_way_back_is_told_from_a_tab() {
+        for t in [
+            "return to the shop",
+            "Okay, take me back to the shop please",
+        ] {
+            assert!(returns_to(t), "{t}");
+        }
+        for t in [
+            "switch to the shop",
+            "go back to the shop tab",
+            "bring the shop back",
+            "go to the shop",
+        ] {
+            assert!(!returns_to(t), "{t}");
+        }
     }
 
     #[test]

@@ -84,6 +84,45 @@ pub(super) fn wanted_browser(request: &str, calls: &[ToolCall]) -> Option<String
     }
 }
 
+/// "Open a new tab and search for lamps" planned as a new tab and then an address: opening an
+/// address makes a tab of its own, so the two would leave an empty one beside it. One call does
+/// both. Returns whether anything changed.
+pub(super) fn one_new_tab(calls: &mut Vec<ToolCall>) -> bool {
+    let has_url = |c: &ToolCall| {
+        c.arguments
+            .get("url")
+            .and_then(Value::as_str)
+            .is_some_and(|u| !u.trim().is_empty())
+    };
+    let at = calls.windows(2).position(|p| {
+        let said = |c: &ToolCall| {
+            c.arguments
+                .get("browser")
+                .and_then(Value::as_str)
+                .map(str::to_lowercase)
+        };
+        p[0].name == "browser_tab_new"
+            && !has_url(&p[0])
+            && p[1].name == "browser_open_url"
+            && has_url(&p[1])
+            && (said(&p[0]).is_none() || said(&p[1]).is_none() || said(&p[0]) == said(&p[1]))
+    });
+    let Some(i) = at else { return false };
+    let url = calls[i + 1].arguments["url"].clone();
+    let browser = calls[i]
+        .arguments
+        .get("browser")
+        .or_else(|| calls[i + 1].arguments.get("browser"))
+        .cloned();
+    let mut args = json!({ "url": url });
+    if let Some(b) = browser {
+        args["browser"] = b;
+    }
+    calls[i] = ToolCall::new("browser_tab_new", args);
+    calls.remove(i + 1);
+    true
+}
+
 /// Fill a missing `browser` on page-opening calls with the browser the request names.
 /// Returns how many calls changed. A browser the planner chose itself is left alone.
 pub(super) fn fill_browser(request: &str, calls: &mut [ToolCall]) -> usize {
@@ -131,6 +170,34 @@ mod tests {
 
     fn browser_of(calls: &[ToolCall], i: usize) -> Option<&str> {
         calls[i].arguments.get("browser").and_then(Value::as_str)
+    }
+
+    #[test]
+    fn a_new_tab_and_an_address_are_one_tab() {
+        let c = |n: &str, a: Value| ToolCall::new(n, a);
+        let mut v = vec![
+            c("browser_tab_new", json!({})),
+            c(
+                "browser_open_url",
+                json!({"url": "https://a.b/c", "browser": "Comet"}),
+            ),
+        ];
+        assert!(one_new_tab(&mut v));
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].name, "browser_tab_new");
+        assert_eq!(
+            v[0].arguments,
+            json!({"url": "https://a.b/c", "browser": "Comet"})
+        );
+        let mut two = vec![
+            c("browser_tab_new", json!({"browser": "Safari"})),
+            c(
+                "browser_open_url",
+                json!({"url": "https://a.b", "browser": "Comet"}),
+            ),
+        ];
+        assert!(!one_new_tab(&mut two));
+        assert!(!one_new_tab(&mut vec![c("browser_tab_new", json!({}))]));
     }
 
     #[test]

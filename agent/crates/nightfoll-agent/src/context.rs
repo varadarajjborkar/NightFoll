@@ -115,11 +115,15 @@ fn target_of(call: &ToolCall) -> Option<(TargetKind, String)> {
 /// Front app from an `app_list_running` outcome.
 pub(crate) fn front_from(o: &ToolOutcome) -> Option<String> {
     if let Some(f) = o.data.get("frontmost").and_then(Value::as_str) {
-        return (f != "none").then(|| f.to_string());
+        return (f != "none").then(|| nf_screen::without_marks(f).into_owned());
     }
     o.data.get("apps")?.as_array()?.iter().find_map(|a| {
         (a.get("frontmost").and_then(Value::as_bool) == Some(true))
-            .then(|| a.get("name").and_then(Value::as_str).map(str::to_string))
+            .then(|| {
+                a.get("name")
+                    .and_then(Value::as_str)
+                    .map(|n| nf_screen::without_marks(n).into_owned())
+            })
             .flatten()
     })
 }
@@ -131,7 +135,11 @@ pub(crate) fn running_names(o: &ToolOutcome) -> Vec<String> {
         .and_then(Value::as_array)
         .map(|v| {
             v.iter()
-                .filter_map(|a| a.get("name").and_then(Value::as_str).map(str::to_string))
+                .filter_map(|a| {
+                    a.get("name")
+                        .and_then(Value::as_str)
+                        .map(|n| nf_screen::without_marks(n).into_owned())
+                })
                 .collect()
         })
         .unwrap_or_default()

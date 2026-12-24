@@ -82,7 +82,7 @@ class Env:
         self.repo = code_root()
         self.train = f"{self.repo}/ml/train"
         self.env = dict(os.environ, HF_HOME=f"{TEMP}/hf", HF_HUB_ENABLE_HF_TRANSFER="0", TOKENIZERS_PARALLELISM="false", PYTHONUNBUFFERED="1",
-                        PYTHONPATH=f"{self.train}:{self.repo}/ml/autoresearch", TRITON_CACHE_DIR=f"{TEMP}/triton", PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True")
+                        PYTHONPATH=self.train, TRITON_CACHE_DIR=f"{TEMP}/triton", PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True")
         self.ngpu = int(subprocess.run("nvidia-smi -L | wc -l", shell=True, capture_output=True, text=True).stdout.strip() or 0)
 
 

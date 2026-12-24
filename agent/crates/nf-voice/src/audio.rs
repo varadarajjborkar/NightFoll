@@ -99,7 +99,7 @@ mod mic {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{sync_channel, Sender};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use std::thread::JoinHandle;
     use std::time::Duration;
 
@@ -115,7 +115,6 @@ mod mic {
     pub struct MicCapture {
         /// Name of the input device in use when capture started.
         pub device_name: String,
-        current: Arc<Mutex<String>>,
         stop: Arc<AtomicBool>,
         worker: Option<JoinHandle<()>>,
     }
@@ -125,29 +124,22 @@ mod mic {
         /// Fails only when no input device can be opened at start.
         pub fn start(tx: Sender<Vec<f32>>) -> Result<Self> {
             let stop = Arc::new(AtomicBool::new(false));
-            let current = Arc::new(Mutex::new(String::new()));
             let (ready_tx, ready_rx) = sync_channel::<Result<String>>(1);
-            let (stop2, current2) = (stop.clone(), current.clone());
+            let stop2 = stop.clone();
             // cpal streams are not Send on every platform, so one thread owns the stream for its
             // whole life and rebuilds it there.
             let worker = std::thread::Builder::new()
                 .name("nf-mic".into())
-                .spawn(move || supervise(tx, stop2, current2, ready_tx))
+                .spawn(move || supervise(tx, stop2, ready_tx))
                 .map_err(|e| VoiceError::Audio(e.to_string()))?;
             let device_name = ready_rx
                 .recv()
                 .map_err(|_| VoiceError::Audio("microphone thread ended before start".into()))??;
             Ok(Self {
                 device_name,
-                current,
                 stop,
                 worker: Some(worker),
             })
-        }
-
-        /// Name of the input device in use now (it changes when the system default changes).
-        pub fn current_device(&self) -> String {
-            self.current.lock().map(|g| g.clone()).unwrap_or_default()
         }
     }
 
@@ -167,7 +159,6 @@ mod mic {
     fn supervise(
         tx: Sender<Vec<f32>>,
         stop: Arc<AtomicBool>,
-        current: Arc<Mutex<String>>,
         ready: std::sync::mpsc::SyncSender<Result<String>>,
     ) {
         let host = cpal::default_host();
@@ -187,9 +178,6 @@ mod mic {
                 return;
             }
         };
-        if let Ok(mut g) = current.lock() {
-            g.clone_from(&key);
-        }
         let _ = ready.send(Ok(key.clone()));
         while !stop.load(Ordering::SeqCst) {
             std::thread::sleep(POLL);
@@ -211,9 +199,6 @@ mod mic {
                         tracing::info!(device = %k, "microphone switched");
                         stream = s;
                         key = k;
-                        if let Ok(mut g) = current.lock() {
-                            g.clone_from(&key);
-                        }
                         break;
                     }
                     Err(e) => {

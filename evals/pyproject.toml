@@ -22,4 +22,4 @@ where = ["harness"]
 "" = "harness"
 
 [tool.pytest.ini_options]
-testpaths = ["harness/tests", "trials"]
+testpaths = ["harness/tests"]

@@ -76,6 +76,39 @@ Not asking: complaints, praise, thanks, \"okay\", thinking aloud, explaining how
 Asking: a command or request for an action now, also when it is buried after a complaint or said as a question; saying they do not want a thing where it is now (\"I don't want this in the dock\"); picking an option of a dialog that is open.
 words: copy from the utterance the exact words that ask, or \"\" when nothing is asked.";
 
+/// The task of [`Planner::plain_request`].
+const PLAIN_PROMPT: &str = "You get what a person said near their computer, as speech recognition heard it. If it asks the computer to do something now, write the same request as a short plain command: the verb first, then what it is about.\nKeep every name, number, order and place exactly as it was said (\"the second one\", \"at the top right\", \"in the third row\", \"here\"). Keep \"it\", \"that\" and \"this\" when nothing else names the thing. Several things to do stay several, in their order. After a correction only the corrected request counts.\nLeave out greetings, politeness, thanks, reasons and small talk. Never add or guess anything.\nWhen nothing is asked of the computer now (a remark, a complaint, a plan for later, a condition, talk to somebody else, something taken back), command is \"\".";
+
+/// Worked examples of [`PLAIN_PROMPT`]. The things in them are not found on real screens.
+const PLAIN_SHOWN: &[(&str, &str)] = &[
+    (
+        "Oh go on then, could you maybe open the walrus report for us?",
+        "open the walrus report",
+    ),
+    (
+        "I was thinking, the third kiln in the bottom row, that's the one you want to be clicking.",
+        "click the third kiln in the bottom row",
+    ),
+    ("we might open the kiln shop again next week", ""),
+    ("Be nice and shut it, cheers.", "close it"),
+    (
+        "Get Otto Lindqvist and then Pia Holm opened, one after the other, and that'll be all.",
+        "open Otto Lindqvist and then Pia Holm, one after the other",
+    ),
+    (
+        "What a silly page, someone should rewrite the whole thing.",
+        "",
+    ),
+    (
+        "I'd be over the moon if you looked up kiln repair here.",
+        "search for kiln repair here",
+    ),
+    ("open the ledger, no sorry, the diary", "open the diary"),
+    ("don't close anything, I'm only thinking aloud", ""),
+    ("Pia Holm, tap that, would you.", "tap Pia Holm"),
+    ("Listen mate, close that one, yeah?", "close that one"),
+];
+
 /// The question of [`Planner::answer`].
 const ANSWER_PROMPT: &str = "You listen to a person at their computer. They also talk to other people in the room. You get the text of the window they are looking at, what the computer reports, and what they asked you before. Look for the answer to their question in that text first, then decide who the question is for.
 evidence: copy the line of the text that holds the answer, or \"\" when the text does not hold it. A question without a name (\"where is it?\", \"and who?\") is about what the window shows or what they asked before.
@@ -201,20 +234,6 @@ impl Planner {
         self
     }
 
-    /// The request the model would get for `req`: the messages and the tool definitions
-    /// (`only` restricts them as in [`Planner::plan_with_tools`]). For evals and token counts.
-    pub fn request_for(
-        &self,
-        req: &PlanRequest<'_>,
-        only: Option<&[String]>,
-    ) -> (Vec<Value>, Vec<Value>) {
-        let tools = match only.filter(|o| !o.is_empty()) {
-            Some(o) => self.tools.openai_subset(o),
-            None => self.tools.openai_tools().to_vec(),
-        };
-        (self.initial_messages(req), tools)
-    }
-
     /// The tools offered.
     pub fn tools(&self) -> &ToolSet {
         &self.tools
@@ -251,6 +270,28 @@ impl Planner {
         let v: serde_json::Value = serde_json::from_str(reply.ok()?.content.trim()).ok()?;
         let words = v.get("words").and_then(|w| w.as_str()).unwrap_or("");
         Some((v.get("asks")?.as_bool()?, words.to_string()))
+    }
+
+    /// A roundabout request as a short plain command ("my hands are full, could you shut it" is
+    /// "close it"). Empty when nothing is asked, `None` when the model did not answer in form.
+    pub async fn plain_request(&self, said: &str) -> Option<String> {
+        let mut messages = vec![serde_json::json!({"role": "system", "content": PLAIN_PROMPT})];
+        for (heard, plain) in PLAIN_SHOWN {
+            messages.push(serde_json::json!({"role": "user", "content": heard}));
+            messages.push(serde_json::json!({"role": "assistant",
+                "content": serde_json::json!({"command": plain}).to_string()}));
+        }
+        messages.push(serde_json::json!({"role": "user", "content": said}));
+        let schema = serde_json::json!({"type": "object",
+            "properties": {"command": {"type": "string", "maxLength": 200}},
+            "required": ["command"], "additionalProperties": false});
+        let reply = self
+            .client
+            .with_schema(schema)
+            .complete(&messages, &[])
+            .await;
+        let v: serde_json::Value = serde_json::from_str(reply.ok()?.content.trim()).ok()?;
+        Some(v.get("command")?.as_str()?.trim().to_string())
     }
 
     /// Who a question is for, and its answer from the shown text. `None` when the model did not

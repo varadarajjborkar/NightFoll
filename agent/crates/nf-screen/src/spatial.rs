@@ -401,12 +401,119 @@ fn name_fit(names: &[String], label: &str) -> f64 {
     n as f64 / names.len() as f64
 }
 
+/// Kinds of things that are also names of links: the sections of a search page or a profile.
+const KINDS: &[&str] = &["images", "pictures", "photos", "videos", "links", "posts"];
+
+/// Whether a request names one of those.
+pub fn says_a_kind(text: &str) -> bool {
+    words(text).iter().any(|w| KINDS.contains(&w.as_str()))
+}
+
+/// "Click on images" on a page with a link called "Images": the word is its name, not a kind of
+/// thing. The one thing in view that is called so, when no number and no place goes with it.
+pub fn called_by_its_kind(text: &str, s: &Said, els: &[Element]) -> Option<String> {
+    let said = words(text);
+    if s.nth.is_some() || !says_a_kind(text) || s.names.iter().any(|n| !KINDS.contains(&n.as_str()))
+    {
+        return None;
+    }
+    let mut hits = els.iter().filter(|e| {
+        let l = words(&e.label);
+        e.enabled
+            && e.is_actionable()
+            && l.len() == 1
+            && KINDS.contains(&l[0].as_str())
+            && said.contains(&l[0])
+    });
+    let one = hits.next()?;
+    hits.next().is_none().then(|| one.r#ref.clone())
+}
+
+/// The button that closes a preview, a viewer or a dialog of the page itself: inside the page and
+/// called only that. The "Close" of a tab or of a bar of the browser is outside of it.
+pub fn page_close(els: &[Element]) -> Option<&Element> {
+    let area = els
+        .iter()
+        .filter(|e| e.role == "WebArea")
+        .find_map(|e| e.frame)?;
+    // The bars of the browser may lie over the page: what comes after the page in the tree at a
+    // lower depth is theirs.
+    let from = els.iter().position(|e| e.role == "WebArea")?;
+    let depth = els[from].depth;
+    els[from + 1..]
+        .iter()
+        .take_while(|e| e.depth > depth)
+        .filter(|e| e.enabled && matches!(e.role.as_str(), "Button" | "Link"))
+        .filter(|e| {
+            e.frame
+                .is_some_and(|f| holds(area, f) && f.2 <= 120 && f.3 <= 80 && f.2 > 5)
+        })
+        .filter(|e| {
+            let l = words(&e.label);
+            let x = e.label.trim();
+            matches!(x, "\u{d7}" | "\u{2715}" | "\u{2716}" | "X")
+                || (matches!(
+                    l.first().map(String::as_str),
+                    Some("close" | "dismiss" | "exit")
+                ) && l[1..].iter().all(|w| {
+                    matches!(
+                        w.as_str(),
+                        "this"
+                            | "the"
+                            | "image"
+                            | "photo"
+                            | "picture"
+                            | "preview"
+                            | "viewer"
+                            | "dialog"
+                            | "popup"
+                            | "modal"
+                            | "overlay"
+                            | "gallery"
+                            | "lightbox"
+                            | "tool"
+                            | "esc"
+                            | "panel"
+                            | "window"
+                            | "fullscreen"
+                            | "full"
+                            | "screen"
+                    )
+                }))
+        })
+        .last()
+}
+
+/// Where the preview at the side of a page begins, when one is open: its pictures are not those of
+/// the page.
+fn side_preview(els: &[Element]) -> Option<i64> {
+    let area = els
+        .iter()
+        .filter(|e| e.role == "WebArea")
+        .find_map(|e| e.frame)?;
+    let c = page_close(els)?.frame?;
+    let left = els
+        .iter()
+        .filter(|e| matches!(e.role.as_str(), "Link" | "Image" | "Heading" | "Group"))
+        .filter_map(|e| e.frame)
+        .filter(|f| {
+            f.1 > c.1 && f.2 > 250 && f.0 < c.0 && f.0 + f.2 + 60 >= c.0 && f.2 * 4 < area.2 * 3
+        })
+        .map(|f| f.0)
+        .min()?;
+    (left - area.0 > area.2 / 4).then_some(left)
+}
+
 /// The pictures of a page in the order a person counts them: rows from the top, each from the
 /// left. A picture inside a link is one picture, and a row is what starts at about one height.
 pub fn pictures(els: &[Element]) -> Vec<&Element> {
     let mut out: Vec<&Element> = Vec::new();
+    let side = side_preview(els);
     for e in els.iter().filter(|e| is_kind(e, Kind::Picture)) {
         let Some(f) = e.frame else { continue };
+        if side.is_some_and(|x| f.0 + 8 >= x) {
+            continue;
+        }
         match out
             .iter()
             .position(|o| o.frame.is_some_and(|g| holds(g, f) || holds(f, g)))
@@ -417,6 +524,7 @@ pub fn pictures(els: &[Element]) -> Vec<&Element> {
             None => out.push(e),
         }
     }
+    let mut out = crate::seen::counted(out, els);
     out.sort_by_key(|e| e.frame.map_or((0, 0), |f| (f.1, f.0)));
     let mut rows: Vec<(i64, Vec<&Element>)> = Vec::new();
     for e in out {
@@ -574,6 +682,10 @@ pub fn find(s: &Said, els: &[Element], context: &[String]) -> Found {
             if name_fit(context, &e.label) >= 0.6 {
                 score += 0.6;
             }
+            // "Models" is called just that, "Model Fallbacks" only holds the word.
+            if !s.names.is_empty() && squash(e.lead()) == s.names.concat() {
+                score += 0.5;
+            }
             // A whole card or a word: what is larger is what is seen first.
             score += 0.2 * ((f.2 * f.3) as f64 / 40_000.0).min(1.0);
             Some((score, e))
@@ -595,6 +707,31 @@ pub fn find(s: &Said, els: &[Element], context: &[String]) -> Found {
         .map(|(_, e)| e.r#ref.clone())
         .take(2)
         .collect();
+    // "Models at the top" with two called so: the higher one, when it is clearly higher.
+    let edge = |e: &Element| -> Option<f64> {
+        let (a, b) = share(e.frame?, area);
+        let off = |want: f64, is: f64| {
+            (!(0.25..=0.75).contains(&want)).then(|| (want.round() - is).abs())
+        };
+        match s.place? {
+            (Some(x), None) => off(x, a),
+            (None, Some(y)) => off(y, b),
+            _ => None,
+        }
+    };
+    if !close.is_empty() {
+        let mut by: Vec<(f64, &Element)> = scored
+            .iter()
+            .filter(|(v, _)| top - v < 0.18)
+            .filter_map(|(_, e)| Some((edge(e)?, *e)))
+            .collect();
+        by.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if let [(first, e), (next, _), ..] = by.as_slice() {
+            if next - first > 0.06 && squash(e.lead()) == s.names.concat() {
+                return Found::One(e.r#ref.clone());
+            }
+        }
+    }
     if close.is_empty() {
         Found::One(best.r#ref.clone())
     } else {
@@ -623,6 +760,66 @@ mod tests {
     fn one(t: &str, tree: &str, ctx: &[&str]) -> Found {
         let c: Vec<String> = ctx.iter().map(|s| (*s).to_string()).collect();
         find(&said(t), &parse_tree(tree), &c)
+    }
+
+    const DOCS: &str = "e1 Window \"Docs\" @0,30,1440,870\n\
+        e2 WebArea \"Docs\" @0,110,1440,790\n\
+        e3 Link \"Models\" @330,120,60,20\n\
+        e4 Link \"Models\" @20,270,200,24\n\
+        e5 Link \"Model Fallbacks\" @20,400,200,24\n\
+        e6 Link \"Images\" @500,120,60,20\n\
+        e7 Image \"A red bird\" @300,500,200,200\n\
+        e8 Image \"A blue bird\" @600,500,200,200";
+
+    #[test]
+    fn a_thing_called_just_that_wins_over_one_that_holds_the_word() {
+        for t in [
+            "click the models on the left side of the page",
+            "Could you please click models on the left of the page",
+        ] {
+            assert_eq!(one(t, DOCS, &[]), Found::One("e4".into()), "{t}");
+        }
+    }
+
+    #[test]
+    fn of_two_with_one_name_the_place_decides() {
+        assert_eq!(
+            one("click on models at the top", DOCS, &[]),
+            Found::One("e3".into())
+        );
+    }
+
+    #[test]
+    fn a_preview_has_its_own_close_and_its_own_pictures() {
+        let els = parse_tree(
+            "e1 Window \"q\" @60,45,1320,755\n\
+             \x20 e14 WebArea \"red panda - Search\" @60,188,1320,612\n\
+             \x20\x20 e70 Button \"Red panda\" @85,424,214,146\n\
+             \x20\x20 e76 Button \"Cubs are Named\" @309,424,214,201\n\
+             \x20\x20 e82 Button \"Kids\" @532,424,214,150\n\
+             \x20\x20 e88 Button \"Next image\" @1194,428,40,40\n\
+             \x20\x20 e90 Button \"Close\" @1290,428,40,40\n\
+             \x20\x20 e91 Link \"Visit Kids\" @788,474,542,122\n\
+             \x20\x20\x20 e92 Image \"Kids\" @967,474,184,122\n\
+             \x20 e123 Button \"Close\" @1336,146,28,28\n\
+             \x20 e131 Button \"Close\" @1334,195,24,22",
+        );
+        assert_eq!(page_close(&els).map(|e| e.r#ref.as_str()), Some("e90"));
+        let p: Vec<&str> = pictures(&els).iter().map(|e| e.r#ref.as_str()).collect();
+        assert_eq!(p, ["e70", "e76", "e82"]);
+        let no: Vec<Element> = els.iter().filter(|e| e.r#ref != "e90").cloned().collect();
+        assert_eq!(page_close(&no), None);
+        assert_eq!(pictures(&no).len(), 4);
+    }
+
+    #[test]
+    fn a_link_may_be_called_images() {
+        let els = parse_tree(DOCS);
+        let by = |t: &str| called_by_its_kind(t, &said(t), &els);
+        assert_eq!(by("click on images"), Some("e6".into()));
+        assert_eq!(by("click on the second image"), None);
+        assert_eq!(by("click on videos"), None);
+        assert_eq!(by("click on the image of the red bird"), None);
     }
 
     #[test]

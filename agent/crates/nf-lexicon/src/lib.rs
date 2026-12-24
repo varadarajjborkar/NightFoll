@@ -11,7 +11,8 @@ const STOP: &[&str] = &[
     "to", "a", "an", "of", "in", "on", "is", "for", "or", "at", "by", "and", "the", "it", "as",
     "be", "my", "me", "he", "we", "so", "no",
 ];
-const PROTECT: &[&str] = &[
+/// Command words that are never a name, so they are never replaced on their own.
+pub const PROTECT: &[&str] = &[
     "open",
     "quit",
     "close",

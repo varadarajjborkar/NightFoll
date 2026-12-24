@@ -20,10 +20,3 @@ impl TranscriptSource for TranscriptStream {
         self.rx.recv()
     }
 }
-
-impl TranscriptStream {
-    /// Blocking variant for non-async callers.
-    pub fn blocking_next(&mut self) -> Option<Transcript> {
-        self.rx.blocking_recv()
-    }
-}

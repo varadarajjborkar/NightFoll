@@ -198,7 +198,12 @@ pub fn real_search_address(url: &str) -> Option<String> {
                 "q" | "query" | "search" | "search_query" | "k" | "keywords"
             )
         })?;
-    let searching = path.is_empty() || path.contains("search") || path.trim_end_matches('/') == "s";
+    // "bing.com/images/search?q=a" is a search of its own, not a wrong address of the first one.
+    let own = ["images", "videos", "news", "maps", "shop"]
+        .iter()
+        .any(|p| path.split('/').any(|x| x == *p));
+    let searching =
+        !own && (path.is_empty() || path.contains("search") || path.trim_end_matches('/') == "s");
     let right = k == key && path.trim_end_matches('/') == base_path.trim_end_matches('/');
     (searching && !right && !v.is_empty()).then(|| format!("{base}{v}"))
 }
@@ -229,6 +234,39 @@ pub fn search_ask(text: &str) -> Option<SearchAsk> {
         HOW.contains(&norm(w).as_str()) || (lc[v] == "google" && norm(w) == "search")
     }) {
         tail.remove(0);
+    }
+    // "search, search for X": the verb said twice.
+    while tail.len() > 2 && norm(tail[0]) == lc[v] && norm(tail[1]) == "for" {
+        tail.remove(0);
+    }
+    // "search X at the top", "... at the top of the page": which box, not what.
+    let top = tail
+        .windows(3)
+        .position(|w| norm(w[0]) == "at" && norm(w[1]) == "the" && norm(w[2]) == "top")
+        .filter(|&i| {
+            i > 0
+                && tail[i + 3..].iter().all(|w| {
+                    matches!(
+                        norm(w).as_str(),
+                        "of" | "the" | "page" | "screen" | "window" | "there"
+                    )
+                })
+        });
+    if let Some(i) = top {
+        tail.truncate(i);
+    }
+    // "search for X here", "... right here": where, not what.
+    let mut here = false;
+    while tail.len() > 1 && tail.last().is_some_and(|w| norm(w) == "here") {
+        tail.pop();
+        here = true;
+        if tail.len() > 1 && matches!(norm(tail[tail.len() - 1]).as_str(), "right" | "over" | "in")
+        {
+            tail.pop();
+        }
+    }
+    if here && tail.len() == 1 && norm(tail[0]) == "for" {
+        return None;
     }
     let low: Vec<String> = tail.iter().map(|w| norm(w)).collect();
     if low.is_empty() {
@@ -283,6 +321,10 @@ pub fn search_ask(text: &str) -> Option<SearchAsk> {
     };
     if query.is_empty() {
         return None;
+    }
+    let mut place = place;
+    if here && place.is_empty() {
+        place.push("here".into());
     }
     let in_box = box_said
         || place
@@ -378,6 +420,27 @@ mod tests {
         }
         assert_eq!(site_name("www.amazon.co.uk"), "amazon");
         assert!(search_ask("I didn't search anything").is_none());
+    }
+
+    #[test]
+    fn here_is_where_and_not_what() {
+        for (said, query) in [
+            ("Yeah, search for marvel comics here.", "marvel comics"),
+            (
+                "I want you to search for mechanical keyboards right here",
+                "mechanical keyboards",
+            ),
+            ("Alright, search search for how was today.", "how was today"),
+            ("search for here comes the sun", "here comes the sun"),
+            ("please search Brave Browser at the top.", "Brave Browser"),
+            (
+                "search for life at the top of the world",
+                "life at the top of the world",
+            ),
+        ] {
+            assert_eq!(search_ask(said).expect(said).query, query, "{said}");
+        }
+        assert!(search_ask("search for lofi beats here").unwrap().in_box);
     }
 
     #[test]

@@ -45,56 +45,14 @@ impl Kind {
         !matches!(self, Kind::Open(_) | Kind::Other)
             && !matches!(self, Kind::Close(t) if !t.is_empty())
     }
-
-    /// Whether a second run could do harm (a duplicate message, text typed twice).
-    pub fn once_only(&self) -> bool {
-        matches!(self, Kind::Message(_) | Kind::Send)
-    }
 }
 
-/// Words that start a piece but are not its verb.
-const LEAD: &[&str] = &[
-    "could",
-    "you",
-    "please",
-    "can",
-    "would",
-    "will",
-    "uh",
-    "um",
-    "umm",
-    "also",
-    "and",
-    "then",
-    "now",
-    "okay",
-    "ok",
-    "just",
-    "kindly",
-    "hey",
-    "so",
-    "yo",
-    "well",
-    "i",
-    "want",
-    "to",
-    "need",
-    "wanna",
-    "next",
-    "after",
-    "that",
-    "afterwards",
-    "phir",
-    "fir",
-    "uske",
-    "baad",
-    "first",
-    "finally",
-    "lastly",
-    "us",
-    "pe",
-    "ab",
-];
+/// Words that start a piece but are not its verb, besides those of `split`.
+const LEAD_HERE: &[&str] = &["us", "pe", "ab"];
+
+fn leads(w: &str) -> bool {
+    super::split::LEAD.contains(&w) || LEAD_HERE.contains(&w)
+}
 
 /// Lowercase word without the punctuation around it.
 pub fn clean(w: &str) -> String {
@@ -109,9 +67,9 @@ fn body(text: &str) -> Vec<&str> {
     while i < ws.len() {
         let c = clean(ws[i]);
         let verbish = VERBS.contains(&c.as_str());
-        if c.is_empty() || (LEAD.contains(&c.as_str()) && !(verbish && i + 1 < ws.len())) {
+        if c.is_empty() || (leads(c.as_str()) && !(verbish && i + 1 < ws.len())) {
             i += 1;
-        } else if LEAD.contains(&c.as_str()) && verbish {
+        } else if leads(c.as_str()) && verbish {
             // "that" or "to" before a real verb is a lead word; a verb-looking lead word with
             // more words after it is only a lead when the next word is a verb too.
             let next = clean(ws.get(i + 1).copied().unwrap_or(""));
@@ -932,6 +890,5 @@ mod tests {
         assert!(Kind::Close(String::new()).needs_state());
         assert!(!Kind::Close("Notes".into()).needs_state());
         assert!(!Kind::Open("x".into()).needs_state());
-        assert!(Kind::Send.once_only());
     }
 }

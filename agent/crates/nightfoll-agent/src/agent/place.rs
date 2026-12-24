@@ -601,6 +601,25 @@ impl Agent {
             tokio::time::sleep(Duration::from_millis(250)).await;
             changed = self.page_signature(cancel, rep).await != before;
         }
+        // The box takes no words, however often: what they want to see is a search all the same.
+        if !changed && lost && place.browser && ask.place.is_empty() && !ask.in_box {
+            if let Some(url) = site_search_url("google", &ask.query) {
+                rep.rules.push("place_search:web_instead".into());
+                let steps = self
+                    .authorize_and_run(
+                        vec![ToolCall::new("browser_open_url", json!({ "url": url }))],
+                        &tr.text,
+                        false,
+                        trace,
+                        cancel,
+                        rep,
+                        started,
+                    )
+                    .await;
+                self.remember(&tr.text, &steps);
+                changed = !steps.is_empty() && steps.iter().all(|s| s.outcome.ok);
+            }
+        }
         rep.message = if changed {
             format!("Searched for {}.", ask.query)
         } else {

@@ -245,16 +245,55 @@ pub fn headline_links(els: &[Element]) -> Vec<Element> {
         .collect();
     out.sort_by_key(|e| e.frame.map_or((0, 0), |f| (f.1, f.0)));
     out.dedup_by(|a, b| a.label == b.label);
+    let frames: Vec<_> = out.iter().map(|e| e.frame.unwrap_or_default()).collect();
+    let mut seen = crate::seen::seen_well(&frames, els).into_iter();
+    out.retain(|_| seen.next().unwrap_or(true));
     if out.len() < 2 {
         out.clear();
     }
     out
 }
 
+/// Where the first headline of the page is, also when it is the only one or only its edge is in
+/// view: a page scrolled a little further shows it whole.
+pub fn first_headline(els: &[Element]) -> Option<(i64, i64, i64, i64)> {
+    let heads: Vec<(i64, i64, i64, i64)> = els
+        .iter()
+        .filter(|e| e.role == "Heading" && !e.label.trim().is_empty())
+        .filter_map(|e| e.frame)
+        .filter(|f| f.2 > 20)
+        .collect();
+    els.iter()
+        .filter(|e| e.role == "Link" && !e.label.trim().is_empty())
+        .filter_map(|e| e.frame)
+        .filter(|f| {
+            heads.iter().any(|h| {
+                f.0 <= h.0 + 2
+                    && f.1 <= h.1 + 2
+                    && f.0 + f.2 + 2 >= h.0 + h.2
+                    && f.1 + f.3 + 2 >= h.1 + h.3
+            })
+        })
+        .min_by_key(|f| (f.1, f.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::parse_tree;
+
+    #[test]
+    fn a_headline_at_the_edge_is_found() {
+        let v = parse_tree(
+            "e1 WebArea \"q\" @60,188,1320,612\n\
+             \x20 e2 Link \"Sign in\" @1260,204,86,40\n\
+             \x20 e3 Link \"Buy a keyboard\" @164,760,326,40\n\
+             \x20\x20 e4 Heading \"Buy a keyboard\" @164,798,326,2",
+        );
+        assert!(headline_links(&v).is_empty());
+        assert_eq!(first_headline(&v), Some((164, 760, 326, 40)));
+        assert_eq!(first_headline(&v[..2]), None);
+    }
 
     #[test]
     fn a_result_is_a_link_that_holds_a_headline() {

@@ -18,6 +18,8 @@ use std::sync::Mutex;
 const APP_MEMORY: Duration = Duration::from_secs(20);
 /// How long a hint for the next acting call stays valid.
 const HINT_TTL: Duration = Duration::from_secs(8);
+/// Longest reply or question: it is read, so it is shown whole.
+const REPLY_MAX: usize = 150;
 /// The ellipsis used when a caption is cut.
 const ELLIPSIS: char = '\u{2026}';
 
@@ -215,9 +217,9 @@ impl Captions {
         format!("{verb}{}", clip_caption(target, room))
     }
 
-    /// The caption for a confirmation question ("Send to Pranit?"), or "Asked you".
+    /// The caption for a confirmation question: what is asked, never that something was asked.
     pub(crate) fn for_question(&self, items: &[String], text: &str) -> String {
-        let cand = items
+        let first = items
             .first()
             .map(|i| clean(i))
             .filter(|i| !i.is_empty())
@@ -226,15 +228,12 @@ impl Captions {
                     "{}?",
                     capitalise(i.trim_end_matches(['?', '.']).to_string())
                 )
-            })
-            .or_else(|| {
-                let t = clean(text);
-                t.ends_with('?').then_some(t)
             });
-        match cand {
-            Some(c) if c.chars().count() <= self.max && !sensitive(&c) => c,
-            _ => "Asked you".into(),
-        }
+        [first, Some(clean(text))]
+            .into_iter()
+            .flatten()
+            .find(|c| !c.is_empty() && !sensitive(c))
+            .map_or_else(|| "Say yes or no?".into(), |c| clip_caption(&c, REPLY_MAX))
     }
 
     /// The caption of a finished request that has no action to carry one, `None` for nothing.
@@ -246,25 +245,16 @@ impl Captions {
                 if text.is_empty() {
                     return None;
                 }
-                let short = text.trim_end_matches('.').to_string();
-                if short.chars().count() <= self.max && !sensitive(&short) {
-                    return Some(short);
+                // The question itself, in its short form when there is one: it is answered from
+                // the pill, not from the terminal.
+                let said = rep.ask.clone().unwrap_or(text);
+                let short = said.trim_end_matches('.').to_string();
+                if sensitive(&short) {
+                    return short
+                        .ends_with('?')
+                        .then(|| "Which one do you mean?".into());
                 }
-                if text.ends_with('?') && !sensitive(&text) {
-                    return Some("Asked you".into());
-                }
-                let low = short.to_lowercase();
-                [
-                    "cannot",
-                    "can't",
-                    "unable",
-                    "couldn't",
-                    "not able",
-                    "don't know",
-                ]
-                .iter()
-                .any(|w| low.contains(w))
-                .then(|| "Can't do that".into())
+                Some(clip_caption(&short, REPLY_MAX))
             }
             Route::Refused => Some("Didn't do that".into()),
             Route::Cancelled => Some("Stopped".into()),
@@ -404,6 +394,14 @@ impl Agent {
     pub(super) async fn caption_reply(&self, rep: &RequestReport) {
         if let Some(c) = self.captions.as_ref().and_then(|c| c.for_report(rep)) {
             self.mcp.notify_caption(&c).await;
+            return;
+        }
+        // "Uh" is no answer: the question comes up again.
+        let standing = (rep.route == Route::Ignored)
+            .then(|| self.standing_question())
+            .flatten();
+        if let Some(q) = standing {
+            self.mcp.notify_caption(&q).await;
         }
     }
 
@@ -636,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn questions_show_short_or_asked_you() {
+    fn a_question_is_shown_and_never_only_that_one_was_asked() {
         let c = caps();
         assert_eq!(
             c.for_question(&["send to Pranit".into()], "long text"),
@@ -647,16 +645,13 @@ mod tests {
                 &["quit every app that is currently open on this Mac".into()],
                 "x"
             ),
-            "Asked you"
+            "Quit every app that is currently open on this Mac?"
         );
         assert_eq!(c.for_question(&[], "Which tab?"), "Which tab?");
-        assert_eq!(
-            c.for_question(&[], "Do you really want to wipe everything on the disk?"),
-            "Asked you"
-        );
+        // a secret is not put on the screen
         assert_eq!(
             c.for_question(&["send 123456 to bank@x.com".into()], ""),
-            "Asked you"
+            "Say yes or no?"
         );
     }
 
@@ -669,24 +664,26 @@ mod tests {
     }
 
     #[test]
-    fn replies_show_as_they_are_when_short_and_in_short_form_when_long() {
+    fn replies_show_as_they_are() {
         let c = caps();
         let rep = |t: &str| c.for_report(&report(Route::Reply, Some(t)));
         assert_eq!(rep("Which tab?").unwrap(), "Which tab?");
         assert_eq!(rep("Already on.").unwrap(), "Already on");
-        assert_eq!(
-            rep("Which of the three Safari windows do you mean exactly?").unwrap(),
-            "Asked you"
+        for t in [
+            "Which of the three Safari windows do you mean exactly?",
+            "I cannot do that on this Mac because it needs a feature that is off",
+            "The page says the quarterly numbers went up by a lot this time",
+        ] {
+            assert_eq!(rep(t).as_deref(), Some(t));
+        }
+        let mut two = report(
+            Route::Reply,
+            Some("There are 2 with that name. Which one? 1, A. 2, B."),
         );
-        assert_eq!(
-            rep("I cannot do that on this Mac because it needs a feature that is off").unwrap(),
-            "Can't do that"
-        );
-        // a long statement, a secret and an empty reply show nothing
-        assert_eq!(
-            rep("The page says the quarterly numbers went up by a lot this time"),
-            None
-        );
+        two.ask = Some("A or B?".into());
+        assert_eq!(c.for_report(&two).as_deref(), Some("A or B?"));
+        assert!(rep(&"word ".repeat(80)).is_some_and(|t| t.chars().count() <= REPLY_MAX));
+        // a secret and an empty reply show nothing
         assert_eq!(rep("Your code is 481516"), None);
         assert_eq!(rep("  "), None);
         assert_eq!(

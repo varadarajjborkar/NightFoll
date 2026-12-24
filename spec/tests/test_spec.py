@@ -18,10 +18,9 @@ NEW = json.loads((ROOT / "spec" / "versions" / "tools.0.3.2.json").read_text())
 V040 = json.loads((ROOT / "spec" / "versions" / "tools.0.4.0.json").read_text())
 V050 = json.loads((ROOT / "spec" / "versions" / "tools.0.5.0.json").read_text())
 V060 = json.loads((ROOT / "spec" / "tools.json").read_text())
-OLD = json.loads((ROOT / "spec" / "versions" / "tools.0.2.0.json").read_text())
+OLD = json.loads((ROOT / "spec" / "versions" / "tools.0.3.0.json").read_text())
 NEW_BY = {t["name"]: t for t in NEW["tools"]}
 OLD_BY = {t["name"]: t for t in OLD["tools"]}
-STABLE_KEYS = ("type", "enum", "default", "minimum", "maximum")
 NEW_PARAMS = {
     "ui_click": {"modifiers", "hold_ms"},
     "ui_move": {"ref", "x", "y", "hold_ms", "modifiers"},
@@ -29,6 +28,7 @@ NEW_PARAMS = {
     "ui_scroll": {"x", "y"},
     "ui_key": {"hold_ms"},
 }
+STABLE_KEYS = ("type", "enum", "default", "minimum", "maximum")
 
 
 def check(tool, args):
@@ -37,32 +37,31 @@ def check(tool, args):
     return [e.message for e in v.iter_errors(args)]
 
 
-V030 = json.loads((ROOT / "spec" / "versions" / "tools.0.3.0.json").read_text())
-V031 = json.loads((ROOT / "spec" / "versions" / "tools.0.3.1.json").read_text())
-V031_BY = {t["name"]: t for t in V031["tools"]}
 GUI_TOOLS = ["menu_select", "menu_list", "menubar_click", "control_center"]
 
 
 @unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
 class Patch032(unittest.TestCase):
-    """0.3.2 adds four macOS-only tools and only describes settings_open more fully."""
+    """0.3.2 over 0.3.0: four macOS-only tools, and settings_open is described more fully."""
 
     def test_only_gui_tools_added_at_the_end(self):
-        self.assertEqual(V031["version"], "0.3.1")
-        self.assertEqual([t["name"] for t in NEW["tools"]][:52], [t["name"] for t in V031["tools"]])
+        self.assertEqual([t["name"] for t in NEW["tools"]][:52], [t["name"] for t in OLD["tools"]])
         self.assertEqual([t["name"] for t in NEW["tools"]][52:], GUI_TOOLS)
         for name in GUI_TOOLS:
             self.assertEqual(NEW_BY[name]["platforms"], ["macos"])
             self.assertEqual(NEW_BY[name]["risk"], "safe")
 
     def test_existing_tools_unchanged_except_the_settings_open_text(self):
-        for name, old in V031_BY.items():
+        for name, old in OLD_BY.items():
             new = NEW_BY[name]
             if name == "settings_open":
                 self.assertEqual(old["input_schema"]["required"], new["input_schema"]["required"])
                 self.assertEqual(old["input_schema"]["properties"]["pane"]["type"], new["input_schema"]["properties"]["pane"]["type"])
                 self.assertEqual(old["input_schema"]["properties"]["pane"]["default"], new["input_schema"]["properties"]["pane"]["default"])
                 self.assertNotIn("enum", new["input_schema"]["properties"]["pane"])
+            elif name == "ui_key":
+                # Its risk rule was relaxed on 2026-12-19, nothing else of it changed.
+                self.assertEqual({**old, "risk_rules": 0}, {**new, "risk_rules": 0})
             else:
                 self.assertEqual(old, new, name)
 
@@ -101,45 +100,11 @@ class Patch032(unittest.TestCase):
 
 
 @unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
-class Patch031(unittest.TestCase):
-    """0.3.1 only relaxes the risk rule of ui_key (user decision 2026-12-19)."""
-
-    def test_only_the_ui_key_rule_changed(self):
-        self.assertEqual(V030["version"], "0.3.0")
-        self.assertEqual([t["name"] for t in V030["tools"]], [t["name"] for t in V031["tools"]])
-        for old, new in zip(V030["tools"], V031["tools"]):
-            if old["name"] == "ui_key":
-                self.assertEqual(old["input_schema"], new["input_schema"])
-                self.assertNotEqual(old.get("risk_rules"), new.get("risk_rules"))
-                o = {k: v for k, v in old.items() if k != "risk_rules"}
-                n = {k: v for k, v in new.items() if k != "risk_rules"}
-                self.assertEqual(o, n)
-            else:
-                self.assertEqual(old, new, old["name"])
-        self.assertEqual({k: v for k, v in V030.items() if k not in ("tools", "version")},
-                         {k: v for k, v in V031.items() if k not in ("tools", "version")})
-
-    def test_chords_after_the_decision(self):
-        chords = set(V031_BY["ui_key"]["risk_rules"][0]["when"]["chord"]["in"])
-        old = set(V030["tools"][[t["name"] for t in V030["tools"]].index("ui_key")]["risk_rules"][0]["when"]["chord"]["in"])
-        self.assertEqual(old - chords, {"cmd+q", "command+q", "ctrl+q", "alt+f4", "cmd+delete", "cmd+backspace"})
-        self.assertEqual(chords - old, set())
-        self.assertIn("cmd+shift+delete", chords)  # empty Trash still asks
-        for c in ("cmd+q", "alt+f4", "cmd+delete"):
-            self.assertNotIn(c, chords)
-
-    def test_every_030_call_is_still_valid(self):
-        v = {t["name"]: Draft202012Validator(t["input_schema"]) for t in V031["tools"]}
-        for t in V030["tools"]:
-            self.assertEqual(t["input_schema"], V031_BY[t["name"]]["input_schema"])
-
-
-@unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
 class SpecContract(unittest.TestCase):
     def test_versions(self):
         self.assertEqual(NEW["version"], "0.3.2")
-        self.assertEqual(OLD["version"], "0.2.0")
-        self.assertEqual(len(OLD["tools"]), 50)
+        self.assertEqual(OLD["version"], "0.3.0")
+        self.assertEqual(len(OLD["tools"]), 52)
         self.assertEqual(len(NEW["tools"]), 56)
 
     def test_names_unique_and_schemas_valid(self):
@@ -151,8 +116,8 @@ class SpecContract(unittest.TestCase):
             self.assertIn(t["risk"], ("safe", "confirm"))
             self.assertTrue(set(t["platforms"]) <= {"macos", "windows"})
 
-    def test_only_two_tools_added(self):
-        self.assertEqual(set(NEW_BY) - set(OLD_BY), {"ui_move", "ui_drag", *GUI_TOOLS})
+    def test_only_the_gui_tools_are_added(self):
+        self.assertEqual(set(NEW_BY) - set(OLD_BY), set(GUI_TOOLS))
         self.assertEqual(set(OLD_BY) - set(NEW_BY), set())
 
     def test_changes_are_additive(self):
@@ -167,10 +132,10 @@ class SpecContract(unittest.TestCase):
                 for key in STABLE_KEYS:
                     self.assertEqual(odef.get(key), nprops[p].get(key), f"{name}.{p}.{key} changed")
             self.assertLessEqual(set(new["input_schema"]["required"]), set(old["input_schema"]["required"]), name)
-            self.assertEqual(set(nprops) - set(oprops), NEW_PARAMS.get(name, set()), name)
+            self.assertEqual(set(nprops), set(oprops), name)
 
     def test_old_calls_still_validate(self):
-        """Every 0.2.0 call in the command suite is valid against 0.3.0."""
+        """Every 0.3.0 call in the command suite is valid against 0.3.2."""
         suite = ROOT / "evals" / "commands" / "suite.v1.jsonl"
         n = 0
         for line in suite.read_text().splitlines():

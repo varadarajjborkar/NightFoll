@@ -175,11 +175,14 @@ impl SafetyGate {
         risk_of: &(dyn Fn(&str) -> Option<Risk> + Sync),
     ) -> Review {
         let mut review = Review::default();
-        if calls.len() > self.policy.max_calls_per_request {
+        // Presses alone ("12 plus 30" on a calculator) take many: twice as many may come at once.
+        // Each of them is still looked at below.
+        let presses = calls.iter().all(|c| c.name == "ui_click");
+        let limit = self.policy.max_calls_per_request * if presses { 2 } else { 1 };
+        if calls.len() > limit {
             let reason = format!(
-                "plan has {} calls, the limit is {}",
+                "that takes {} steps and I do at most {limit} in one go, so ask for it in parts",
                 calls.len(),
-                self.policy.max_calls_per_request
             );
             review.refused = calls
                 .iter()

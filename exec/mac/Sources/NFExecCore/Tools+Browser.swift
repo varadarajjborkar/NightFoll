@@ -367,7 +367,14 @@ extension ToolRegistry {
                 return ToolOutput("Opened a new tab in \(b.name).", ["browser": .string(b.name), "url": .string(url?.absoluteString ?? "")])
             }
             if BrowserKit.canScript(b) {
-                do { return try await BrowserKit.scriptedNew(b, url) } catch let f as ToolFailure where BrowserKit.fallsBack(f) {}
+                do {
+                    let done = try await BrowserKit.scriptedNew(b, url)
+                    if url == nil {
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        if let strip = try? BrowserKit.keyboard(b) { BlankTab.note(b.bundleID, title: strip.driver.snapshot().windowTitle) }
+                    }
+                    return done
+                } catch let f as ToolFailure where BrowserKit.fallsBack(f) {}
             }
             return try await BrowserKit.keyboard(b).newTab(url: url)
         }
@@ -380,6 +387,10 @@ extension ToolRegistry {
                 throw ToolFailure(.notFound, "'\(name)' is not an installed browser", extra: ["browsers": .strings(BrowserKit.webHandlers().map(\.name))])
             }
             if args.dry { return args.wouldDo("open \(url.absoluteString) in \(b?.name ?? "the default browser")", ["url": .string(url.absoluteString)]) }
+            if let b, BrowserKit.isRunning(b), let strip = try? BrowserKit.keyboard(b), (try? await strip.fillBlank(with: url)) == true {
+                return ToolOutput("Opened \(url.host ?? url.absoluteString) in \(b.name).",
+                                  ["url": .string(url.absoluteString), "browser": .string(b.name), "tab": .string("the blank one")])
+            }
             let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
             if let b {
                 guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b.bundleID) else { throw ToolFailure(.notFound, "\(b.name) is not installed") }

@@ -336,6 +336,8 @@ async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
     agent.set_answer_questions(std::env::var("NIGHTFOLL_ANSWER").map_or(true, |v| v != "0"));
     // A request goes on until the screen shows it; NIGHTFOLL_FINISH=0 stops after the first plan.
     agent.set_finish_requests(std::env::var("NIGHTFOLL_FINISH").map_or(true, |v| v != "0"));
+    // Roundabout wording is restated by the model first; NIGHTFOLL_RESTATE=0 leaves it to rules.
+    agent.set_restate(std::env::var("NIGHTFOLL_RESTATE").map_or(true, |v| v != "0"));
     // The last commands as a chat, under test: NIGHTFOLL_ROLLING=1 turns it on.
     agent.set_rolling_log(std::env::var("NIGHTFOLL_ROLLING").is_ok_and(|v| v == "1"));
     agent.set_ask_gate(std::env::var("NIGHTFOLL_ASK_GATE").map_or(true, |v| v != "0"));
@@ -625,7 +627,30 @@ mod voice {
         }
     }
 
-    fn parakeet(cfg: VoiceConfig, model: &str) -> Result<(VoiceEngine, String)> {
+    /// Whether speech goes to the Neural Engine when its folder is installed.
+    fn npu_wanted() -> bool {
+        cfg!(target_os = "macos") && !std::env::var("NIGHTFOLL_STT_NPU").is_ok_and(|v| v == "0")
+    }
+
+    /// Parakeet on the Neural Engine where its folder is installed, else on the processor.
+    /// `NIGHTFOLL_STT_NPU=0` keeps it on the processor.
+    fn parakeet(
+        cfg: VoiceConfig,
+        models_dir: &std::path::Path,
+        model: &str,
+    ) -> Result<(VoiceEngine, String)> {
+        use nf_voice::npu::NpuRecognizer;
+        if let Some((program, folder)) = NpuRecognizer::find(models_dir).filter(|_| npu_wanted()) {
+            match NpuRecognizer::new(&cfg, &program, &folder) {
+                Ok(r) => {
+                    return Ok((
+                        VoiceEngine::with_backend(cfg, Arc::new(r)),
+                        "local Parakeet v3 on the Neural Engine".into(),
+                    ))
+                }
+                Err(e) => eprintln!("speech stays on the processor: {e}"),
+            }
+        }
         Ok((
             VoiceEngine::new(cfg).map_err(|e| anyhow!("cannot load speech models: {e}"))?,
             format!("local Parakeet {model}"),
@@ -637,9 +662,13 @@ mod voice {
         let models_dir = o.models.map_or_else(|| stt.models_path(), expand_home);
         let stt_model = o.stt_model.unwrap_or(&stt.parakeet_model).to_string();
         let paths = ModelPaths::with_model(&models_dir, &stt_model);
-        paths
-            .check()
-            .map_err(|e| anyhow!("speech models not found: {e}"))?;
+        let own_model = npu_wanted() && nf_voice::npu::NpuRecognizer::find(&models_dir).is_some();
+        if own_model {
+            paths.check_ears()
+        } else {
+            paths.check()
+        }
+        .map_err(|e| anyhow!("speech models not found: {e}"))?;
         let mut cfg = VoiceConfig::new(paths);
         cfg.language = stt.language.clone();
         cfg.mode = Mode::Auto;
@@ -649,7 +678,7 @@ mod voice {
         }
         let saving = cfg.save_audio_dir.clone();
         // Parakeet is the only engine; another one comes back behind `nf_voice::stt::SttBackend`.
-        let (engine, engine_name) = parakeet(cfg, &stt_model)?;
+        let (engine, engine_name) = parakeet(cfg, &models_dir, &stt_model)?;
 
         // The vocabulary of the moment: refreshed from the agent, read at each utterance.
         agent.refresh_vocab().await;

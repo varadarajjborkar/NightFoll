@@ -261,6 +261,7 @@ pub fn like_in_view(w: &WindowView) -> Option<(&Element, bool)> {
     let e = pick(w, |e| like_label_state(e.lead()).is_some())?;
     let mut on = like_label_state(e.lead()).unwrap_or(false);
     if e.selected
+        || e.checked
         || matches!(
             e.value.to_lowercase().as_str(),
             "1" | "true" | "on" | "pressed"

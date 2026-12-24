@@ -364,6 +364,9 @@ pub struct RequestReport {
     pub floor: Vec<FloorEvent>,
     /// Planner text reply, if any.
     pub reply: Option<String>,
+    /// A question in as few words as answer it, for the pill at the cursor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
     /// Short message for the user.
     pub message: String,
     /// Per-stage timings.
@@ -411,6 +414,7 @@ impl RequestReport {
             refusals: Vec::new(),
             floor: Vec::new(),
             reply: None,
+            ask: None,
             message: String::new(),
             stages: Vec::new(),
             total_ms: 0.0,

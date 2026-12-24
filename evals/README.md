@@ -6,7 +6,6 @@ The measuring stick for NightFoll. Every component proves accuracy and speed her
 |---|---|
 | `commands/` | versioned command suite (`suite.v1.jsonl`), generator, alias table, manifest |
 | `harness/` | `nf-eval`: scores a planner endpoint (tool names, normalized arguments, full plans, clarify and confirm behaviour, invalid JSON, latency) |
-| `trials/` | end-to-end trial tasks, MCP trial runner, human mode |
 | `prompts/` | the planner system prompt the suite assumes (`planner.v1.txt`) |
 | `reports/` | committed run reports (small: `summary.json` and `report.md`; raw `results.jsonl` stays out of git) |
 

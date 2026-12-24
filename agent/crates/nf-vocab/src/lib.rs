@@ -240,23 +240,6 @@ impl Vocabulary {
         }
     }
 
-    /// Add a name with explicit spoken aliases.
-    pub fn add_aliased(&mut self, text: &str, aliases: &[&str], source: Source) {
-        let mut a: Vec<String> = aliases.iter().map(|s| s.to_string()).collect();
-        for b in builtin_aliases(text.trim()) {
-            if !a.iter().any(|x| x.eq_ignore_ascii_case(&b)) {
-                a.push(b);
-            }
-        }
-        self.add_term(Term {
-            text: text.trim().to_string(),
-            aliases: a,
-            source,
-            part: false,
-            kinds: Vec::new(),
-        });
-    }
-
     /// Add many names from one source.
     pub fn extend<S: AsRef<str>>(&mut self, names: &[S], source: Source) {
         for n in names {

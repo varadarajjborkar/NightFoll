@@ -48,6 +48,4 @@ node_modules/
 .claude/
 # vendored lookup tables compiled into nf-fastpath (small text, licences in DATA.md)
 !agent/crates/nf-fastpath/data/
-ml/autoresearch/frozen/
-ml/autoresearch/work/
 infra/kaggle/kernels/nfdata_napack3/run.py

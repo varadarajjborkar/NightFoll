@@ -67,6 +67,37 @@ enum DockKit {
         return top.0
     }
 
+    /// One icon as it stands in the Dock now, from the left (or the top).
+    struct Icon: Sendable, Equatable {
+        var name: String
+        /// app, folder, window or trash
+        var kind: String
+    }
+
+    static func kind(ofSubrole s: String) -> String? {
+        switch s {
+        case "AXApplicationDockItem": "app"
+        case "AXFolderDockItem", "AXDocumentDockItem", "AXURLDockItem": "folder"
+        case "AXMinimizedWindowDockItem": "window"
+        case "AXTrashDockItem": "trash"
+        default: nil  // separators
+        }
+    }
+
+    /// The icons in view, Finder and running apps that are not pinned included. Empty without the
+    /// Accessibility permission.
+    static func icons() -> [Icon] {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return [] }
+        let app = AXUIElementCreateApplication(dock.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        let lists = (AX.attr(app, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        return lists.flatMap { (AX.attr($0, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }.compactMap { el in
+            guard let sub = AX.attr(el, kAXSubroleAttribute) as? String, let kind = kind(ofSubrole: sub),
+                  let name = AX.attr(el, kAXTitleAttribute) as? String, !name.isEmpty else { return nil }
+            return Icon(name: name, kind: kind)
+        }
+    }
+
     static func restartDock() async {
         _ = await Shell.run("/usr/bin/killall", ["Dock"], timeout: 5)
     }
@@ -95,7 +126,8 @@ extension ToolRegistry {
                 return .object(o)
             }
             let apps = items.filter { $0.section == "persistent-apps" }.map(\.label)
-            return ToolOutput("\(apps.count) apps pinned to the Dock.", ["items": .array(list), "apps": .strings(apps)])
+            let icons: [Value] = DockKit.icons().map { .object(["name": .string($0.name), "kind": .string($0.kind)]) }
+            return ToolOutput("\(apps.count) apps pinned to the Dock.", ["items": .array(list), "apps": .strings(apps), "icons": .array(icons)])
         }
 
         register("dock_remove") { args in

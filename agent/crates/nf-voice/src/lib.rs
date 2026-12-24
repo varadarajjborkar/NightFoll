@@ -12,6 +12,7 @@ pub mod config;
 /// Error type of the crate.
 pub mod error;
 pub mod lexicon;
+pub mod npu;
 pub mod save;
 pub mod script;
 pub mod session;

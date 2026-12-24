@@ -33,7 +33,7 @@ DATA = Path(os.path.expanduser("~/nightfoll-data/kaggle"))
 LEDGER = DATA / "ledger.jsonl"
 CODE_SLUG = "nightfoll-code"
 TERMINAL = ("COMPLETE", "ERROR", "CANCEL")  # KernelWorkerStatus.* values
-CODE_PATHS = ["ml/train", "ml/autoresearch", "spec", "infra/kaggle", "evals/commands"]  # copied into the code dataset (no data, no secrets)
+CODE_PATHS = ["ml/train", "spec", "infra/kaggle", "evals/commands"]  # copied into the code dataset (no data, no secrets)
 IGNORE = shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc", ".venv", "node_modules", "*.egg-info")
 
 

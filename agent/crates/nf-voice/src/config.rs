@@ -49,18 +49,22 @@ impl ModelPaths {
 
     /// Fail with `MissingModel` for the first model file that does not exist.
     pub fn check(&self) -> Result<()> {
-        for p in [
-            &self.encoder,
-            &self.decoder,
-            &self.joiner,
-            &self.tokens,
-            &self.silero_vad,
-        ] {
+        self.check_ears()?;
+        for p in [&self.encoder, &self.decoder, &self.joiner, &self.tokens] {
             if !p.exists() {
                 return Err(VoiceError::MissingModel(p.clone()));
             }
         }
         Ok(())
+    }
+
+    /// Only what tells speech from silence: the recognizer on the Neural Engine brings its own model.
+    pub fn check_ears(&self) -> Result<()> {
+        if self.silero_vad.exists() {
+            Ok(())
+        } else {
+            Err(VoiceError::MissingModel(self.silero_vad.clone()))
+        }
     }
 }
 

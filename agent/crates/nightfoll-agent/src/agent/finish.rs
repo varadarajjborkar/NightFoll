@@ -105,14 +105,125 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The words of the request from its verb on: "Um, I want you to press the plus sign" and "go
+/// ahead and press the plus sign" are both "press the plus sign".
+fn order(goal: &str) -> Vec<String> {
+    const LEADS: &[&[&str]] = &[
+        &["i", "want", "you", "to"],
+        &["i", "need", "you", "to"],
+        &["i", "d", "like", "you", "to"],
+        &["i", "would", "like", "you", "to"],
+        &["i", "want", "to"],
+        &["i", "d", "like", "to"],
+        &["i", "would", "like", "to"],
+        &["go", "ahead", "and"],
+        &["go", "ahead"],
+        &["ahead", "and"],
+        &["go", "on", "and"],
+        &["i", "d", "say"],
+        &["i", "would", "say"],
+        &["let", "me", "have", "you"],
+        &["let", "s", "have", "you"],
+        &["try", "to"],
+        &["try", "and"],
+        &["let", "s"],
+        &["on", "this", "screen"],
+        &["on", "the", "screen"],
+        &["on", "this", "page"],
+        &["in", "this", "window"],
+        &["we"],
+        &["alright"],
+        &["anyway"],
+        &["anyways"],
+        &["like"],
+    ];
+    let w = words(goal);
+    let mut rest = &w[..];
+    loop {
+        let n = rest
+            .iter()
+            .take_while(|x| FILLERS.contains(&x.as_str()))
+            .count();
+        let after = &rest[n..];
+        let lead = LEADS
+            .iter()
+            .find(|l| after.len() > l.len() && l.iter().zip(after).all(|(a, b)| a == b))
+            .map_or(0, |l| l.len());
+        rest = &after[lead..];
+        if n + lead == 0 {
+            return rest.to_vec();
+        }
+    }
+}
+
+/// Whether presses alone did all of a request with several parts: "open Asha and then Neel, one
+/// after the other". Every part only brings something up, and one of the names pressed is in it.
+fn each_part_pressed(goal: &str, pressed: &[&str]) -> bool {
+    let w = order(asking_part(goal));
+    let parts: Vec<String> = w
+        .split(|x| x == "and" || x == "then")
+        .filter(|p| !p.is_empty())
+        .map(|p| p.join(" "))
+        .collect();
+    let mut left: Vec<&str> = pressed.to_vec();
+    parts.len() > 1
+        && parts.iter().enumerate().all(|(i, part)| {
+            let own = order(part);
+            let brings_up = own.first().is_some_and(|f| {
+                matches!(
+                    f.as_str(),
+                    "open"
+                        | "select"
+                        | "choose"
+                        | "pick"
+                        | "show"
+                        | "view"
+                        | "click"
+                        | "press"
+                        | "tap"
+                )
+            });
+            let at = left.iter().position(|l| label_is_named(part, l));
+            if let Some(at) = at {
+                left.remove(at);
+            }
+            // A later part is a name alone, or says again what to do with it.
+            let name_only = i > 0
+                && at.is_some()
+                && !own.iter().any(|x| {
+                    matches!(
+                        x.as_str(),
+                        "set"
+                            | "change"
+                            | "type"
+                            | "write"
+                            | "fill"
+                            | "make"
+                            | "put"
+                            | "add"
+                            | "rename"
+                            | "enter"
+                            | "turn"
+                            | "start"
+                            | "create"
+                            | "send"
+                            | "delete"
+                            | "remove"
+                            | "move"
+                            | "play"
+                            | "search"
+                            | "tell"
+                            | "save"
+                            | "close"
+                    )
+                });
+            at.is_some() && (brings_up || name_only)
+        })
+}
+
 /// Whether the request holds a second part ("open Notes and start a new one").
 fn has_more_parts(goal: &str) -> bool {
-    let w = words(goal);
-    let lead = w
-        .iter()
-        .take_while(|x| FILLERS.contains(&x.as_str()))
-        .count();
-    w[lead..]
+    order(goal)
         .iter()
         .any(|x| ["and", "then", "with", "to", "for", "called", "named"].contains(&x.as_str()))
 }
@@ -133,18 +244,36 @@ pub(super) fn asking_part(said: &str) -> &str {
 /// "Open the last email", "switch to the last tab", "open Asha's chat": one thing is brought up and
 /// that is all. Once it was pressed, another thing is never the next step.
 fn opens_one_thing(goal: &str) -> bool {
-    let g = words(asking_part(goal));
-    g.iter()
-        .find(|w| !FILLERS.contains(&w.as_str()))
-        .is_some_and(|w| {
-            matches!(
-                w.as_str(),
-                "open" | "switch" | "select" | "choose" | "pick" | "show" | "go" | "view" | "take"
-            )
-        })
-        && !g
-            .iter()
-            .any(|w| matches!(w.as_str(), "and" | "then" | "with" | "called"))
+    let g = order(asking_part(goal));
+    g.first().is_some_and(|w| {
+        matches!(
+            w.as_str(),
+            "open" | "switch" | "select" | "choose" | "pick" | "show" | "go" | "view" | "take"
+        )
+    }) && !g
+        .iter()
+        .any(|w| matches!(w.as_str(), "and" | "then" | "with" | "called"))
+}
+
+/// "Click on GitHub", "hit the third one": one press is asked for, and one press is all of it.
+fn presses_one_thing(goal: &str) -> bool {
+    let g = order(asking_part(goal));
+    g.first().is_some_and(|w| {
+        matches!(
+            w.as_str(),
+            "click" | "tap" | "hit" | "press" | "push" | "touch" | "select" | "choose" | "pick"
+        )
+    }) && !g
+        .iter()
+        .any(|w| matches!(w.as_str(), "and" | "then" | "with" | "to"))
+}
+
+/// Whether the names of a control say it only opens a list to choose from.
+fn opens_a_list(e: &Element) -> bool {
+    matches!(
+        e.role.as_str(),
+        "PopUpButton" | "MenuButton" | "ComboBox" | "DisclosureTriangle"
+    )
 }
 
 /// Whether everything the request names is in the address that was opened: "search YouTube" and
@@ -165,14 +294,19 @@ fn is_the_page(goal: &str, url: &str) -> bool {
 
 /// Whether a control bears a name the request says, words for kinds and places left out.
 fn is_named(goal: &str, e: &Element) -> bool {
+    label_is_named(asking_part(goal), &e.label)
+}
+
+/// [`is_named`] for a label alone, within one part of a request.
+fn label_is_named(part: &str, label: &str) -> bool {
     const KINDS: &[&str] = &[
         "open", "switch", "select", "choose", "pick", "show", "view", "take", "first", "second",
         "third", "last", "next", "top", "bottom", "result", "results", "email", "mail", "message",
         "chat", "tab", "link", "page", "file", "video", "item", "row", "one", "the", "this",
         "that", "which", "for", "from", "with",
     ];
-    let own = words(&e.label);
-    words(asking_part(goal))
+    let own = words(label);
+    words(part)
         .iter()
         .filter(|w| w.len() > 2 && !KINDS.contains(&w.as_str()) && !FILLERS.contains(&w.as_str()))
         .any(|w| {
@@ -193,7 +327,8 @@ fn may_be_unfinished(goal: &str, last_tool: &str) -> bool {
     if w.len() > 30 {
         return false;
     }
-    let first = w.iter().find(|x| !FILLERS.contains(&x.as_str()));
+    let w = order(goal);
+    let first = w.first();
     // "Type happy birthday" ends with the words in the box, never with a press of Send.
     let single = first.is_none_or(|f| {
         SINGLE.contains(&f.as_str())
@@ -208,10 +343,7 @@ fn may_be_unfinished(goal: &str, last_tool: &str) -> bool {
                 .filter(|x| !FILLERS.contains(&x.as_str()) && x.len() > 2)
                 .count()
                 > 2);
-    let joined = w.iter().skip(1).any(|x| x == "then")
-        || w.iter()
-            .skip_while(|x| FILLERS.contains(&x.as_str()))
-            .any(|x| x == "and");
+    let joined = w.iter().any(|x| x == "and" || x == "then");
     match last_tool {
         "ui_click" | "ui_type" => !single || joined,
         // A key or a menu command does its work without showing it: only a request with more parts
@@ -253,6 +385,34 @@ fn unasked_commit(goal: &str, label: &str) -> bool {
         l.iter().any(|w| on.contains(&w.as_str()))
             && !g.iter().any(|w| asked.iter().any(|a| w.starts_with(a)))
     })
+}
+
+/// "Save", "Print", "Export as PDF" from the menus, when nobody said so: what a document is kept as
+/// and where it goes is for the user to say.
+fn unasked_file_act(said: &str, path: &[String]) -> bool {
+    const ACTS: &[(&str, &[&str])] = &[
+        ("save", &["sav", "keep", "stor"]),
+        ("print", &["print", "paper"]),
+        ("export", &["export", "pdf", "convert"]),
+        ("rename", &["renam", "name", "call"]),
+        ("revert", &["rever", "undo", "back"]),
+        ("move", &["mov", "put"]),
+    ];
+    let Some(first) = path.last().and_then(|l| words(l).into_iter().next()) else {
+        return false;
+    };
+    let said = words(said);
+    ACTS.iter().any(|(act, asked)| {
+        *act == first && !said.iter().any(|w| asked.iter().any(|a| w.starts_with(a)))
+    })
+}
+
+/// Whether a menu command is the whole request: every word of its name was said, and the request
+/// has no second part.
+fn is_the_command(goal: &str, path: &[String]) -> bool {
+    let said = order(asking_part(goal));
+    let name = path.last().map(|l| words(l)).unwrap_or_default();
+    !name.is_empty() && name.iter().all(|w| said.contains(w)) && !has_more_parts(asking_part(goal))
 }
 
 /// Whether the text is what they said: every word of it was said, now or just before, and a number
@@ -939,7 +1099,7 @@ fn pane_in_view<'a>(request: &str, front: &str, els: &'a [Element]) -> Option<&'
     fits.next().is_none().then_some(one)
 }
 
-fn is_settings(front: &str) -> bool {
+pub(super) fn is_settings(front: &str) -> bool {
     words(front)
         .iter()
         .any(|w| matches!(w.as_str(), "settings" | "preferences"))
@@ -1254,6 +1414,62 @@ fn switch_at<'a>(c: &ToolCall, els: &'a [Element]) -> Option<&'a Element> {
 /// Left, top, width and height of an element.
 type Frame = (i64, i64, i64, i64);
 
+/// What the player on the screen says about a "pause" or a "play".
+#[derive(Debug, PartialEq)]
+enum Player {
+    /// This button does it.
+    Press(String),
+    /// It is so already.
+    Already(&'static str),
+    /// No player is in view.
+    Unseen,
+}
+
+/// The button of the player in view: it is called "Pause" while something plays and "Play" while
+/// nothing does.
+fn player_button(request: &str, els: &[Element]) -> Player {
+    let w = words(request);
+    let pause = w.iter().any(|x| x == "pause" || x == "stop");
+    let play = w
+        .iter()
+        .any(|x| matches!(x.as_str(), "play" | "resume" | "unpause"));
+    if pause == play {
+        return Player::Unseen;
+    }
+    // "Pause (k)", "Play", never "Play Tin Roof Rain".
+    let named = |n: &str| -> Vec<&Element> {
+        els.iter()
+            .filter(|e| e.role == "Button" && e.enabled)
+            .filter(|e| {
+                let l = words(&e.label);
+                l.first().is_some_and(|x| x == n)
+                    && (l.len() == 1 || l.len() == 2 && l[1].len() == 1)
+            })
+            .collect()
+    };
+    let (want, other) = if pause {
+        ("pause", "play")
+    } else {
+        ("play", "pause")
+    };
+    match (named(want).as_slice(), named(other).as_slice()) {
+        ([one], _) => Player::Press(one.r#ref.clone()),
+        ([], [_]) if pause => Player::Already("It is paused already."),
+        ([], [_]) => Player::Already("It is playing already."),
+        _ => Player::Unseen,
+    }
+}
+
+/// Whether an earlier press of this request went to the same spot: an icon the pointing model finds
+/// a second time was pressed already.
+fn pressed_there<'a>(c: &ToolCall, mut before: impl Iterator<Item = &'a Value>) -> bool {
+    let at = |a: &Value| Some((a.get("x")?.as_f64()?, a.get("y")?.as_f64()?));
+    let Some((x, y)) = at(&c.arguments) else {
+        return false;
+    };
+    before.any(|b| at(b).is_some_and(|(bx, by)| (bx - x).abs() <= 10.0 && (by - y).abs() <= 10.0))
+}
+
 /// "The next one", "go back a month" with two icons without a name side by side: the right one
 /// leads on, the left one leads back.
 fn arrow_of_pair<'a>(goal: &str, els: &'a [Element]) -> Option<&'a Element> {
@@ -1437,6 +1653,30 @@ impl Agent {
         if !self.finish_requests || self.platform == Platform::Android {
             return;
         }
+        if super::repair::one_new_tab(calls) {
+            // The tab and its address were all of the plan: nothing is typed into it again.
+            rep.rules.push(
+                if calls.len() == 1 {
+                    "own.new_tab_at"
+                } else {
+                    "one_new_tab"
+                }
+                .into(),
+            );
+        }
+        // "Go to Appearance and switch to dark" planned as the way there only.
+        if let Some(dark) = super::sense::asks_dark_or_light(asking_part(request)).filter(|_| {
+            !calls.is_empty() && !calls.iter().any(|c| c.name == "display_set_dark_mode")
+        }) {
+            let front = self.refresh_front(cancel).await.unwrap_or_default();
+            if is_settings(&front) {
+                rep.rules.push("dark_or_light".into());
+                calls.push(ToolCall::new(
+                    "display_set_dark_mode",
+                    json!({ "enabled": dark }),
+                ));
+            }
+        }
         // "Activate the Chrome tab" planned as a switch to no tab in particular: the browser is
         // brought to the front.
         for c in calls.iter_mut().filter(|c| c.name == "browser_tab_switch") {
@@ -1466,6 +1706,23 @@ impl Agent {
                     rep.rules.push("play_the_file".into());
                     *calls = vec![ToolCall::new("ui_click", json!({ "ref": r, "count": 2 }))];
                 }
+                return;
+            }
+            // The media key turns a pause into a play. The player in view says which it is.
+            let els = self.fresh_screen(cancel, rep).await;
+            match player_button(request, &els) {
+                Player::Press(r) => {
+                    rep.rules.push("player_button".into());
+                    *calls = vec![ToolCall::new("ui_click", json!({ "ref": r }))];
+                }
+                Player::Already(say) => {
+                    rep.rules.push("look_before_typing".into());
+                    calls.clear();
+                    rep.route = Route::Reply;
+                    rep.message = say.into();
+                    rep.reply = Some(say.into());
+                }
+                Player::Unseen => {}
             }
             return;
         }
@@ -1730,6 +1987,11 @@ impl Agent {
         self.finish_requests = on;
     }
 
+    /// Have the model restate roundabout wording as a plain request before anything reads it.
+    pub fn set_restate(&mut self, on: bool) {
+        self.restate = on;
+    }
+
     /// Show the model the last commands and how each went, as the chat it is part of.
     pub fn set_rolling_log(&mut self, on: bool) {
         self.rolling_log = on;
@@ -1837,7 +2099,8 @@ impl Agent {
         let last_tool = rep.calls.last().map(|c| c.tool.clone()).unwrap_or_default();
         // "The second one": the pick was the whole request.
         let picked = rep.rules.iter().any(|r| r.starts_with("ref_store"))
-            && rep.transcript.split_whitespace().count() <= 6;
+            && (rep.transcript.split_whitespace().count() <= 6
+                || opens_one_thing(goal) && !has_more_parts(asking_part(goal)));
         if !self.finish_requests {
             return;
         }
@@ -1897,12 +2160,44 @@ impl Agent {
         {
             return;
         }
+        // A right click or a double click is one press and leaves its menu open.
+        if self.has_how()
+            && rep
+                .calls
+                .iter()
+                .any(|c| c.tool == "ui_click" && c.ok == Some(true))
+        {
+            return;
+        }
         // What was found by plain sense or by its description was the whole request.
         let sure = rep
             .rules
             .iter()
             .any(|r| r.starts_with("own.") || r.starts_with("described"));
-        if sure && held.is_empty() && !unfound && !has_more_parts(asking_part(goal)) {
+        let whole = rep.rules.iter().any(|r| super::sense::is_whole(r));
+        if sure && held.is_empty() && !unfound && (whole || !has_more_parts(asking_part(goal))) {
+            return;
+        }
+        // "Close that popup" pressed Escape: what lay on top is gone, and a press would open it again.
+        if rep.rules.iter().any(|r| r == "close_on_top") {
+            return;
+        }
+        // "Open YouTube Music" pressed the one thing called just that, or the only one that
+        // sounds like it: it is open now. The link of
+        // the same name on the page behind it is not the next step.
+        if held.is_empty()
+            && !unfound
+            && !opened
+            && rep.rules.iter().any(|r| {
+                r.starts_with("salience:exact label") || r == "salience:close name, the only match"
+            })
+            && opens_one_thing(goal)
+            && !rep.calls.last().is_some_and(|c| {
+                let els = self.known_elements();
+                Self::guard_target(&ToolCall::new(&c.tool, c.args.clone()), &els)
+                    .is_some_and(|e| opens_by_double_click(e, &els, &self.front_and_title(&els).0))
+            })
+        {
             return;
         }
         // "Search YouTube" opened youtube.com: the page that is open is what they asked for.
@@ -1940,6 +2235,17 @@ impl Agent {
             && parts > 1
             && rep.calls.iter().all(|c| step(&c.tool))
             && rep.calls.len() >= parts
+        {
+            return;
+        }
+        // "Open Asha and then Neel and then Omar": each of them was pressed.
+        let on: Vec<&str> = rep.calls.iter().filter_map(|c| c.on.as_deref()).collect();
+        if held.is_empty()
+            && !unfound
+            && !opened
+            && clicks_only
+            && on.len() == rep.calls.len()
+            && each_part_pressed(goal, &on)
         {
             return;
         }
@@ -1995,6 +2301,8 @@ impl Agent {
         let first = lines(&listed(&before, goal), area(&before));
         let mut seen = first.clone();
         let mut steps_run = 0;
+        // The last press opened a menu: what was named may be in it.
+        let mut in_a_menu = opened;
         let mut typed = false;
         let mut hint = String::new();
         let mut last_step: Option<usize> = None;
@@ -2005,6 +2313,18 @@ impl Agent {
             if cancel.is_cancelled() {
                 rep.route = Route::Cancelled;
                 return;
+            }
+            // The last of the things they named was pressed in the step before.
+            let on: Vec<&str> = rep.calls.iter().filter_map(|c| c.on.as_deref()).collect();
+            if steps_run > 0
+                && !unfound
+                && on.len() == rep.calls.len()
+                && rep.calls.iter().all(|c| c.tool == "ui_click")
+                && each_part_pressed(goal, &on)
+            {
+                rep.rules.push("finish.all_pressed".into());
+                open_now = None;
+                break;
             }
             if self.px.stream {
                 self.px_settle(cancel, rep, self.cfg.perception.start_wait_ms)
@@ -2104,6 +2424,24 @@ impl Agent {
                 }
                 break;
             }
+            // One press was asked for and it was made. Another one is only the model's idea of what
+            // could come next, unless the first only opened the menu that holds what was named.
+            if steps_run + usize::from(!pressed.is_empty()) > 0 && presses_one_thing(goal) {
+                let inside = in_a_menu
+                    && step.next == "click"
+                    && step
+                        .on
+                        .checked_sub(1)
+                        .and_then(|i| list.get(i))
+                        .is_some_and(|e| is_named(goal, e));
+                if !inside {
+                    rep.rules.push("finish.one_press".into());
+                    break;
+                }
+            }
+            if let Some(e) = step.on.checked_sub(1).and_then(|i| list.get(i)) {
+                in_a_menu = opens_a_list(e);
+            }
             let on = step.on.checked_sub(1).and_then(|i| list.get(i)).copied();
             let on = on.map(|e| {
                 let own = (step.next == "click" && step.on <= list.len())
@@ -2141,6 +2479,15 @@ impl Agent {
                         break;
                     }
                     opened_at.push(f);
+                }
+                // The tab they named is in front: another tab is never the next step.
+                if e.role == "Tab"
+                    && !unfound
+                    && !is_named(goal, e)
+                    && rep.calls.iter().any(|c| c.tool.starts_with("browser_tab"))
+                {
+                    rep.rules.push("finish.other_tab".into());
+                    break;
                 }
                 // The one thing they wanted open was pressed: only that same thing is pressed again
                 // (a second click that opens it), or what it brought up and they named.
@@ -2294,6 +2641,10 @@ impl Agent {
                 if !pressed.insert(name.clone()) || unasked_commit(goal, &name) {
                     break;
                 }
+                if unasked_file_act(&self.with_before(goal), p) {
+                    rep.rules.push("finish.unasked_command".into());
+                    break;
+                }
                 vec![ToolCall::new("menu_select", json!({ "path": p }))]
             } else if step.next == "find" {
                 // Something to be seen and not listed, such as an icon: the pointing model looks.
@@ -2327,6 +2678,14 @@ impl Agent {
                 }
                 // The pointing model always points somewhere. A control with a name of its own
                 // that has nothing to do with the request is not what was looked for.
+                let clicked = || {
+                    let ran = rep.calls.iter();
+                    ran.filter(|c| c.tool == "ui_click").map(|c| &c.args)
+                };
+                if found.first().is_some_and(|c| pressed_there(c, clicked())) {
+                    rep.rules.push("finish.repeat".into());
+                    break;
+                }
                 let other = found
                     .first()
                     .and_then(|c| switch_at(c, &els).or_else(|| Self::guard_target(c, &els)))
@@ -2410,6 +2769,14 @@ impl Agent {
                 }
                 c
             };
+            if calls.iter().any(|c| self.is_unasked_ring(goal, c)) {
+                rep.rules.push("finish.unasked_ring".into());
+                break;
+            }
+            if calls.iter().any(|c| self.is_unasked_page_turn(goal, c)) {
+                rep.rules.push("finish.page_turn".into());
+                break;
+            }
             let (route, message) = (rep.route, rep.message.clone());
             let what = on
                 .map(|e| cut(&e.label, 60))
@@ -2430,6 +2797,12 @@ impl Agent {
                 break;
             }
             steps_run += 1;
+            // "Make a new document" and File > New: the command says what they said.
+            if command.is_some_and(|p| is_the_command(goal, p)) {
+                rep.rules.push("finish.command_was_it".into());
+                open_now = None;
+                break;
+            }
             last_step = Some(step.on);
             typed |= step.next == "type";
             hint.clear();
@@ -2819,6 +3192,117 @@ mod tests {
         );
         assert!(button_for_delete_key(&calls[..1], &els).is_none());
         assert!(button_for_delete_key(&calls, &els[1..]).is_none());
+    }
+
+    #[test]
+    fn a_pause_never_starts_the_music() {
+        let playing = nf_screen::parse_tree(
+            "e1 Button \"Pause (k)\" @1,1,30,30\ne2 Button \"Play Tin Roof Rain\" @1,50,30,30",
+        );
+        let paused = nf_screen::parse_tree("e1 Button \"Play\" @1,1,30,30");
+        assert_eq!(
+            player_button("Pause the song.", &playing),
+            Player::Press("e1".into())
+        );
+        assert_eq!(
+            player_button("Pause.", &paused),
+            Player::Already("It is paused already.")
+        );
+        assert_eq!(
+            player_button("resume the music", &paused),
+            Player::Press("e1".into())
+        );
+        assert_eq!(player_button("play pause", &paused), Player::Unseen);
+        assert_eq!(player_button("pause", &[]), Player::Unseen);
+    }
+
+    #[test]
+    fn a_command_of_the_menus_ends_the_request_it_names() {
+        let p = |a: &str, b: &str| vec![a.to_string(), b.to_string()];
+        assert!(is_the_command("make a new document", &p("File", "New")));
+        assert!(is_the_command(
+            "Could you please select all",
+            &p("Edit", "Select All")
+        ));
+        assert!(!is_the_command(
+            "make a new document and call it plans",
+            &p("File", "New")
+        ));
+        assert!(!is_the_command(
+            "make a new document",
+            &p("File", "Open\u{2026}")
+        ));
+        for c in [
+            "Save\u{2026}",
+            "Print\u{2026}",
+            "Export as PDF\u{2026}",
+            "Rename\u{2026}",
+        ] {
+            assert!(
+                unasked_file_act("make a new document", &p("File", c)),
+                "{c}"
+            );
+        }
+        assert!(!unasked_file_act(
+            "save it for me",
+            &p("File", "Save\u{2026}")
+        ));
+        assert!(!unasked_file_act("make a new document", &p("File", "New")));
+    }
+
+    #[test]
+    fn a_polite_opening_is_not_the_verb() {
+        for t in [
+            "Um I want you to press the plus sign at the top.",
+            "Okay, go ahead and select the first profile",
+            "Alright, could you please select the third one?",
+            "Yeah, anyways. could you click like the first one?",
+        ] {
+            assert!(!may_be_unfinished(t, "ui_click"), "{t}");
+        }
+        assert_eq!(
+            order("Uh, go ahead and, um, select the grey one")[0],
+            "select"
+        );
+        assert!(opens_one_thing("So can you open the second one?"));
+        assert!(opens_one_thing("I'd like you to open the second one"));
+        // What follows the opening still counts.
+        assert!(may_be_unfinished(
+            "I want you to set a timer for 4 minutes",
+            "ui_click"
+        ));
+        assert!(may_be_unfinished(
+            "Go ahead and select the draft and delete it",
+            "ui_click"
+        ));
+        assert!(order("okay").is_empty());
+    }
+
+    #[test]
+    fn several_things_opened_one_after_the_other_are_the_whole_request() {
+        let goal = "Um I want you to open Asha Pillai and then Neel Rao and then Omar Aziz, one after the other";
+        assert!(each_part_pressed(
+            goal,
+            &["Asha Pillai", "Neel Rao", "Omar Aziz"]
+        ));
+        assert!(!each_part_pressed(goal, &["Asha Pillai", "Neel Rao"]));
+        assert!(!each_part_pressed(
+            goal,
+            &["Asha Pillai", "Asha Pillai", "Omar Aziz"]
+        ));
+        assert!(!each_part_pressed(
+            "open the timer and set the minutes to five",
+            &["Timer", "Minutes"]
+        ));
+        assert!(!each_part_pressed("open the last email", &["Asha Pillai"]));
+    }
+
+    #[test]
+    fn an_icon_found_again_at_the_same_spot_was_pressed() {
+        let call = |x: f64| ToolCall::new("ui_click", json!({ "x": x, "y": 70.0 }));
+        let ran = [json!({ "ref": "e4" }), json!({ "x": 1272.0, "y": 70.0 })];
+        assert!(pressed_there(&call(1275.0), ran.iter()));
+        assert!(!pressed_there(&call(1200.0), ran.iter()));
     }
 
     #[test]

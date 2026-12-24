@@ -1,6 +1,6 @@
 """Teacher data for the planner A/B test (arm B): an open-weight teacher (LoyalAI/loyal-6gb, Apache-2.0) writes varied, natural spoken
 requests together with the gold tool calls for our 52 tools. Nothing here calls a paid API: the endpoint must be a local
-llama-server (patched llama.cpp, see infra/aws/jobs/teacher.sh).
+llama-server (patched llama.cpp, see infra/aws/jobs/teacher.sh in the branch archive/experiments-20261223).
 
     python -m nf_train.teacher_gen --base-url http://127.0.0.1:8080/v1 --model loyal --target 6000 \
         --exclude ~/nightfoll-data/datasets/ab/sealed_test.jsonl ~/nightfoll-data/datasets/ab/heldout_phrasing.jsonl \

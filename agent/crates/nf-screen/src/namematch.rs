@@ -346,11 +346,67 @@ fn form_score_text(spoken: &[String], form: &str) -> u32 {
 /// How well the spoken name fits one title, 0 to 100.
 pub fn score(spoken: &str, title: &str) -> u32 {
     let sp = words(spoken);
-    forms(title)
+    let best = forms(title)
         .iter()
         .map(|(f, penalty)| form_score(&sp, f).saturating_sub(*penalty))
         .max()
-        .unwrap_or(0)
+        .unwrap_or(0);
+    // "RDS KLMNP thirty one" for "R&DS KLMNP 31' community": the same signs once marks and
+    // spaces are out and numbers are digits.
+    let run = in_one(&sp);
+    if sp.len() > 1 && run.chars().count() >= 7 && in_one(&words(title)).starts_with(&run) {
+        return best.max(92);
+    }
+    best
+}
+
+/// The words as one run of letters and digits, spoken numbers written as digits.
+fn in_one(w: &[String]) -> String {
+    const ONES: &[&str] = &[
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+    ];
+    const TENS: &[&str] = &[
+        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    let ones = |w: &str| ONES.iter().position(|x| *x == w);
+    let mut out = String::new();
+    let mut i = 0;
+    while i < w.len() {
+        if let Some(t) = TENS.iter().position(|x| *x == w[i]) {
+            let one = w
+                .get(i + 1)
+                .and_then(|n| ones(n))
+                .filter(|n| (1..10).contains(n));
+            out.push_str(&((t + 2) * 10 + one.unwrap_or(0)).to_string());
+            i += 1 + usize::from(one.is_some());
+            continue;
+        }
+        match ones(&w[i]) {
+            Some(n) => out.push_str(&n.to_string()),
+            None => out.extend(w[i].chars().filter(|c| c.is_alphanumeric())),
+        }
+        i += 1;
+    }
+    out
 }
 
 /// What kind of thing a candidate is, and what the verb of the request wants.
@@ -572,6 +628,13 @@ pub fn resolve<S: AsRef<str>>(spoken: &str, titles: &[S]) -> Resolution {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signs_and_numbers_are_heard_as_words() {
+        assert!(score("RDS KLMNP thirty one", "R&DS KLMNP 31' community") >= 90);
+        assert!(score("RDS KLMNP thirty one", "KLMNP R & DS 2020-2031 Unofficial") < 90);
+        assert!(score("rowing club twenty three", "Rowing club 23 Crew") >= 90);
+    }
 
     #[test]
     fn decoration_goes_and_the_page_stays() {

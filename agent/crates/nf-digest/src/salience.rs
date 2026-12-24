@@ -124,6 +124,8 @@ pub struct Ordinal {
     pub last: bool,
     /// What is counted ("link", "email"), when said.
     pub noun: Option<String>,
+    /// The row it is counted in ("the first card in the second row"): 1-based, 0 for the last.
+    pub row: Option<usize>,
 }
 
 /// An utterance cut into what the ranker needs.
@@ -386,6 +388,16 @@ const ORD: &[(&str, usize)] = &[
     ("4th", 4),
     ("fifth", 5),
     ("5th", 5),
+    ("sixth", 6),
+    ("6th", 6),
+    ("seventh", 7),
+    ("7th", 7),
+    ("eighth", 8),
+    ("8th", 8),
+    ("ninth", 9),
+    ("9th", 9),
+    ("tenth", 10),
+    ("10th", 10),
     ("top", 1),
     ("topmost", 1),
 ];
@@ -433,6 +445,12 @@ const NOUNS: &[&str] = &[
     "tiles",
 ];
 
+/// What is played, as a kind of thing.
+const PLAYED: &[&str] = &[
+    "video", "videos", "song", "songs", "track", "tracks", "episode", "episodes", "clip", "clips",
+    "movie", "film", "short", "reel", "podcast", "album", "playlist", "one",
+];
+
 fn word_class(w: &str) -> Option<Verb> {
     let hit = |l: &[&str]| l.contains(&w);
     if hit(CLICK) {
@@ -464,6 +482,81 @@ fn tokens(s: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+/// "in the second row", "of the bottom row" after what is counted: 1-based, 0 for the last row.
+fn row_said(rest: &[String]) -> Option<usize> {
+    let at = rest.iter().position(|w| w == "row")?;
+    let which = rest.get(at.checked_sub(1)?)?;
+    let inside = rest[..at]
+        .iter()
+        .any(|w| matches!(w.as_str(), "in" | "of" | "on" | "from"));
+    if !inside {
+        return None;
+    }
+    if matches!(which.as_str(), "last" | "bottom" | "final") {
+        return Some(0);
+    }
+    ORD.iter().find(|(w, _)| w == which).map(|(_, n)| *n)
+}
+
+/// The items of one row of a grid, left to right. Items count as one row when their middles are
+/// closer than half a height.
+fn row_of<'a>(items: &[(usize, &'a Element)], row: usize) -> Vec<(usize, &'a Element)> {
+    let middle = |e: &Element| e.frame.map_or(0, |f| f.1 + f.3 / 2);
+    let mut rows: Vec<Vec<(usize, &Element)>> = Vec::new();
+    let mut by_y = items.to_vec();
+    by_y.sort_by_key(|(_, e)| middle(e));
+    for it in by_y {
+        let half = it.1.frame.map_or(0, |f| f.3 / 2).max(1);
+        match rows.last_mut() {
+            Some(r) if (middle(r[0].1) - middle(it.1)).abs() < half => r.push(it),
+            _ => rows.push(vec![it]),
+        }
+    }
+    let at = if row == 0 { rows.len() } else { row };
+    let mut found = at
+        .checked_sub(1)
+        .and_then(|i| rows.get(i).cloned())
+        .unwrap_or_default();
+    found.sort_by_key(|(_, e)| e.frame.map_or(0, |f| f.0));
+    found
+}
+
+/// "Play the first video", "watch the third one", "listen to the second song": the numbered thing
+/// is chosen from what is listed, as with "open". Returns where the words after the verb start.
+/// "Play the first minute" and "play the first move" count inside one thing, not in a list.
+fn plays_from_a_list(cl: &[String]) -> Option<usize> {
+    let at = cl.iter().position(|w| !FILLERS.contains(&w.as_str()))?;
+    let next = |i: usize| cl.get(i).map(String::as_str);
+    let mut i = match (next(at)?, next(at + 1)) {
+        ("play" | "watch", _) => at + 1,
+        ("listen", Some("to")) | ("put", Some("on")) => at + 2,
+        _ => return None,
+    };
+    let from = i;
+    if next(i) == Some("me") {
+        i += 1;
+    }
+    let numbered = matches!(next(i)?, "the" | "that" | "this")
+        && ORD.iter().any(|(w, _)| next(i + 1) == Some(*w));
+    let inside = matches!(
+        next(i + 2),
+        Some(
+            "move"
+                | "moves"
+                | "minute"
+                | "minutes"
+                | "second"
+                | "seconds"
+                | "half"
+                | "part"
+                | "round"
+                | "level"
+                | "few"
+        )
+    );
+    (numbered && !inside).then_some(from)
 }
 
 /// Cut `text` into verbs, name words, spans, ordinal and scope words.
@@ -515,7 +608,17 @@ pub fn parse_utterance(text: &str) -> Utterance {
     // Clauses: sentence marks, then "and"/"then" before a verb.
     let mut clauses: Vec<Vec<String>> = Vec::new();
     for sent in lower.split(['.', '?', '!', ';', ',']) {
-        let toks = tokens(sent);
+        let mut toks = tokens(sent);
+        // "Like, can you click it": a filler, where "like the first post" is a wish.
+        while let Some(i) = toks.windows(2).position(|p| {
+            p[0] == "like"
+                && matches!(
+                    p[1].as_str(),
+                    "can" | "could" | "would" | "will" | "please" | "you"
+                )
+        }) {
+            toks.remove(i);
+        }
         if toks.is_empty() {
             continue;
         }
@@ -541,13 +644,31 @@ pub fn parse_utterance(text: &str) -> Utterance {
         }
     }
 
+    // Only when it is all that is asked: "open YouTube and play the first video" stays two acts.
+    let one_act = clauses
+        .iter()
+        .filter(|c| c.iter().any(|w| word_class(w).is_some()) || plays_from_a_list(c).is_some())
+        .count()
+        == 1;
     let mut verbs = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut ordinal = None;
     let mut name_clause_done = false;
     for cl in &clauses {
+        let plays = plays_from_a_list(cl).filter(|_| one_act);
         // Ordinal anywhere in the clause.
         for (i, t) in cl.iter().enumerate() {
+            // "At the top right", "the bottom bar": a place, not the first or the last of a list.
+            let place = matches!(t.as_str(), "top" | "bottom")
+                && cl.get(i + 1).is_some_and(|w| {
+                    matches!(
+                        w.as_str(),
+                        "left" | "right" | "corner" | "bar" | "edge" | "side" | "half" | "part"
+                    )
+                });
+            if place {
+                continue;
+            }
             let n = ORD.iter().find(|(w, _)| w == t).map(|(_, n)| *n);
             let last = matches!(t.as_str(), "last" | "bottom" | "final");
             if (n.is_some() || last) && ordinal.is_none() {
@@ -556,7 +677,8 @@ pub fn parse_utterance(text: &str) -> Utterance {
                     .take(2)
                     .find(|w| NOUNS.contains(&w.as_str()))
                     .cloned();
-                ordinal = Some(Ordinal { n, last, noun });
+                let row = row_said(&cl[i + 1..]);
+                ordinal = Some(Ordinal { n, last, noun, row });
             }
         }
         // The verb: the first verb word after the fillers.
@@ -567,6 +689,7 @@ pub fn parse_utterance(text: &str) -> Utterance {
             .iter()
             .position(|w| !FILLERS.contains(&w.as_str()) || word_class(w).is_some());
         let (verb, rest_from) = match (vpos, first_content) {
+            _ if plays.is_some() => (Verb::Click, plays.unwrap_or(0)),
             (Some(v), Some(f)) if v <= f + 1 => (word_class(&cl[v]).unwrap_or(Verb::Bare), v + 1),
             _ => (Verb::Bare, 0),
         };
@@ -647,6 +770,12 @@ pub fn parse_utterance(text: &str) -> Utterance {
                 break;
             }
             if ORD.iter().any(|(o, _)| *o == w) || matches!(w, "last" | "bottom" | "final") {
+                seen_noun = true;
+                i += 1;
+                continue;
+            }
+            // "The second song": what is counted, no name to look for.
+            if plays.is_some() && !started && PLAYED.contains(&w) {
                 seen_noun = true;
                 i += 1;
                 continue;
@@ -1112,9 +1241,19 @@ pub fn ordinal_pick(u: &Utterance, els: &[Element]) -> Option<Cand> {
             .max_by_key(|(a, s)| (*a, s.len()))
             .map(|(_, s)| s.clone())
             .unwrap_or_default();
+        // Counted is what can be seen now: a sliver at the edge of a scrolled list is not.
         let mut best = best;
+        let frames: Vec<_> = best
+            .iter()
+            .map(|(_, e)| e.frame.unwrap_or_default())
+            .collect();
+        let mut seen = nf_screen::seen::seen_well(&frames, els).into_iter();
+        best.retain(|_| seen.next().unwrap_or(true));
         best.sort_by_key(|(_, e)| e.frame.map_or((0, 0), |f| (f.1, f.0)));
-        best
+        match o.row {
+            Some(r) => row_of(&best, r),
+            None => best,
+        }
     };
     let pick = if o.last {
         chosen.last()
@@ -1271,10 +1410,74 @@ mod tests {
         for (said, want) in [
             ("tap the fourth card", "Card 4"),
             ("click the first one", "Card 1"),
+            ("click the first card in the second row", "Card 4"),
+            ("select the second card in the top row", "Card 2"),
+            ("tap the last card in the bottom row", "Card 6"),
+            ("tap the sixth card", "Card 6"),
         ] {
             let u = parse_utterance(said);
             assert_eq!(ordinal_pick(&u, &e).expect(said).label, want, "{said}");
         }
+        // There is no third row: nothing is picked in its place.
+        let u = parse_utterance("tap the first card in the third row");
+        assert!(ordinal_pick(&u, &e).is_none());
+    }
+
+    #[test]
+    fn a_corner_of_the_window_is_not_the_first_of_a_list() {
+        for t in [
+            "click the play button at the top right",
+            "press the gear in the bottom left corner",
+        ] {
+            assert!(parse_utterance(t).ordinal.is_none(), "{t}");
+        }
+        assert!(parse_utterance("open the top result").ordinal.is_some());
+        assert!(parse_utterance("open the bottom one").ordinal.is_some());
+    }
+
+    #[test]
+    fn like_before_a_polite_frame_is_a_filler() {
+        for t in [
+            "Okay, like can you click the first one?",
+            "like could you open the first result",
+        ] {
+            let u = parse_utterance(t);
+            assert_eq!(u.verbs.last(), Some(&Verb::Click), "{t} {u:?}");
+            assert!(u.click_like(), "{t}");
+        }
+        assert_eq!(
+            parse_utterance("like the first post").verbs.first(),
+            Some(&Verb::Bare)
+        );
+    }
+
+    #[test]
+    fn playing_the_nth_thing_chooses_it_from_the_list() {
+        for (t, n) in [
+            ("play the first video", 1),
+            ("Okay, now play the second one.", 2),
+            ("could you please watch the third video", 3),
+            ("listen to the second song", 2),
+            ("play me the first episode", 1),
+        ] {
+            let u = parse_utterance(t);
+            assert!(u.click_like(), "{t} {u:?}");
+            assert_eq!(u.ordinal.as_ref().and_then(|o| o.n), Some(n), "{t}");
+            assert_eq!(u.core_words, 0, "{t} {u:?}");
+        }
+        for t in [
+            "play the next song",
+            "play some music",
+            "play the last video",
+            "play the first minute of it",
+            "play the first move",
+            "pause the first video",
+        ] {
+            assert_ne!(parse_utterance(t).verbs.first(), Some(&Verb::Click), "{t}");
+        }
+        // Two acts stay two acts.
+        assert!(parse_utterance("search for cats and play the first video").compound);
+        assert!(parse_utterance("open YouTube and play the first video").compound);
     }
 
     #[test]

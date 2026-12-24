@@ -79,6 +79,200 @@ fn number(w: &str) -> Option<usize> {
         .or_else(|| w.parse().ok().filter(|n| (1..=20).contains(n)))
 }
 
+/// "Switch to dark", "go to Appearance and switch it back to light": the look of the computer that
+/// the last part of a request asks for (true is dark). The words say which only in the settings
+/// app, elsewhere a page or an app can have a dark look of its own.
+pub(super) fn asks_dark_or_light(text: &str) -> Option<bool> {
+    let all = words(text);
+    let from = all
+        .iter()
+        .rposition(|x| x == "and" || x == "then")
+        .map_or(0, |i| i + 1);
+    let part: Vec<&String> = all[from..]
+        .iter()
+        .filter(|w| !FILL.contains(&w.as_str()))
+        .collect();
+    let acts = part.first().is_some_and(|x| {
+        matches!(
+            x.as_str(),
+            "switch" | "change" | "turn" | "set" | "put" | "make" | "go" | "pick" | "choose"
+        )
+    });
+    let mut look = None;
+    for x in part.iter().skip(1) {
+        match x.as_str() {
+            "dark" | "light" if look.is_none() => look = Some(x.as_str() == "dark"),
+            "it" | "that" | "everything" | "screen" | "mac" | "computer" | "back" | "to"
+            | "over" | "into" | "mode" | "theme" | "appearance" | "one" | "again" | "the"
+            | "now" => {}
+            _ => return None,
+        }
+    }
+    look.filter(|_| acts)
+}
+
+/// What a request wants closed when it is no tab, window or app by its words: "I asked you to
+/// close the assistant which you opened right now" is the assistant.
+fn closes_a_panel(text: &str) -> Option<Vec<String>> {
+    let w = words(text);
+    let at = w
+        .iter()
+        .position(|x| matches!(x.as_str(), "close" | "dismiss"))?;
+    let name: Vec<String> = w[at + 1..]
+        .iter()
+        .skip_while(|x| matches!(x.as_str(), "the" | "this" | "that" | "my"))
+        .take_while(|x| {
+            !matches!(
+                x.as_str(),
+                "which"
+                    | "that"
+                    | "at"
+                    | "on"
+                    | "in"
+                    | "please"
+                    | "now"
+                    | "you"
+                    | "and"
+                    | "then"
+                    | "with"
+                    | "for"
+            )
+        })
+        .cloned()
+        .collect();
+    let other = name.iter().any(|x| {
+        matches!(
+            x.as_str(),
+            "tab" | "tabs" | "window" | "windows" | "app" | "it" | "all" | "everything" | "one"
+        )
+    });
+    ((1..=3).contains(&name.len()) && !other).then_some(name)
+}
+
+/// The button that closes a panel: "Close assistant", "Close the side panel".
+fn close_button(name: &[String], els: &[nf_screen::Element]) -> Option<String> {
+    let mut hits = els.iter().filter(|e| {
+        let l = words(&e.label);
+        e.enabled
+            && e.role == "Button"
+            && l.first().is_some_and(|x| x == "close" || x == "dismiss")
+            && l[1..]
+                .iter()
+                .filter(|x| !matches!(x.as_str(), "the" | "this"))
+                .eq(name.iter())
+    });
+    let one = hits.next()?;
+    hits.next().is_none().then(|| one.r#ref.clone())
+}
+
+/// The look a text is given with a key: "make it bold", "select all of it and underline it".
+struct Style {
+    /// All of the text is marked first.
+    all: bool,
+    /// The keys: b, i, u.
+    keys: Vec<&'static str>,
+}
+
+/// A request that is wholly about the look of a text. `None` when it says anything else.
+fn style(text: &str) -> Option<Style> {
+    const AROUND: &[&str] = &[
+        "make",
+        "turn",
+        "set",
+        "format",
+        "put",
+        "it",
+        "this",
+        "that",
+        "them",
+        "all",
+        "of",
+        "the",
+        "text",
+        "words",
+        "selection",
+        "selected",
+        "whole",
+        "thing",
+        "in",
+        "and",
+        "then",
+        "also",
+        "too",
+        "now",
+        "please",
+        "everything",
+        "as",
+        "to",
+        "both",
+    ];
+    let w: Vec<String> = core(text)
+        .into_iter()
+        .map(|w| w.trim_end_matches("'s").to_string())
+        .collect();
+    let mut keys: Vec<&'static str> = Vec::new();
+    let mut acts = false;
+    let mut all = false;
+    for (i, x) in w.iter().enumerate() {
+        let key = match x.as_str() {
+            "bold" | "bolden" => "b",
+            "italic" | "italics" | "italicize" | "italicise" => "i",
+            "underline" | "underlined" => "u",
+            "select" | "highlight" | "mark" => {
+                // "Select it and make it bold" marks what is there: all of it.
+                if i != 0 || w.len() < 3 {
+                    return None;
+                }
+                all = true;
+                continue;
+            }
+            x if AROUND.contains(&x) => {
+                acts |= matches!(x, "make" | "turn" | "set" | "format" | "put");
+                continue;
+            }
+            _ => return None,
+        };
+        acts |= i == 0
+            || matches!(
+                x.as_str(),
+                "italicize" | "italicise" | "bolden" | "underline"
+            );
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    // "Make all of it bold", "underline everything", "the whole thing".
+    all |= w
+        .iter()
+        .any(|x| matches!(x.as_str(), "all" | "whole" | "everything"));
+    (acts && !keys.is_empty() && w.len() > 1).then_some(Style { all, keys })
+}
+
+/// Whether the text in front can be given a look: the app has a Format menu, or its bar a button
+/// for it.
+fn takes_a_style(menus: &[Vec<String>], els: &[nf_screen::Element]) -> bool {
+    menus
+        .iter()
+        .any(|p| p.first().is_some_and(|t| t.eq_ignore_ascii_case("format")))
+        || style_button("b", els).is_some()
+}
+
+/// The button of a look in the bar of an editor: "bold", "Bold (\u{2318}B)".
+fn style_button<'a>(key: &str, els: &'a [nf_screen::Element]) -> Option<&'a nf_screen::Element> {
+    let name = match key {
+        "b" => "bold",
+        "i" => "italic",
+        _ => "underline",
+    };
+    els.iter().find(|e| {
+        matches!(
+            e.role.as_str(),
+            "Button" | "CheckBox" | "RadioButton" | "MenuButton"
+        ) && words(&e.label).first().is_some_and(|w| w == name)
+            && words(&e.label).len() <= 3
+    })
+}
+
 /// The dot of the window in front that was meant: "click on minimize", "the yellow dot at the
 /// top left", "press the green button of the window".
 fn window_dot(text: &str) -> Option<ToolCall> {
@@ -423,6 +617,67 @@ fn top_bar(text: &str) -> Option<TopBar> {
         .then_some(TopBar::Icon("clock"))
 }
 
+/// "Type hello world in the address bar", "... in the top search bar": the words for the bar of the
+/// browser itself, which a shortcut finds and a guess among the boxes does not.
+fn typed_at_the_top(text: &str) -> Option<String> {
+    let t = text.trim().trim_end_matches(['.', '!', '?']);
+    let low = t.to_lowercase();
+    let at = low.find("type ")?;
+    let lead = &low[..at];
+    if !lead.split_whitespace().all(|w| {
+        matches!(
+            w.trim_matches(','),
+            "please" | "can" | "could" | "you" | "okay" | "uh" | "um" | "now" | "so" | "and"
+        )
+    }) {
+        return None;
+    }
+    // "Type emperor penguin at the top": where, not what.
+    if let Some(cut) = [" up at the top", " at the top"]
+        .iter()
+        .find_map(|e| low.strip_suffix(e))
+        .filter(|rest| ![" bar", " field", " box"].iter().any(|b| rest.ends_with(b)))
+        .map(str::len)
+    {
+        let what = t.get(at + 5..cut)?.trim();
+        return (!what.is_empty()).then(|| what.to_string());
+    }
+    let (cut, bar) = [" in the ", " into the ", " in ", " on the "]
+        .iter()
+        .filter_map(|p| low.rfind(p).map(|i| (i, &low[i + p.len()..])))
+        .max_by_key(|(i, _)| *i)?;
+    let bar = bar.trim().trim_start_matches("the ");
+    let named = matches!(
+        bar,
+        "address bar"
+            | "url bar"
+            | "top search bar"
+            | "top bar"
+            | "address field"
+            | "smart search field"
+            | "search bar at the top"
+            | "bar at the top"
+            | "address bar at the top"
+    );
+    // Lengths stay the same for the words that matter, so the cut fits the text as it was said.
+    let what = t.get(at + 5..cut)?.trim();
+    (named && !what.is_empty()).then(|| what.to_string())
+}
+
+/// "Open a new term", "open a new tap": a new tab, as it is often heard.
+fn opens_a_misheard_tab(text: &str) -> bool {
+    let w = core(text);
+    let w: Vec<&str> = w.iter().map(String::as_str).filter(|x| *x != "a").collect();
+    matches!(
+        w.as_slice(),
+        [
+            "open" | "make" | "create" | "start",
+            "new",
+            "term" | "tap" | "tabs" | "tub" | "dab" | "tam" | "tag" | "tan"
+        ]
+    )
+}
+
 /// "Yeah, please close them", "close both of them": tabs that were named just before.
 fn names_no_tab(text: &str) -> bool {
     let w = core(text);
@@ -482,6 +737,133 @@ fn app_and_new_tab(text: &str) -> Option<String> {
     let name: Vec<&str> = name.iter().copied().filter(|x| *x != "browser").collect();
     (at <= 1 && !name.is_empty() && name.len() <= 3 && !name.contains(&"new"))
         .then(|| name.join(" "))
+}
+
+/// Rules that did all of a request: what was counted, answered or named was done, and nothing is
+/// left for a look at the screen to add.
+pub(super) fn is_whole(rule: &str) -> bool {
+    matches!(
+        rule,
+        "own.style"
+            | "own.tab_and_search"
+            | "own.account"
+            | "own.nth_in_dock"
+            | "own.bookmark"
+            | "own.answered"
+            | "own.dark_or_light"
+            | "own.close_button"
+            | "own.counted"
+            | "own.up_a_level"
+            | "own.new_tab_at"
+            | "own.beside"
+            | "own.page_turn"
+            | "own.buttons"
+            | "own.more_of_it"
+            | "own.named_here"
+    )
+}
+
+/// "Open another tab and search for lighthouses": what is searched for in the new tab.
+fn tab_and_search(text: &str) -> Option<String> {
+    let t = text.trim().trim_end_matches(['.', '!', '?']);
+    let low = t.to_lowercase();
+    let w = core(&low);
+    let opens = w
+        .first()
+        .is_some_and(|x| matches!(x.as_str(), "open" | "make" | "create" | "start"))
+        && w.iter().take(5).any(|x| x == "tab")
+        && w.iter()
+            .take(4)
+            .any(|x| matches!(x.as_str(), "new" | "another" | "tab"));
+    if !opens {
+        return None;
+    }
+    let after = low.find(" tab")? + 4;
+    let rest = low.get(after..)?;
+    let cut = [
+        " search for ",
+        " search up ",
+        " look up ",
+        " google for ",
+        " google ",
+        " search ",
+    ]
+    .iter()
+    .filter_map(|p| rest.find(p).map(|i| (i, i + p.len())))
+    .min_by_key(|(i, end)| (*i, std::cmp::Reverse(*end)))?;
+    // Only "and then" stands between the tab and the search.
+    let between = words(&rest[..cut.0]);
+    if !between.iter().all(|x| {
+        matches!(
+            x.as_str(),
+            "and" | "then" | "uh" | "um" | "also" | "just" | "please"
+        )
+    }) {
+        return None;
+    }
+    let what = t.get(after + cut.1..).unwrap_or("").trim();
+    let what = what
+        .strip_prefix("uh ")
+        .or_else(|| what.strip_prefix("um "))
+        .unwrap_or(what);
+    let more = words(what).windows(2).any(|p| {
+        p[0] == "and" && matches!(p[1].as_str(), "open" | "click" | "select" | "play" | "then")
+    });
+    (!what.is_empty() && !more).then(|| what.to_string())
+}
+
+/// "My profile", "my account": the button for the user's own account at the top right of a page,
+/// never the profile of somebody else.
+fn own_account(text: &str, els: &[nf_screen::Element]) -> Option<String> {
+    let w = words(text);
+    let mine = w.windows(2).any(|p| {
+        p[0] == "my" && matches!(p[1].as_str(), "profile" | "profiles" | "account" | "avatar")
+    });
+    let acts = w.iter().any(|x| {
+        matches!(
+            x.as_str(),
+            "click" | "open" | "select" | "press" | "tap" | "hit" | "show" | "go"
+        )
+    });
+    if !mine || !acts {
+        return None;
+    }
+    let area = els
+        .iter()
+        .find(|e| e.role == "WebArea")
+        .or_else(|| els.iter().find(|e| e.role == "Window"))?
+        .frame?;
+    let mut hits: Vec<&nf_screen::Element> = els
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.role.as_str(),
+                "Button" | "PopUpButton" | "MenuButton" | "Link" | "Image"
+            ) && e.enabled
+        })
+        .filter(|e| {
+            e.frame.is_some_and(|f| {
+                f.1 >= area.1 - 2
+                    && f.1 < area.1 + 130
+                    && f.0 + f.2 / 2 > area.0 + area.2 * 3 / 5
+                    && f.2 < 260
+            })
+        })
+        .filter(|e| {
+            let l = words(&e.label);
+            l.len() <= 6
+                && !e.label.contains('@')
+                && l.iter()
+                    .any(|x| matches!(x.as_str(), "account" | "profile" | "avatar" | "user" | "me"))
+        })
+        .collect();
+    hits.sort_by_key(|e| {
+        (
+            !matches!(e.role.as_str(), "PopUpButton" | "MenuButton"),
+            e.frame.map_or(0, |f| -f.0),
+        )
+    });
+    hits.first().map(|e| e.r#ref.clone())
 }
 
 /// "I had said two tabs", when fewer were closed.
@@ -561,6 +943,14 @@ fn inverse(c: &ToolCall, mac: bool) -> Option<Vec<ToolCall>> {
         "media_play_pause" => one("media_play_pause", json!({})),
         "media_next" => one("media_previous", json!({})),
         "ui_type" | "menu_select" => key(format!("{m}+z")),
+        "ui_key"
+            if s("chord").is_some_and(|c| {
+                c.split_once('+')
+                    .is_some_and(|(k, x)| k == m && matches!(x, "b" | "i" | "u"))
+            }) =>
+        {
+            key(format!("{m}+z"))
+        }
         "dock_remove" => one("dock_add", json!({ "app": s("app")? })),
         "dock_add" => one("dock_remove", json!({ "app": s("app")? })),
         _ => None,
@@ -664,6 +1054,87 @@ fn misheard_app(text: &str, running: &[String]) -> Option<ToolCall> {
     Some(ToolCall::new(tool, json!({ "app": app })))
 }
 
+/// "Even more", "a little lower", "again" right after the sound, the light or the size was changed:
+/// the same change once more, the way that is said.
+fn more_of_it(text: &str, last: &ToolCall) -> Option<ToolCall> {
+    let w: Vec<String> = words(text)
+        .into_iter()
+        .filter(|x| {
+            !matches!(
+                x.as_str(),
+                "uh" | "um"
+                    | "please"
+                    | "yeah"
+                    | "yes"
+                    | "okay"
+                    | "ok"
+                    | "could"
+                    | "can"
+                    | "you"
+                    | "and"
+                    | "no"
+                    | "a"
+                    | "make"
+                    | "it"
+                    | "turn"
+                    | "still"
+                    | "some"
+                    | "just"
+                    | "then"
+                    | "now"
+                    | "much"
+                    | "that"
+                    | "go"
+                    | "the"
+                    | "lot"
+                    | "bring"
+                    | "put"
+            )
+        })
+        .collect();
+    let light = last.name == "display_change_brightness";
+    let mut way = 0;
+    let mut little = false;
+    let mut said = false;
+    for x in &w {
+        match x.as_str() {
+            "more" | "again" | "further" | "another" => said = true,
+            "even" | "once" | "keep" | "going" | "time" | "one" => {}
+            "little" | "bit" | "slightly" | "tad" => little = true,
+            "lower" | "down" | "less" => way = -1,
+            "higher" | "up" => way = 1,
+            "louder" if !light => way = 1,
+            "quieter" | "softer" if !light => way = -1,
+            "brighter" if light => way = 1,
+            "dimmer" | "darker" if light => way = -1,
+            _ => return None,
+        }
+    }
+    if !said && way == 0 {
+        return None;
+    }
+    match last.name.as_str() {
+        "audio_change_volume" | "display_change_brightness" => {
+            let by = last.arguments.get("delta")?.as_i64()?;
+            let by = if way == 0 { by } else { by.abs() * way };
+            let by = if little && by.abs() > 5 { by / 2 } else { by };
+            let mut c = last.clone();
+            c.arguments["delta"] = json!(by);
+            Some(c)
+        }
+        // Larger and smaller on the page.
+        "ui_key" if way == 0 => {
+            let k = last.arguments.get("chord")?.as_str()?;
+            matches!(
+                k,
+                "cmd+=" | "cmd+-" | "cmd++" | "ctrl+=" | "ctrl+-" | "ctrl++"
+            )
+            .then(|| last.clone())
+        }
+        _ => None,
+    }
+}
+
 /// One or two sounds that ask for nothing.
 fn is_noise(text: &str) -> bool {
     let w = words(text);
@@ -689,6 +1160,35 @@ fn is_noise(text: &str) -> bool {
                     | "aha"
             )
         })
+}
+
+/// "Hold on.", "wait a second", "just a moment": nothing is to be done yet.
+fn asks_for_a_moment(text: &str) -> bool {
+    let w = words(text);
+    let mut rest: Vec<&str> = w
+        .iter()
+        .map(String::as_str)
+        .filter(|x| {
+            !matches!(
+                *x,
+                "uh" | "um" | "okay" | "ok" | "oh" | "no" | "please" | "just" | "for"
+            )
+        })
+        .collect();
+    let mut held = false;
+    // "Hang on, hang on."
+    while let ["hold" | "hang", "on", after @ ..]
+    | ["wait", after @ ..]
+    | ["give", "me", after @ ..] = rest.as_slice()
+    {
+        held |= rest[0] != "give";
+        rest = after.to_vec();
+    }
+    match rest.as_slice() {
+        [] => held,
+        ["a" | "one", "second" | "sec" | "moment" | "minute"] => true,
+        _ => false,
+    }
 }
 
 /// "Scroll down until I say stop", "keep scrolling": the direction, down unless up was said.
@@ -725,6 +1225,37 @@ impl Agent {
         g.drain(..extra);
     }
 
+    /// Whether numbers are said outside a browser: the one place where a row of buttons is spelled.
+    fn names_digits(&self, text: &str) -> bool {
+        let n = text
+            .split(|c: char| c.is_whitespace() || c == '-')
+            .filter(|w| {
+                let w = w
+                    .trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase();
+                number(&w).is_some()
+                    || w.starts_with(|c: char| c.is_ascii_digit())
+                    || w.ends_with("teen")
+                    || w.ends_with("ty")
+            })
+            .count();
+        n >= 1 && words(text).len() <= 20 && !nf_chains::observe::is_browser(&self.px.front().0)
+    }
+
+    /// Whether something was done this short a while ago.
+    pub(super) fn did_lately(&self, within: Duration) -> bool {
+        let g = self.own.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.last().is_some_and(|d| d.at.elapsed() < within)
+    }
+
+    /// The last thing that was done, when it was done lately.
+    pub(super) fn last_own_act(&self) -> Option<ToolCall> {
+        let g = self.own.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.last()
+            .filter(|d| d.at.elapsed() < TTL)
+            .and_then(|d| d.calls.last().cloned())
+    }
+
     /// What the words mean without a model, or `None` to go on as before.
     pub(super) async fn plain_sense(
         &self,
@@ -736,9 +1267,12 @@ impl Agent {
             return None;
         }
         let mac = self.platform == Platform::MacOs;
-        if is_noise(text) && !self.sal_pending() {
+        if is_noise(text) && !self.sal_pending() || asks_for_a_moment(text) {
             rep.rules.push("noise".into());
             return Some(Sense::Noise);
+        }
+        if let Some(c) = self.answers_which(text, cancel, rep).await {
+            return Some(Sense::Calls(c));
         }
         if let Some(c) = window_dot(text) {
             rep.rules.push("own.window_dot".into());
@@ -757,6 +1291,27 @@ impl Agent {
         if let Some(c) = last.as_deref().and_then(|l| count_put_right(text, l)) {
             rep.rules.push("own.count".into());
             return Some(Sense::Calls(c));
+        }
+        if let Some(c) = last
+            .as_deref()
+            .and_then(|l| l.last())
+            .filter(|_| self.did_lately(Duration::from_secs(90)))
+            .and_then(|l| more_of_it(text, l))
+        {
+            rep.rules.push("own.more_of_it".into());
+            return Some(Sense::Calls(vec![c]));
+        }
+        // "Seven plus eight equals" with a calculator in front. Read only when digits are named.
+        if self.names_digits(text) {
+            let els = self.fresh_screen(cancel, rep).await;
+            if let Some(v) = nf_screen::keypad::spelled(finish::asking_part(text), &els) {
+                rep.rules.push("own.buttons".into());
+                return Some(Sense::Calls(
+                    v.into_iter()
+                        .map(|r| ToolCall::new("ui_click", json!({ "ref": r })))
+                        .collect(),
+                ));
+            }
         }
         if let Some((n, end)) = tabs_to_close(text) {
             rep.rules.push("own.tabs".into());
@@ -786,6 +1341,31 @@ impl Agent {
                 rep.rules.push("own.undo_partly".into());
             }
             return Some(Sense::Calls(calls));
+        }
+        if let Some(what) = tab_and_search(finish::asking_part(text)) {
+            let front = self.refresh_front(cancel).await.unwrap_or_default();
+            let url = nf_screen::site_search_url("google", &what);
+            if let (true, Some(url)) = (nf_chains::observe::is_browser(&front), url) {
+                rep.rules.push("own.tab_and_search".into());
+                return Some(Sense::Calls(vec![ToolCall::new(
+                    "browser_tab_new",
+                    json!({ "browser": front, "url": url }),
+                )]));
+            }
+        }
+        if words(text).iter().any(|w| w == "my") {
+            let front = self.refresh_front(cancel).await.unwrap_or_default();
+            if nf_chains::observe::is_browser(&front) {
+                let els = self.fresh_screen(cancel, rep).await;
+                if let Some(r) = own_account(finish::asking_part(text), &els) {
+                    rep.rules.push("own.account".into());
+                    self.note_page(&els, &r);
+                    return Some(Sense::Calls(vec![ToolCall::new(
+                        "ui_click",
+                        json!({ "ref": r }),
+                    )]));
+                }
+            }
         }
         if let Some(name) = app_and_new_tab(text) {
             let apps = self.fast.resolver().apps().clone();
@@ -832,6 +1412,103 @@ impl Agent {
                 }
             }
         }
+        if let Some(what) = typed_at_the_top(text) {
+            let front = self.refresh_front(cancel).await.unwrap_or_default();
+            if nf_chains::observe::is_browser(&front) {
+                rep.rules.push("own.address_bar".into());
+                let key = if mac { "cmd+l" } else { "ctrl+l" };
+                return Some(Sense::Calls(vec![
+                    ToolCall::new("ui_key", json!({ "chord": key })),
+                    ToolCall::new("ui_type", json!({ "text": what })),
+                ]));
+            }
+        }
+        if let Some(s) = self
+            .returns_from_a_press(finish::asking_part(text), cancel, rep)
+            .await
+        {
+            return Some(s);
+        }
+        if let Some(s) = self
+            .turns_the_page(finish::asking_part(text), cancel, rep)
+            .await
+        {
+            return Some(s);
+        }
+        if let Some(s) = self
+            .nth_in_place(finish::asking_part(text), cancel, rep)
+            .await
+        {
+            return Some(s);
+        }
+        if let Some(s) = self
+            .counted_in_place(finish::asking_part(text), cancel, rep)
+            .await
+        {
+            return Some(s);
+        }
+        if let Some(name) = closes_a_panel(finish::asking_part(text)) {
+            let els = self.fresh_screen(cancel, rep).await;
+            if let Some(r) = close_button(&name, &els) {
+                rep.rules.push("own.close_button".into());
+                return Some(Sense::Calls(vec![ToolCall::new(
+                    "ui_click",
+                    json!({ "ref": r }),
+                )]));
+            }
+        }
+        if let Some(dark) = asks_dark_or_light(finish::asking_part(text))
+            .filter(|_| !words(text).iter().any(|w| w == "and" || w == "then"))
+        {
+            let front = self.refresh_front(cancel).await.unwrap_or_default();
+            if finish::is_settings(&front) {
+                rep.rules.push("own.dark_or_light".into());
+                return Some(Sense::Calls(vec![ToolCall::new(
+                    "display_set_dark_mode",
+                    json!({ "enabled": dark }),
+                )]));
+            }
+        }
+        if let Some(st) = style(finish::asking_part(text)) {
+            let menus = self.app_menus(cancel).await;
+            let els = if menus.is_empty() || !st.all {
+                self.fresh_screen(cancel, rep).await
+            } else {
+                Vec::new()
+            };
+            if takes_a_style(&menus, &els) {
+                rep.rules.push("own.style".into());
+                let m = if mac { "cmd" } else { "ctrl" };
+                let on = |k: &str| {
+                    !st.all
+                        && style_button(k, &els)
+                            .is_some_and(|e| e.selected || e.checked || e.value == "1")
+                };
+                // The key takes a look away that is there already.
+                let keys: Vec<&str> = st.keys.iter().copied().filter(|k| !on(k)).collect();
+                if keys.is_empty() {
+                    return Some(Sense::Say("It looks like that already.".into()));
+                }
+                return Some(Sense::Calls(
+                    st.all
+                        .then_some("a")
+                        .into_iter()
+                        .chain(keys)
+                        .map(|k| ToolCall::new("ui_key", json!({ "chord": format!("{m}+{k}") })))
+                        .collect(),
+                ));
+            }
+        }
+        if opens_a_misheard_tab(text) {
+            let front = self.refresh_front(cancel).await.unwrap_or_default();
+            if nf_chains::observe::is_browser(&front) {
+                rep.rules.push("own.new_tab".into());
+                return Some(Sense::Calls(vec![ToolCall::new(
+                    "browser_tab_new",
+                    json!({}),
+                )]));
+            }
+        }
         if let Some(b) = top_bar(text).filter(|_| mac) {
             // Something of the page or window with that name comes first.
             let word = match b {
@@ -841,12 +1518,14 @@ impl Agent {
                 TopBar::Icon(n) => Some(n),
             };
             let top = core(text).iter().any(|x| x == "top" || x == "corner");
-            let shown = !top
-                && word.is_some_and(|n| {
-                    self.known_elements()
-                        .iter()
-                        .any(|e| e.is_actionable() && e.label.to_lowercase().contains(n))
-                });
+            let shown = match word.filter(|_| !top) {
+                Some(n) => self
+                    .fresh_screen(cancel, rep)
+                    .await
+                    .iter()
+                    .any(|e| e.is_actionable() && e.label.to_lowercase().contains(n)),
+                None => false,
+            };
             if !shown {
                 rep.rules.push("own.top_bar".into());
                 return Some(Sense::Calls(vec![match b {
@@ -884,7 +1563,7 @@ impl Agent {
                 let plain = self.fast.bare_app_open(text).is_some()
                     || self.fast.bare_app_switch(text).is_some();
                 let shown = tab
-                    && self.known_elements().iter().any(|e| {
+                    && self.fresh_screen(cancel, rep).await.iter().any(|e| {
                         matches!(e.role.as_str(), "Tab" | "RadioButton" | "TabItem")
                             && e.label.trim().eq_ignore_ascii_case(&name)
                     });
@@ -897,15 +1576,16 @@ impl Agent {
                 }
             }
         }
-        let said = core(text);
-        let on_screen = said.last().is_some_and(|w| {
-            self.known_elements()
-                .iter()
-                .any(|e| words(&e.label).iter().any(|x| x == w))
-        });
-        if let Some(c) = misheard_app(text, &running).filter(|_| !on_screen) {
-            rep.rules.push("own.app_misheard".into());
-            return Some(Sense::Calls(vec![c]));
+        if let Some(c) = misheard_app(text, &running) {
+            let said = core(text);
+            let els = self.fresh_screen(cancel, rep).await;
+            let on_screen = said
+                .last()
+                .is_some_and(|w| els.iter().any(|e| words(&e.label).iter().any(|x| x == w)));
+            if !on_screen {
+                rep.rules.push("own.app_misheard".into());
+                return Some(Sense::Calls(vec![c]));
+            }
         }
         None
     }
@@ -952,6 +1632,205 @@ mod tests {
         c.iter()
             .map(|c| format!("{} {}", c.name, c.arguments))
             .collect()
+    }
+
+    #[test]
+    fn the_bar_at_the_top_is_the_browsers_own() {
+        assert_eq!(
+            typed_at_the_top("please type emperor penguin at the top").as_deref(),
+            Some("emperor penguin")
+        );
+        assert_eq!(
+            typed_at_the_top("please type Hello world in the top search bar.").as_deref(),
+            Some("Hello world")
+        );
+        assert_eq!(
+            typed_at_the_top("Type emperor penguin in the address bar.").as_deref(),
+            Some("emperor penguin")
+        );
+        assert_eq!(typed_at_the_top("type cats in the search bar"), None);
+        assert_eq!(
+            typed_at_the_top("type I live in the address bar district"),
+            None
+        );
+    }
+
+    #[test]
+    fn more_is_more_of_the_last_change() {
+        let vol = |d: i64| ToolCall::new("audio_change_volume", json!({ "delta": d }));
+        for (t, was, now) in [
+            ("Uh even more", -20, -20),
+            ("more", 10, 10),
+            ("a little more please", -20, -10),
+            ("even lower", 20, -20),
+            ("louder", -10, 10),
+            ("once again", 15, 15),
+            ("turn it down a bit more", 20, -10),
+        ] {
+            let c = more_of_it(t, &vol(was)).expect(t);
+            assert_eq!(c.arguments, json!({ "delta": now }), "{t}");
+        }
+        for t in [
+            "click on more",
+            "show more",
+            "brighter",
+            "even",
+            "more videos",
+            "okay",
+        ] {
+            assert!(more_of_it(t, &vol(-20)).is_none(), "{t}");
+        }
+        let press = ToolCall::new("ui_click", json!({ "ref": "e1" }));
+        assert!(more_of_it("more", &press).is_none());
+        let zoom = ToolCall::new("ui_key", json!({ "chord": "cmd+=" }));
+        assert!(more_of_it("even more", &zoom).is_some());
+    }
+
+    #[test]
+    fn a_moment_is_not_a_command() {
+        for t in [
+            "Hold on.",
+            "Uh, wait a second.",
+            "just a moment please",
+            "Hang on, hang on",
+            "Give me one sec",
+        ] {
+            assert!(asks_for_a_moment(t), "{t}");
+        }
+        for t in [
+            "Hold on to that tab and open Mail",
+            "wait for the page and scroll",
+            "give me the time",
+            "okay",
+        ] {
+            assert!(!asks_for_a_moment(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn dark_and_light_are_the_look_of_the_computer() {
+        for (t, dark) in [
+            ("go to Appearance and switch to dark", true),
+            ("switch it back to light", false),
+            ("Uh okay, switch it back to light mode please.", false),
+            ("change it to the dark one", true),
+            ("make it dark", true),
+        ] {
+            assert_eq!(asks_dark_or_light(t), Some(dark), "{t}");
+        }
+        for t in [
+            "turn on the light",
+            "turn the light off",
+            "switch to the dark blue one",
+            "is it dark now",
+            "make the text dark",
+            "go to Appearance",
+            "switch from dark to light and close it",
+        ] {
+            assert_eq!(asks_dark_or_light(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_panel_is_closed_by_its_own_button() {
+        let bar = nf_screen::parse_tree(
+            "e1 Button \"Assistant\" @1330,70,90,30\ne2 Button \"Close assistant\" @1395,120,28,28\n\
+             e3 Button \"Close\" @300,30,20,20",
+        );
+        for t in [
+            "I asked you to close the assistant which you opened right now.",
+            "just close the assistant at the top right",
+            "Close the assistant.",
+        ] {
+            let name = closes_a_panel(t).expect(t);
+            assert_eq!(close_button(&name, &bar), Some("e2".into()), "{t}");
+        }
+        assert_eq!(closes_a_panel("close this tab"), None);
+        assert_eq!(closes_a_panel("close it"), None);
+        let name = closes_a_panel("close Safari").expect("a name");
+        assert_eq!(close_button(&name, &bar), None);
+    }
+
+    #[test]
+    fn a_new_tab_and_a_search_in_it() {
+        for (t, want) in [
+            ("Uh open another tab and search for chat GPT.", "chat GPT"),
+            (
+                "open a new tab and search noise cancelling headphones",
+                "noise cancelling headphones",
+            ),
+            (
+                "Could you please open a new tab and then look up Coorg",
+                "Coorg",
+            ),
+        ] {
+            assert_eq!(tab_and_search(t).as_deref(), Some(want), "{t}");
+        }
+        for t in [
+            "open a new tab",
+            "open the tab with the search results",
+            "open a new tab and search for lamps and open the second result",
+            "search for tabs",
+        ] {
+            assert_eq!(tab_and_search(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn my_profile_is_the_users_own() {
+        let els = nf_screen::parse_tree(
+            "e1 WebArea \"GitHub\" @0,130,1440,770\n e53 PopUpButton \"Open user navigation menu\" @1390,170,32,32\n\
+             e60 Button \"Search or jump to\" @900,170,300,32\n e131 Link \"@karanb192 profile\" @400,420,24,24",
+        );
+        for t in [
+            "could you click my profiles?",
+            "click on my profile at the top right",
+        ] {
+            assert_eq!(own_account(t, &els), Some("e53".into()), "{t}");
+        }
+        assert_eq!(own_account("click on karanb's profile", &els), None);
+    }
+
+    #[test]
+    fn the_look_of_a_text_is_a_key() {
+        let is = |t: &str| style(t).map(|s| (s.all, s.keys.concat()));
+        for (t, all, k) in [
+            ("select all of it and make it bold", true, "b"),
+            (
+                "Uh, select everything and make it bold and italic.",
+                true,
+                "bi",
+            ),
+            ("make it bold", false, "b"),
+            ("Could you please underline it?", false, "u"),
+            ("make the whole thing italic", true, "i"),
+            ("Bold it.", false, "b"),
+            ("make all of the text underlined please", true, "u"),
+        ] {
+            assert_eq!(is(t), Some((all, k.to_string())), "{t}");
+        }
+        for t in [
+            "that was a bold move",
+            "bold",
+            "make the title bold",
+            "select all of it",
+            "select the bold button",
+            "make it bigger",
+            "write it in bold and send it",
+            "it is bold",
+        ] {
+            assert_eq!(is(t), None, "{t}");
+        }
+        let bar = nf_screen::parse_tree(
+            "e1 CheckBox \"bold\" =\"0\" @1,1,20,20\ne2 Button \"Bold statement made by Ana Roy\" @1,50,20,20",
+        );
+        assert!(takes_a_style(&[], &bar[..1]));
+        assert!(!takes_a_style(&[], &bar[1..]));
+        assert!(!takes_a_style(
+            &[vec!["View".into(), "Zoom In".into()]],
+            &[]
+        ));
+        assert!(takes_a_style(&[vec!["Format".into(), "Font".into()]], &[]));
     }
 
     #[test]

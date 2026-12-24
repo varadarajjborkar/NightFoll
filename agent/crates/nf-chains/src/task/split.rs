@@ -30,7 +30,7 @@ const TEXT_VERBS: &[&str] = &[
 ];
 
 /// Words that may come before the verb of a step.
-const LEAD: &[&str] = &[
+pub(super) const LEAD: &[&str] = &[
     "could",
     "you",
     "please",
@@ -57,13 +57,6 @@ const LEAD: &[&str] = &[
     "to",
     "need",
     "wanna",
-    "like",
-    "mean",
-    "sorry",
-    "yeah",
-    "alright",
-    "anyway",
-    "anyways",
     "next",
     "after",
     "that",
@@ -76,6 +69,15 @@ const LEAD: &[&str] = &[
     "finally",
     "lastly",
 ];
+
+/// Such words that only stand before the first step.
+const LEAD_FIRST: &[&str] = &[
+    "like", "mean", "sorry", "yeah", "alright", "anyway", "anyways",
+];
+
+fn leads(w: &str) -> bool {
+    LEAD.contains(&w) || LEAD_FIRST.contains(&w)
+}
 
 fn clean(w: &str) -> String {
     w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '&'))
@@ -103,11 +105,11 @@ fn lead_verb(piece: &str) -> Option<String> {
             continue;
         }
         if COMMAND_VERBS.contains(&w)
-            && !(LEAD.contains(&w) && i + 1 < ws.len() && is_lead_chain(&ws[i + 1..]))
+            && !(leads(w) && i + 1 < ws.len() && is_lead_chain(&ws[i + 1..]))
         {
             return Some(w.to_string());
         }
-        if LEAD.contains(&w) {
+        if leads(w) {
             i += 1;
             continue;
         }
@@ -129,8 +131,7 @@ fn starts_with_go_ahead(ws: &[String]) -> bool {
 
 /// Whether every word is a lead word (so a verb-like lead word before them is only a lead).
 fn is_lead_chain(ws: &[String]) -> bool {
-    ws.iter()
-        .all(|w| w.is_empty() || LEAD.contains(&w.as_str()))
+    ws.iter().all(|w| w.is_empty() || leads(w.as_str()))
 }
 
 /// How many words a piece has once the lead words are gone.
@@ -145,7 +146,7 @@ fn body_words(piece: &str) -> usize {
         let w = ws[i].as_str();
         if starts_with_go_ahead(&ws[i..]) {
             i += 2;
-        } else if LEAD.contains(&w) && !COMMAND_VERBS.contains(&w) {
+        } else if leads(w) && !COMMAND_VERBS.contains(&w) {
             i += 1;
         } else {
             break;
@@ -281,7 +282,11 @@ pub fn click_list(text: &str) -> Option<Vec<String>> {
     let names = items
         .iter()
         .all(|it| (1..=4).contains(&it.len()) && !COMMAND_VERBS.contains(&clean(it[0]).as_str()));
-    (names && (items.len() >= 3 || (items.len() == 2 && ordered))).then(|| {
+    // "Click Asha Pillai and then Neel Rao": two names are as clear as three.
+    let named = items
+        .iter()
+        .all(|it| it.iter().all(|w| w.starts_with(char::is_uppercase)));
+    (names && (items.len() >= 3 || (items.len() == 2 && (ordered || named)))).then(|| {
         items
             .iter()
             .map(|it| format!("click on {}", it.join(" ")))
@@ -657,6 +662,19 @@ mod tests {
 
     fn split(t: &str) -> Option<Vec<String>> {
         split_steps(t, &["Pages and Numbers".to_string()])
+    }
+
+    #[test]
+    fn two_names_to_click_are_two_clicks() {
+        assert_eq!(
+            click_list("Click Asha Pillai and then Neel Rao."),
+            Some(vec![
+                "click on Asha Pillai".to_string(),
+                "click on Neel Rao".to_string()
+            ])
+        );
+        assert_eq!(click_list("click the box and then type hello"), None);
+        assert_eq!(click_list("Click the gear and then the first one"), None);
     }
 
     #[test]

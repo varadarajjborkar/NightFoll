@@ -121,10 +121,80 @@ pub(crate) fn trailing_app(text: &str, apps: &AppIndex) -> Option<String> {
     None
 }
 
+/// How long the name that was missing may take.
+const UNFINISHED_FOR: Duration = Duration::from_secs(45);
+
 impl Agent {
+    /// The request in hand as it was said.
+    pub(super) fn whole_request(&self) -> String {
+        self.said_whole
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// Run one request end to end. A request that holds several clear steps runs them one after
     /// the other, each on fresh state, and stops at the first that did not go through.
     pub async fn handle(&self, tr: Transcript) -> RequestReport {
+        let tr = match super::asked::put_right(&tr.text).filter(|_| self.finish_requests) {
+            Some(text) => {
+                self.sal.forget_named();
+                Transcript {
+                    text,
+                    words: Vec::new(),
+                    ..tr
+                }
+            }
+            None => tr,
+        };
+        *self.said_whole.lock().unwrap_or_else(|e| e.into_inner()) = tr.text.clone();
+        let mut tr = tr;
+        if self.finish_requests && self.platform != Platform::Android {
+            // "Search for um", "Mike Dyson": the name that was missing.
+            let mut g = self.unfinished.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, verb)) = *g {
+                if at.elapsed() > UNFINISHED_FOR {
+                    *g = None;
+                } else if let Some(name) = super::asked::the_missing_name(&tr.text) {
+                    *g = None;
+                    tr.text = format!("{verb} {name}");
+                    tr.words.clear();
+                } else if !is_disfluency_only(&tr.text) {
+                    *g = None;
+                }
+            }
+            drop(g);
+            if let Some(t) = super::asked::without_false_start(&tr.text) {
+                tr.text = t;
+                tr.words.clear();
+            }
+        }
+        if let Some(q) = super::asked::left_unfinished(&tr.text).filter(|_| self.finish_requests) {
+            let verb = match q {
+                "Open what?" => "open",
+                "Click what?" => "click on",
+                "Select what?" => "select",
+                _ => "search for",
+            };
+            *self.unfinished.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((Instant::now(), verb));
+            let mut rep = RequestReport::new(Trace::new().id().to_string(), tr.text.clone());
+            rep.rules.push("unfinished".into());
+            rep.route = Route::Reply;
+            rep.message = q.into();
+            rep.reply = Some(q.into());
+            return rep;
+        }
+        // Before anything shortens "I didn't ask you to click that" to "click that".
+        if self.finish_requests && super::asked::disowns_the_act(&tr.text) {
+            let mut rep = RequestReport::new(Trace::new().id().to_string(), tr.text.clone());
+            rep.rules.push("not_wanted".into());
+            self.sal.forget_named();
+            rep.route = Route::Reply;
+            rep.message = "Sorry about that.".into();
+            rep.reply = Some(rep.message.clone());
+            return rep;
+        }
         // "send this, no wait, don't send, first switch to chat": what was taken back never runs,
         // on any route, chain or not. Only the clauses after the last retraction go on.
         let mut cancel_rule = None;
@@ -143,6 +213,20 @@ impl Agent {
                 return rep;
             }
         };
+        // Everything after this reads verbs and names: roundabout wording is made plain once, here,
+        // before a request is taken for a complaint or cut into steps.
+        let mut tr = tr;
+        let heard = tr.text.clone();
+        // What was heard may stand on the screen, in a caption or a terminal: it is no target there,
+        // in the words it was said in as little as in the plain ones.
+        self.heard.add(&heard);
+        let plain_rules = self.said_plainly(&mut tr).await;
+        // "Why don't you open TextEdit, no wait, open Messages?": what is taken back shows only now.
+        if !plain_rules.is_empty() {
+            if let nf_chains::cancel::Resolved::Run(text) = nf_chains::cancel::resolve(&tr.text) {
+                tr.text = text;
+            }
+        }
         // A complaint or a question about the agent is never a command, on any route.
         if nf_chains::gate::is_complaint(&tr.text) && !self.answers(&tr.text) {
             let mut rep = RequestReport::new(Trace::new().id().to_string(), tr.text.clone());
@@ -165,6 +249,10 @@ impl Agent {
         }
         self.look_at_host(&tr.text).await;
         let mut rep = self.handle_text(tr).await;
+        if !plain_rules.is_empty() {
+            rep.rules.splice(0..0, plain_rules);
+            rep.transcript = heard;
+        }
         if let Some(r) = cancel_rule {
             rep.rules.insert(0, r);
         }
@@ -345,6 +433,10 @@ impl Agent {
         rep: &mut RequestReport,
         started: Instant,
     ) {
+        // "Right click on Calculator": its icon where it is in view, not the program.
+        if self.has_how() {
+            return;
+        }
         let apps = self.fast.resolver().apps().clone();
         let Some(spoken) = trailing_app(&tr.text, &apps) else {
             return;

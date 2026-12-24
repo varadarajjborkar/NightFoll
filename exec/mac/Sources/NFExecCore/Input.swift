@@ -72,6 +72,19 @@ enum Keyboard {
         InputSystem.withSession { s in Gesture.key(s, code: c.keyCode, flags: c.flags, holdMs: holdMs) }
     }
 
+    /// The two events that type a piece of text. A new event takes over whatever modifiers the
+    /// system thinks are held, and text with cmd on it is a shortcut: here none is.
+    static func textEvents(_ chars: [UniChar], source: CGEventSource?) -> [CGEvent] {
+        [true, false].compactMap { down in
+            let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+            chars.withUnsafeBufferPointer { p in
+                e?.keyboardSetUnicodeString(stringLength: p.count, unicodeString: p.baseAddress)
+            }
+            e?.flags = []
+            return e
+        }
+    }
+
     /// Types arbitrary Unicode text, layout independent, in small chunks.
     static func type(_ text: String) throws {
         try requirePostAccess()
@@ -79,14 +92,7 @@ enum Keyboard {
         var buffer: [UniChar] = []
         func flush() {
             guard !buffer.isEmpty else { return }
-            let d = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true)
-            let u = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false)
-            buffer.withUnsafeBufferPointer { p in
-                d?.keyboardSetUnicodeString(stringLength: p.count, unicodeString: p.baseAddress)
-                u?.keyboardSetUnicodeString(stringLength: p.count, unicodeString: p.baseAddress)
-            }
-            d?.post(tap: .cghidEventTap)
-            u?.post(tap: .cghidEventTap)
+            for e in textEvents(buffer, source: src) { e.post(tap: .cghidEventTap) }
             buffer.removeAll()
             usleep(4_000)
         }

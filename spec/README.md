@@ -1,6 +1,6 @@
 # Tool spec
 
-`tools.json` is the contract between the planner, the agent core and both executors (macOS Swift, Windows Rust). Each consumer embeds it at build time and a test fails when a copy drifts. Older versions stay in `versions/` for readers that pin one (the running training uses 0.2.0: `versions/tools.0.2.0.json`).
+`tools.json` is the contract between the planner, the agent core and both executors (macOS Swift, Windows Rust). Each consumer embeds it at build time and a test fails when a copy drifts. Older versions stay in `versions/` for readers that pin one (0.2.0 and 0.3.1 are in the branch `archive/experiments-20261223`).
 
 Tests: `python3 -m unittest discover -s spec/tests -v` (needs `jsonschema`).
 
@@ -43,7 +43,7 @@ Compatible patch over 0.3.0 (`versions/tools.0.3.0.json`): only the `ui_key` ris
 
 ## 0.3.0 (52 tools)
 
-Additive over 0.2.0: every 0.2.0 call is still valid and behaves the same (a test checks the schema delta against `versions/tools.0.2.0.json` and replays every call of the command suite).
+Additive over 0.2.0: every 0.2.0 call is still valid and behaves the same (a test replays every call of the command suite).
 
 | Change | Detail |
 |---|---|

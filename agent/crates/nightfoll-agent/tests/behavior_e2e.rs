@@ -698,3 +698,16 @@ async fn a_planned_action_is_vetoed_when_nothing_was_asked() {
         }
     }
 }
+
+#[tokio::test]
+async fn an_act_that_was_not_wanted_is_not_done_again() {
+    let model = MockOpenAi::start().await;
+    model.set_fallback(|_| MockReply::ToolCalls(vec![("ui_click".into(), json!({"ref": "e7"}))]));
+    let m = MockExecutor::from_state(state("WhatsApp", CHATS));
+    let mut a = agent_with(m.clone(), Some(&model)).await;
+    a.set_finish_requests(true);
+    say(&a, "click on the search field").await;
+    let n = acts(&m).len();
+    let r = say(&a, "Hey, no, I didn't ask you to click that.").await;
+    assert_eq!(acts(&m).len(), n, "{}", r.render());
+}

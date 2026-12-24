@@ -444,6 +444,19 @@ impl Agent {
         });
         info(rep).decision = "social".into();
         self.note_recent(&w.app);
+        // The button may be called something else once it was pressed: it still stands there.
+        if s == (Social::Like { unlike: true }) && nf_attention::like_in_view(&w).is_none() {
+            if let Some(r) = self.liked_spot(&w.elements) {
+                let call = ToolCall::new("ui_click", json!({ "ref": r }));
+                if !matches!(
+                    self.skill_call(call, tr, trace, cancel, rep, started).await,
+                    Moved::Stop
+                ) {
+                    rep.message = "Pressed the like button again to take the like back.".into();
+                }
+                return true;
+            }
+        }
         let plan = plan_social(s, &w);
         if let Some(msg) = plan.done {
             info(rep).decision = "done".into();

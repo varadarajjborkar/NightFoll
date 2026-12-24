@@ -82,6 +82,14 @@ impl SalState {
     }
 
     /// Labels the last three turns named or acted on.
+    /// Let go of what was named and pressed so far: the user said that it was wrong.
+    pub(super) fn forget_named(&self) {
+        let mut g = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        for t in g.iter_mut() {
+            t.entity = None;
+        }
+    }
+
     pub(super) fn named(&self) -> Vec<String> {
         let g = self.turns.lock().unwrap_or_else(|e| e.into_inner());
         g.iter()
@@ -140,6 +148,15 @@ impl Agent {
         if self.opens_app_in_front(&tr.text, cancel).await {
             return SalOut::Pass;
         }
+        // "Go back to the page", "take me back": the way back, whatever is called "Page" here.
+        if goes_back(&tr.text) {
+            return SalOut::Pass;
+        }
+        // "Open Calendar" with the Applications folder in front: a press on the icon there only
+        // selects it.
+        if self.fast.bare_app_open(&tr.text).is_some() && self.files_in_front(cancel).await {
+            return SalOut::Pass;
+        }
         // "Select all of it and make it bold": two acts, and the Bold button is only the second.
         let low = tr.text.to_lowercase();
         if [
@@ -172,7 +189,7 @@ impl Agent {
         }
         // "open the chat called me in WhatsApp" with another app in front: the target is in that
         // app, not in the window in front. The deferred path brings the app up first.
-        if self.names_other_app(&tr.text) {
+        if !self.has_how() && self.names_other_app(&tr.text) {
             return SalOut::Pass;
         }
         // A like of the post in front is the like skill's: it reads the button's state first, so a
@@ -206,7 +223,9 @@ impl Agent {
         }
         // A sentence with no verb is a name only when it is short ("Me Jet"); a long one is talk.
         let bare_long = matches!(u.verbs.first(), Some(nf_digest::Verb::Bare))
-            && tr.text.split_whitespace().count() > 7;
+            && tr.text.split_whitespace().count() > 7
+            // "Alright, could you please select the third one?" opens with a word and still asks.
+            && !evidence::clearly_asks(&tr.text);
         if matches!(u.verbs.first(), Some(nf_digest::Verb::Bare)) && u.words.len() > 4 {
             return SalOut::Pass;
         }
@@ -215,7 +234,23 @@ impl Agent {
         if fast.is_none() && strict && !matches!(u.verbs.first(), Some(nf_digest::Verb::Click)) {
             return SalOut::Pass;
         }
-        let Some(mut els) = self.px_elements_req(cancel, rep, self.gate_reuse()).await else {
+        let mut read = self.px_elements_req(cancel, rep, self.gate_reuse()).await;
+        // "Open the first result" while the page is still coming: a moment later it is there.
+        if u.ordinal.is_some()
+            && !bare_long
+            && nf_screen::content_kind(&tr.text).is_some()
+            && nf_chains::observe::is_browser(&self.px.front().0)
+        {
+            for _ in 0..3 {
+                if read.as_deref().is_some_and(page_is_there) || cancel.is_cancelled() {
+                    break;
+                }
+                Self::nap(Duration::from_millis(500), cancel).await;
+                self.px.bump();
+                read = self.px_elements_req(cancel, rep, None).await;
+            }
+        }
+        let Some(mut els) = read else {
             return SalOut::Pass;
         };
         // "Yeah, new card, new phone, everything is new for them": the screen is read for the
@@ -223,6 +258,8 @@ impl Agent {
         if bare_long {
             return SalOut::Pass;
         }
+        // Whether what is left to choose from are the headlines of the page, in their order.
+        let mut counted = false;
         // A result, a video or an item is looked for in the content, never in the bars.
         if let Some(kind) = nf_screen::content_kind(&tr.text) {
             // The page of a search: its box holds what was searched.
@@ -234,7 +271,11 @@ impl Agent {
             let engine = nf_screen::spatial::is_search_page(&els);
             els = nf_screen::content_elements(&els);
             let mut heads = nf_screen::headline_links(&els);
-            if results && !engine && heads.is_empty() {
+            // Videos stand below an ad and a shelf of shorts as results stand below a summary.
+            let page = els.iter().any(|e| e.frame.is_some())
+                && nf_chains::observe::is_browser(&self.px.front().0);
+            let videos = page && matches!(kind, "video" | "videos");
+            if (results && !engine || videos) && heads.is_empty() {
                 let cards = nf_screen::spatial::pictures(&els);
                 let n = u
                     .ordinal
@@ -248,7 +289,7 @@ impl Agent {
                     return self.sal_click(rep, &els, &r, "card of the page");
                 }
             }
-            if results && engine && u.ordinal.is_some() && heads.is_empty() {
+            if (results && engine || videos) && u.ordinal.is_some() && heads.is_empty() {
                 heads = self
                     .scroll_to_headlines(cancel, rep)
                     .await
@@ -271,7 +312,11 @@ impl Agent {
                         let r = e.r#ref.clone();
                         return self.sal_click(rep, &now, &r, "card of the page");
                     }
-                    let said = "I do not see the results on this page.".to_string();
+                    let said = if videos {
+                        "I do not see the videos on this page.".to_string()
+                    } else {
+                        "I do not see the results on this page.".to_string()
+                    };
                     rep.route = Route::Reply;
                     rep.message.clone_from(&said);
                     rep.reply = Some(said);
@@ -279,8 +324,19 @@ impl Agent {
                     return SalOut::Handled;
                 }
             }
-            if u.ordinal.is_some() && !heads.is_empty() && !matches!(kind, "link" | "links") {
+            // The first link of a results page is its first result.
+            if u.ordinal.is_some()
+                && !heads.is_empty()
+                && (engine || !matches!(kind, "link" | "links"))
+            {
                 els = heads;
+                counted = true;
+            }
+        }
+        // "The third item" of a file window is a file, never a place in its sidebar.
+        if u.ordinal.is_some() && !tr.text.to_lowercase().contains("sidebar") {
+            if let Some(files) = files_of(&els) {
+                els = files;
             }
         }
         // "the yellow one": a colour is only in the pixels, so unless a label says it, a name
@@ -292,7 +348,8 @@ impl Agent {
         let named = self.sal.named();
         let list = rank_elements(&u, &els, &named, w);
         // "his chat", "that one": nothing is named, the conversation names it.
-        if let Some(c) = named_element(&u, &els, &named) {
+        // "Open uh yeah" points at nothing: it is a sentence that was not finished.
+        if let Some(c) = named_element(&u, &els, &named).filter(|_| points_back(&tr.text)) {
             return self.sal_click(rep, &els, &c.r#ref, &c.reason);
         }
         if u.ordinal.is_some() {
@@ -302,6 +359,17 @@ impl Agent {
             if list.first().is_none_or(|t| f64::from(t.name) < w.ask_floor) {
                 if let Some(c) = ordinal_pick(&u, &els) {
                     return self.sal_click(rep, &els, &c.r#ref, &c.reason);
+                }
+                // Two videos in view are too few for a list, and the second is still the second.
+                let nth = u.ordinal.as_ref().filter(|_| counted).and_then(|o| {
+                    if o.last {
+                        els.last()
+                    } else {
+                        els.get(o.n?.checked_sub(1)?)
+                    }
+                });
+                if let Some(r) = nth.map(|e| e.r#ref.clone()) {
+                    return self.sal_click(rep, &els, &r, "counted from the top of the page");
                 }
             }
         }
@@ -326,6 +394,17 @@ impl Agent {
                         .resolve(&c.span, false)
                         .is_some()
                 {
+                    return SalOut::Pass;
+                }
+                // "Make a new note" makes one, also when an old one is titled "New Note".
+                if makes_a_new_one(&tr.text)
+                    && matches!(c.role.as_str(), "Row" | "Cell" | "ListItem" | "StaticText")
+                {
+                    return SalOut::Pass;
+                }
+                // "The star icon" is a picture: a label that only sounds like it ("Start batch") is
+                // not it, and the pointing model looks for the picture.
+                if c.name < 100 && only_sounds_like_the_icon(&tr.text, &c.label) {
                     return SalOut::Pass;
                 }
                 // "Switch it back to light": "back" says how, it is not the Back button.
@@ -357,13 +436,32 @@ impl Agent {
                 {
                     return SalOut::Pass;
                 }
+                // "Open WhatsApp" is the app, whatever on the screen only sounds like it ("what
+                // are the three tasks").
+                if cs.iter().all(|c| c.name < 100) && self.names_an_app(&tr.text) {
+                    return SalOut::Pass;
+                }
                 let refs: Vec<String> = cs.iter().map(|c| c.r#ref.clone()).collect();
+                let name = cs[0].span.clone();
+                let refs = nf_screen::plain_ones(&name, &refs, &els);
+                if let ([r], true) = (refs.as_slice(), cs.iter().all(|c| c.span == name)) {
+                    return self.sal_click(rep, &els, r, "the plain one of that name");
+                }
                 let choices = nf_screen::choices_of(&els, &refs);
+                // The same button listed twice.
+                if let ([c], true) = (choices.as_slice(), cs.iter().all(|c| c.dup)) {
+                    let r = c.r#ref.clone();
+                    return self.sal_click(rep, &els, &r, "one thing listed twice");
+                }
                 if choices.len() < 2 {
                     return SalOut::Pass;
                 }
                 // "Man, penguins are so weird" says something about the page; it picks nothing on it.
                 if says_how_it_is(&tr.text) {
+                    return SalOut::Pass;
+                }
+                // "Click on Asha and then Neel": two things to do, not two readings of one.
+                if names_them_all(&tr.text, choices.iter().map(|c| c.label.as_str())) {
                     return SalOut::Pass;
                 }
                 rep.rules.push("salience_ask".into());
@@ -373,6 +471,44 @@ impl Agent {
             }
             _ => SalOut::Pass,
         }
+    }
+
+    /// Whether all of what is to be opened, closed or switched to is the name of an app here.
+    fn names_an_app(&self, text: &str) -> bool {
+        let low = finish::asking_part(text).to_lowercase();
+        let mut w: Vec<&str> = low
+            .split(|c: char| !(c.is_alphanumeric() || c == '.'))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let Some(at) = w.iter().position(|x| {
+            matches!(
+                *x,
+                "open" | "launch" | "start" | "switch" | "close" | "quit" | "focus" | "bring"
+            )
+        }) else {
+            return false;
+        };
+        w.drain(..=at);
+        while w
+            .first()
+            .is_some_and(|x| matches!(*x, "to" | "up" | "the" | "my" | "on"))
+        {
+            w.remove(0);
+        }
+        while w
+            .last()
+            .is_some_and(|x| matches!(*x, "please" | "app" | "now" | "again" | "for" | "me"))
+        {
+            w.pop();
+        }
+        !w.is_empty()
+            && w.len() <= 4
+            && self
+                .fast
+                .resolver()
+                .apps()
+                .resolve(&w.join(" "), false)
+                .is_some()
     }
 
     /// Whether the name said is the app in front and no kind of control goes with it.
@@ -397,18 +533,20 @@ impl Agent {
     }
 
     /// The first screen of a results page may hold no result: a summary, a map or shop tiles
-    /// stand above them. It is scrolled down until headlines show, a few screens at most.
+    /// stand above them. It is scrolled down until headlines show, some screens at most.
     async fn scroll_to_headlines(
         &self,
         cancel: &CancelToken,
         rep: &mut RequestReport,
     ) -> Option<Vec<nf_screen::Element>> {
-        for _ in 0..5 {
+        let mut down = 480;
+        let mut before = String::new();
+        for _ in 0..10 {
             let out = self
                 .mcp
                 .call_tool(
                     "ui_scroll",
-                    json!({ "dy": 480 }),
+                    json!({ "dy": down }),
                     Self::call_opts(cancel, 2500),
                 )
                 .await;
@@ -418,13 +556,39 @@ impl Agent {
             self.px.bump();
             Self::nap(Duration::from_millis(450), cancel).await;
             let els = self.px_elements_req(cancel, rep, None).await?;
-            let heads = nf_screen::headline_links(&nf_screen::content_elements(&els));
+            let page = nf_screen::content_elements(&els);
+            let heads = nf_screen::headline_links(&page);
             if !heads.is_empty() {
                 rep.rules.push("scrolled_to_results".into());
                 return Some(heads);
             }
+            // The first one looks in at the bottom: it is brought up, not past the top.
+            let area = els
+                .iter()
+                .find(|e| e.role == "WebArea")
+                .and_then(|e| e.frame);
+            down = match (area, nf_screen::first_headline(&page)) {
+                (Some(a), Some(f)) => (f.1 - a.1 - a.3 / 3).clamp(120, 480),
+                _ => 480,
+            };
+            // The end of the page.
+            let now = page
+                .iter()
+                .map(|e| format!("{:?}{}", e.frame, e.label))
+                .collect();
+            if now == before {
+                return None;
+            }
+            before = now;
         }
         None
+    }
+
+    /// Whether a window of files is in front.
+    pub(super) async fn files_in_front(&self, cancel: &CancelToken) -> bool {
+        self.front_app_now(cancel)
+            .await
+            .is_some_and(|f| matches!(f.as_str(), "Finder" | "File Explorer" | "Files"))
     }
 
     /// "open <app>" for the app already in front: nothing on its own screen that bears its name
@@ -514,6 +678,7 @@ impl Agent {
         r: &str,
         why: &str,
     ) -> SalOut {
+        self.note_page(els, r);
         self.note_chosen(els, r, None);
         rep.rules.push(format!("salience:{why}"));
         Self::px_info(rep).target = Some("ref".into());
@@ -589,9 +754,13 @@ impl Agent {
             return (None, false);
         };
         if let Some(kind) = nf_screen::content_kind(&tr.text) {
+            let engine = nf_screen::spatial::is_search_page(&els);
             els = nf_screen::content_elements(&els);
             let heads = nf_screen::headline_links(&els);
-            if u.ordinal.is_some() && !heads.is_empty() && !matches!(kind, "link" | "links") {
+            if u.ordinal.is_some()
+                && !heads.is_empty()
+                && (engine || !matches!(kind, "link" | "links"))
+            {
                 els = heads;
             }
         }
@@ -676,6 +845,17 @@ impl Agent {
                     .get("ref")
                     .and_then(Value::as_str)
                     .and_then(|r| els.iter().find(|e| e.r#ref == r));
+                // What it was called when it was pressed: the same ref is another thing on the
+                // page that came up.
+                if let Some(on) = c.on.as_ref().filter(|o| !o.trim().is_empty()) {
+                    let on = on.split(" | ").next().unwrap_or(on).trim();
+                    let role = label
+                        .filter(|e| e.lead() == on)
+                        .map_or("item".to_string(), |e| e.role.to_lowercase());
+                    entity = Some(format!("{on} ({role})"));
+                    did.push(format!("clicked \"{on}\""));
+                    continue;
+                }
                 if let Some(e) = label {
                     entity = Some(format!("{} ({})", e.lead(), e.role.to_lowercase()));
                     did.push(format!("clicked \"{}\"", e.lead()));
@@ -769,6 +949,180 @@ fn has_address(low: &str) -> bool {
     })
 }
 
+/// The files of a window with a sidebar of places, as rows: Finder lists them as groups that hold
+/// a name. `None` when it is no such window or shows fewer than two.
+fn files_of(els: &[nf_screen::Element]) -> Option<Vec<nf_screen::Element>> {
+    let side = els
+        .iter()
+        .find(|e| e.role == "Outline" && e.label.eq_ignore_ascii_case("sidebar"))?
+        .frame?;
+    let beside = |f: (i64, i64, i64, i64)| f.0 >= side.0 + side.2 - 4 && f.1 + f.3 > side.1;
+    let mut rows: Vec<nf_screen::Element> = Vec::new();
+    for (i, e) in els.iter().enumerate() {
+        let Some(f) = e.frame.filter(|f| beside(*f) && f.2 > 20 && f.3 > 8) else {
+            continue;
+        };
+        if e.label.trim().is_empty() {
+            continue;
+        }
+        let file = match e.role.as_str() {
+            "Row" | "Cell" | "ListItem" => true,
+            "Group" => els[i + 1..]
+                .iter()
+                .take_while(|c| c.depth > e.depth)
+                .any(|c| c.is_text_input()),
+            _ => false,
+        };
+        let inside = rows.iter().any(|r| {
+            r.frame.is_some_and(|g| {
+                g.0 <= f.0 && g.1 <= f.1 && g.0 + g.2 >= f.0 + f.2 && g.1 + g.3 >= f.1 + f.3
+            })
+        });
+        if file && !inside {
+            let mut row = e.clone();
+            row.role = "Row".into();
+            rows.push(row);
+        }
+    }
+    (rows.len() > 1).then_some(rows)
+}
+
+/// "Go back to the page", "take me back to the results": more words than "go back" and still only
+/// the way back.
+fn goes_back(text: &str) -> bool {
+    let low = text.to_lowercase();
+    let w: Vec<&str> = low
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let verb = w
+        .iter()
+        .any(|x| matches!(*x, "go" | "take" | "get" | "bring" | "return"));
+    w.len() > 2
+        && verb
+        && w.iter().any(|x| *x == "back" || *x == "return")
+        && w.iter().all(|x| {
+            matches!(
+                *x,
+                "go" | "take"
+                    | "get"
+                    | "bring"
+                    | "return"
+                    | "me"
+                    | "us"
+                    | "back"
+                    | "to"
+                    | "the"
+                    | "that"
+                    | "my"
+                    | "previous"
+                    | "last"
+                    | "earlier"
+                    | "old"
+                    | "page"
+                    | "results"
+                    | "result"
+                    | "site"
+                    | "list"
+                    | "search"
+                    | "images"
+                    | "image"
+                    | "please"
+                    | "can"
+                    | "could"
+                    | "you"
+                    | "now"
+                    | "uh"
+                    | "um"
+                    | "okay"
+                    | "and"
+                    | "just"
+                    | "main"
+            )
+        })
+}
+
+/// Whether a request that names nothing points at what was named before: "open it", "his chat",
+/// "that one", "the chat".
+fn points_back(text: &str) -> bool {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| {
+            matches!(
+                w,
+                "it" | "that"
+                    | "this"
+                    | "them"
+                    | "those"
+                    | "these"
+                    | "one"
+                    | "there"
+                    | "him"
+                    | "her"
+                    | "his"
+                    | "their"
+                    | "its"
+                    | "same"
+                    | "again"
+                    | "chat"
+                    | "conversation"
+                    | "file"
+                    | "email"
+                    | "mail"
+                    | "message"
+                    | "video"
+                    | "tab"
+                    | "result"
+                    | "link"
+                    | "page"
+                    | "profile"
+                    | "post"
+                    | "photo"
+                    | "image"
+                    | "picture"
+                    | "item"
+                    | "row"
+                    | "entry"
+                    | "song"
+                    | "thread"
+                    | "contact"
+                    | "channel"
+                    | "group"
+                    | "folder"
+                    | "button"
+            )
+        })
+}
+
+/// "Make a new note", "create a new list": something that is not there yet.
+fn makes_a_new_one(text: &str) -> bool {
+    let low = text.to_lowercase();
+    let w: Vec<&str> = low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    w.iter()
+        .position(|x| matches!(*x, "make" | "create" | "start" | "add" | "begin"))
+        .is_some_and(|i| w[i + 1..].iter().take(3).any(|x| *x == "new"))
+}
+
+/// Whether a page has more to it than its empty frame.
+fn page_is_there(els: &[nf_screen::Element]) -> bool {
+    let Some(area) = els
+        .iter()
+        .filter(|e| e.role == "WebArea")
+        .find_map(|e| e.frame)
+    else {
+        return false;
+    };
+    els.iter()
+        .filter(|e| matches!(e.role.as_str(), "Link" | "Button" | "Heading"))
+        .filter_map(|e| e.frame)
+        .filter(|f| f.1 >= area.1 && f.1 < area.1 + area.3 && f.0 >= area.0)
+        .count()
+        > 5
+}
+
 /// "Show me the view menu", "open the File menu".
 fn opens_a_menu(low: &str) -> bool {
     let w: Vec<&str> = low
@@ -820,6 +1174,45 @@ fn closes_something_else(text: &str, els: &[nf_screen::Element], r: &str) -> boo
         })
 }
 
+/// Whether an icon is asked for by its looks and the label holds none of the words said.
+fn only_sounds_like_the_icon(text: &str, label: &str) -> bool {
+    const PICTURES: &[&str] = &["icon", "sign", "symbol", "gear", "cog", "logo"];
+    let split = |t: &str| -> Vec<String> {
+        t.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() > 2)
+            .map(str::to_string)
+            .collect()
+    };
+    let said = split(text);
+    said.iter().any(|w| PICTURES.contains(&w.as_str()))
+        && !split(label)
+            .iter()
+            .any(|w| said.contains(w) && !matches!(w.as_str(), "the" | "and" | "for"))
+}
+
+/// Whether the request joins several names, each of them said in full: "Asha Pillai and then Neel".
+fn names_them_all<'a>(text: &str, labels: impl Iterator<Item = &'a str>) -> bool {
+    let split = |t: &str| -> Vec<String> {
+        t.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let said = split(text);
+    let mut names: Vec<Vec<String>> = labels
+        .map(|l| split(l.split(" | ").next().unwrap_or("")))
+        .collect();
+    let all = names
+        .iter()
+        .all(|n| !n.is_empty() && said.windows(n.len()).any(|w| w == n.as_slice()));
+    let n = names.len();
+    names.sort();
+    names.dedup();
+    all && n > 1 && names.len() == n && said.iter().any(|w| w == "and" || w == "then")
+}
+
 /// A statement about things ("penguins are so weird"), with no request and no question in it.
 fn says_how_it_is(text: &str) -> bool {
     if text.contains('?') || evidence::clearly_asks(text) {
@@ -853,6 +1246,103 @@ fn says_how_it_is(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_icon_is_not_a_label_that_sounds_like_it() {
+        assert!(only_sounds_like_the_icon(
+            "Click the star icon at the top right.",
+            "Start batch"
+        ));
+        assert!(!only_sounds_like_the_icon(
+            "click the settings icon",
+            "Settings and more"
+        ));
+        assert!(!only_sounds_like_the_icon("open Asha", "Aasha"));
+    }
+
+    #[test]
+    fn several_names_joined_are_several_things_to_do() {
+        let two = ["Ishaan Kadam", "Sumit Tissa"];
+        assert!(names_them_all(
+            "Click on Ishaan Kadam and then Sumit Tissa.",
+            two.into_iter()
+        ));
+        assert!(!names_them_all("Click on Ishaan.", two.into_iter()));
+        assert!(!names_them_all(
+            "open Asha and tell me",
+            ["Asha", "Asha"].into_iter()
+        ));
+    }
+
+    #[test]
+    fn the_way_back_is_no_name() {
+        for t in [
+            "go back to the page",
+            "Could you take me back to the results?",
+            "take me back",
+        ] {
+            assert!(goes_back(t), "{t}");
+        }
+        for t in [
+            "go back",
+            "go back to Models",
+            "go to the page",
+            "get the page",
+        ] {
+            assert!(!goes_back(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_that_was_not_finished_points_at_nothing() {
+        assert!(points_back("open it"));
+        assert!(points_back("open his chat"));
+        assert!(!points_back("Uh could you please open uh yeah."));
+    }
+
+    #[test]
+    fn a_file_is_counted_beside_the_sidebar() {
+        let els = nf_screen::parse_tree(
+            "e1 Window \"Applications\" @260,120,920,436\n\
+             \x20 e2 Outline \"sidebar\" @267,171,120,748\n\
+             \x20\x20 e3 Row \"Recents\" @268,172,118,32\n\
+             \x20\x20 e7 Row \"Shared\" @268,204,118,32\n\
+             \x20 e110 Group \"Books\" @419,250,190,23\n\
+             \x20\x20 e111 TextField =\"Books\" @439,252,61,18\n\
+             \x20 e115 Group \"Calendar\" @419,287,190,23\n\
+             \x20\x20 e117 TextField =\"Calendar\" @439,289,61,18\n\
+             \x20 e118 Group \"Path bar\" @419,520,400,23",
+        );
+        let f = files_of(&els).expect("files");
+        let r: Vec<&str> = f.iter().map(|e| e.r#ref.as_str()).collect();
+        assert_eq!(r, ["e110", "e115"]);
+        assert!(files_of(&els[4..]).is_none());
+    }
+
+    #[test]
+    fn a_new_one_is_not_an_old_one_of_that_name() {
+        assert!(makes_a_new_one("Uh, make a new note please"));
+        assert!(makes_a_new_one("create a new list"));
+        assert!(!makes_a_new_one("open the new note"));
+        assert!(!makes_a_new_one("make it bold"));
+    }
+
+    #[test]
+    fn a_page_that_is_still_coming_is_not_there() {
+        let bars = "e1 Toolbar @60,85,1320,46\ne2 Button \"Back\" @66,91,34,34\n";
+        let empty = format!("{bars}e3 WebArea \"q\" @60,188,1320,612");
+        let mut full = empty.clone();
+        for i in 0..6 {
+            full.push_str(&format!(
+                "\n e{} Link \"Row {i}\" @90,{},300,30",
+                i + 4,
+                200 + 40 * i
+            ));
+        }
+        assert!(!page_is_there(&nf_screen::parse_tree(bars)));
+        assert!(!page_is_there(&nf_screen::parse_tree(&empty)));
+        assert!(page_is_there(&nf_screen::parse_tree(&full)));
+    }
 
     #[test]
     fn an_address_and_a_menu_are_not_names_of_the_window() {

@@ -232,12 +232,11 @@ async fn a_short_reply_is_one_notification_with_no_extra_call() {
         "{extra:?}"
     );
 
-    // a long reply shows its short form, a long statement shows nothing
-    model.push(MockReply::Text(
-        "Which of the three Safari windows do you mean exactly right now?".into(),
-    ));
+    // a longer question is shown as it is: it is answered from the pill
+    let long = "Which of the three Safari windows do you mean exactly right now?";
+    model.push(MockReply::Text(long.into()));
     say(&a, "get rid of that other thing").await;
-    assert_eq!(w.captions().last().unwrap(), "Asked you");
+    assert_eq!(w.captions().last().unwrap(), long);
 }
 
 #[tokio::test]
@@ -255,10 +254,7 @@ async fn a_question_to_the_user_is_shown_as_it_is_asked() {
     let r = say(&a, "lock the screen").await;
     assert_eq!(r.route, Route::Refused);
     let caps = w.captions();
-    assert!(
-        caps.iter().any(|c| c.ends_with('?') || c == "Asked you"),
-        "{caps:?}"
-    );
+    assert!(caps.iter().any(|c| c.ends_with('?')), "{caps:?}");
     assert!(caps.iter().all(|c| c.chars().count() <= 32), "{caps:?}");
 }
 

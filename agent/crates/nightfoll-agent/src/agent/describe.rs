@@ -102,12 +102,32 @@ impl Agent {
             }
             return None;
         }
+        // "Click on images": the link called "Images".
+        if spatial::says_a_kind(ask) {
+            let els = self.loaded(cancel, rep).await?;
+            if let Some(r) = spatial::called_by_its_kind(ask, &said, &els) {
+                rep.rules.push("described".into());
+                return Some(vec![ToolCall::new("ui_click", json!({ "ref": r }))]);
+            }
+        }
         let points = said.place.is_some() || picture;
         let named = said.names.concat().len() >= 5;
         if !points && !named {
             return None;
         }
-        let els = self.loaded(cancel, rep).await?;
+        let mut els = self.loaded(cancel, rep).await?;
+        // "Open the second image" while the pictures are still coming in.
+        if let (true, Some(n)) = (picture, said.nth) {
+            let web = els.iter().any(|e| e.role == "WebArea");
+            for _ in 0..5 {
+                if !web || spatial::pictures(&els).len() >= n.max(1) || cancel.is_cancelled() {
+                    break;
+                }
+                Self::nap(Duration::from_millis(600), cancel).await;
+                self.px.bump();
+                els = self.px_elements_req(cancel, rep, None).await?;
+            }
+        }
         // "Instagram, at the right side": the name decides when one thing of the page is called so.
         if !points || (named && said.kind.is_none()) {
             if let Some(r) = spatial::page_link(&said.names, &els) {
@@ -127,6 +147,7 @@ impl Agent {
             .unwrap_or_default();
         match spatial::find(&said, &els, &before) {
             spatial::Found::One(r) => {
+                self.note_page(&els, &r);
                 // In a file window or a photo app one press only selects: the look after it opens.
                 let web = els.iter().any(|e| e.role == "WebArea");
                 rep.rules.push(
@@ -197,7 +218,7 @@ impl Agent {
 
     /// "The yellow profile": which card has the colour is measured in the screenshot. One is
     /// pressed, two or three are asked about, and with none it is left to the pointing model.
-    async fn of_colour(
+    pub(super) async fn of_colour(
         &self,
         colour: &str,
         said: &spatial::Said,

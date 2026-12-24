@@ -315,10 +315,11 @@ extension ToolRegistry {
                     if canPress, let f = frame { AgentCursor.shared.showAction(at: CGPoint(x: f.midX, y: f.midY)) }
                     if canPress, AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
                         // A press through accessibility does not put the cursor in a box, a click does.
+                        var data: [String: Value] = ["ref": .string(ref), "route": .string("AXPress"), "input_route": .string(InputRoute.ax.rawValue)]
                         if TreeWalk.takesText.contains(AX.string(el, kAXRoleAttribute) ?? "") {
-                            AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                            data["has_keyboard"] = .bool(await TextFocus.ensure(el))
                         }
-                        return ToolOutput("Clicked \(ref).", ["ref": .string(ref), "route": .string("AXPress"), "input_route": .string(InputRoute.ax.rawValue)])
+                        return ToolOutput("Clicked \(ref).", data)
                     }
                     if let cover { throw hidden(cover.app) }
                 }
@@ -346,6 +347,9 @@ extension ToolRegistry {
                 var data: [String: Value] = ["ref": .string(ref), "route": .string("cgevent"), "x": .int(Int(p.x)), "y": .int(Int(p.y))]
                 data.merge(report.fields) { _, new in new }
                 if let check { data.merge(ActionVerify.fields(check)) { _, new in new } }
+                if plain, button == "left", count == 1, TreeWalk.takesText.contains(AX.string(el, kAXRoleAttribute) ?? "") {
+                    data["has_keyboard"] = .bool(await TextFocus.ensure(el))
+                }
                 return ToolOutput("Clicked \(ref) at \(Int(p.x)),\(Int(p.y)).\(ActionVerify.sentence(check))", data)
             }
             guard let target = try PointerTarget.resolve(args, label: "click")?.point else {
@@ -420,16 +424,22 @@ extension ToolRegistry {
             guard let text = args.string("text") else { throw ToolFailure(.failed, "missing argument: text") }
             if args.dry { return args.wouldDo("type \(text.count) characters", ["accessibility": .bool(AXIsProcessTrusted())]) }
             try AX.requireTrusted("typing")
+            var box: AXUIElement?
             if let ref = args.string("ref") {
                 guard let el = ElementStore.shared.get(ref) else {
                     throw ToolFailure(.notFound, "unknown element ref '\(ref)'; call ui_tree again, refs expire on each ui_tree")
                 }
                 try SecureField.guardTyping(element: el, allowed: args.allowSecure)
-                AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-                usleep(40_000)
+                _ = await TextFocus.ensure(el)
+                box = el
             }
             try SecureField.guardTyping(element: nil, allowed: args.allowSecure)
-            let check = try await ActionVerify.typeChecked(intended: text) { try Keyboard.type(text) }
+            var check = try await ActionVerify.typeChecked(intended: text) { try Keyboard.type(text) }
+            // Nothing arrived and the box does not have the keyboard: put it there, and type once more.
+            if check.changed == false, let el = box, !TextFocus.holds(el), await TextFocus.ensure(el) {
+                try SecureField.guardTyping(element: nil, allowed: args.allowSecure)
+                check = try await ActionVerify.typeChecked(intended: text) { try Keyboard.type(text) }
+            }
             var data: [String: Value] = ["characters": .int(text.count)]
             if let changed = check.changed { data["value_changed"] = .bool(changed) }
             if let holds = check.holds { data["value_holds_text"] = .bool(holds) }

@@ -17,6 +17,18 @@ final class FakeBrowser: TabDriver {
     var focused = 0
     var searchPicks: String?
     var closeButtons = false
+    /// What "Close Tab" in the menu does: nil is no such command, false is greyed out.
+    var closeCommand: Bool?
+    /// The tab that comes to the front whichever is pressed.
+    var stuckOn: Int?
+
+    func closeTabCommand() -> Bool? {
+        guard closeCommand == true else { return closeCommand }
+        pressed.append("menu Close Tab")
+        titles.remove(at: selected - 1)
+        selected = max(1, min(selected, titles.count))
+        return true
+    }
 
     init(_ titles: [String], selected: Int = 1) { self.titles = titles; self.selected = selected }
 
@@ -51,7 +63,7 @@ final class FakeBrowser: TabDriver {
     func pressTab(_ index: Int) -> Bool {
         pressed.append("press tab \(index)")
         guard pressWorks, index >= 1, index <= titles.count else { return false }
-        selected = index
+        selected = stuckOn ?? index
         return true
     }
 
@@ -64,12 +76,87 @@ final class FakeBrowser: TabDriver {
     }
 
     func type(_ text: String) throws { typed.append(text); searchPicks = text }
-    func openURL(_ url: URL) async throws { titles.append(url.host ?? "page"); selected = titles.count }
+    /// What an address does: a tab of its own, the empty tab in front filled, or nothing to see yet.
+    enum Opens { case tab, blank, unseen }
+    var opens = Opens.tab
+    var opened = 0
+
+    func openURL(_ url: URL) async throws {
+        opened += 1
+        switch opens {
+        case .tab: titles.append(url.host ?? "page"); selected = titles.count
+        case .blank: titles[selected - 1] = url.host ?? "page"
+        case .unseen: break
+        }
+    }
 }
 
 final class BrowserTabTests: XCTestCase {
     func kb(_ f: FakeBrowser, _ family: BrowserFamily = .chromium) -> KeyboardTabs {
         KeyboardTabs(browser: Browser(name: "Comet", bundleID: "ai.perplexity.comet", family: family), driver: f, pause: { _ in })
+    }
+
+    func testAnAddressGoesIntoTheBlankTabThatWasJustOpened() async throws {
+        let f = FakeBrowser(["Inbox"])
+        let url = URL(string: "https://www.google.com/search?q=lamps")!
+        // No blank tab was opened: nothing is typed.
+        BlankTab.note("ai.perplexity.comet", title: "")
+        var filled = try await kb(f).fillBlank(with: url)
+        XCTAssertFalse(filled)
+        _ = try await kb(f).newTab(url: nil)
+        XCTAssertEqual(f.titles.count, 2)
+        filled = try await kb(f).fillBlank(with: url)
+        XCTAssertTrue(filled)
+        XCTAssertEqual(f.titles.count, 2, "no third tab")
+        XCTAssertEqual(f.typed, ["https://www.google.com/search?q=lamps "])
+        XCTAssertEqual(Array(f.pressed.suffix(2)), ["cmd+l", "return"])
+        // It is filled once. The next address is a page of its own.
+        filled = try await kb(f).fillBlank(with: url)
+        XCTAssertFalse(filled)
+    }
+
+    func testAnAddressThatFillsAnEmptyTabOrLoadsSlowlyIsNoFailure() async throws {
+        for how in [FakeBrowser.Opens.blank, .unseen] {
+            let f = FakeBrowser(["New Tab"])
+            f.opens = how
+            let out = try await kb(f).newTab(url: URL(string: "https://example.com")!)
+            XCTAssertEqual(f.opened, 1)
+            XCTAssertEqual(f.titles.count, 1)
+            XCTAssertTrue(out.summary.contains("example.com"), out.summary)
+        }
+    }
+
+    func testABlankTabIsForgottenAfterAWhileAndInAnotherBrowser() {
+        BlankTab.note("a", title: "New Tab", at: Date(timeIntervalSinceNow: -200))
+        XCTAssertFalse(BlankTab.take("a", title: "New Tab"))
+        BlankTab.note("a", title: "New Tab")
+        XCTAssertFalse(BlankTab.take("b", title: "New Tab"))
+        XCTAssertFalse(BlankTab.take("a", title: "Inbox"))
+        XCTAssertTrue(BlankTab.take("a", title: "New Tab"))
+    }
+
+    func testClosingUsesTheMenuCommandBeforeTheKey() async throws {
+        let f = FakeBrowser(["Inbox", "Facebook", "GitHub"], selected: 1)
+        f.closeCommand = true
+        _ = try await kb(f).close(index: 2, match: nil)
+        XCTAssertEqual(f.titles, ["Inbox", "GitHub"])
+        XCTAssertFalse(f.pressed.contains("cmd+w"))
+    }
+
+    func testAWindowWithoutTabsIsNotClosedInPlaceOfATab() async throws {
+        let f = FakeBrowser(["Inbox", "Facebook"], selected: 1)
+        f.closeCommand = false
+        do { _ = try await kb(f).close(index: 2, match: nil); XCTFail("closed something") } catch {}
+        XCTAssertEqual(f.windows, 1)
+        XCTAssertEqual(f.titles.count, 2)
+    }
+
+    func testNothingIsClosedWhenAnotherTabCameToTheFront() async throws {
+        let f = FakeBrowser(["Inbox", "Facebook", "GitHub"], selected: 1)
+        f.stuckOn = 3
+        do { _ = try await kb(f).close(index: 2, match: nil); XCTFail("closed something") } catch {}
+        XCTAssertEqual(f.titles, ["Inbox", "Facebook", "GitHub"])
+        XCTAssertFalse(f.pressed.contains("cmd+w"))
     }
 
     func testClosingATabByTitleUsesItsOwnCloseButtonWithoutSelectingIt() async throws {

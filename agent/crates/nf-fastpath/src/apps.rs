@@ -110,11 +110,6 @@ impl AppIndex {
         }
     }
 
-    /// Number of installed or running names (not counting the seed).
-    pub fn installed_count(&self) -> usize {
-        self.installed.len()
-    }
-
     /// The display names of the installed apps, as scanned (no aliases).
     pub fn installed_names(&self) -> Vec<String> {
         let mut v: Vec<String> = self.installed.values().cloned().collect();

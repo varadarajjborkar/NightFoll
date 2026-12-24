@@ -21,6 +21,12 @@ const COLOURS: &[&str] = &[
     "gray", "brown",
 ];
 
+/// What a thing picked by its colour is called.
+const THINGS: &[&str] = &[
+    "button", "icon", "box", "card", "tile", "square", "circle", "dot", "link", "profile",
+    "picture", "image", "folder", "tab", "label", "flag",
+];
+
 /// The colour the request picks a thing by ("the blue one").
 fn colour(request: &str) -> Option<&'static str> {
     request
@@ -59,14 +65,22 @@ pub(super) fn by_colour(request: &str, calls: &mut [ToolCall], els: &[Element]) 
         .get("ref")
         .and_then(Value::as_str)
         .and_then(|r| els.iter().find(|e| e.r#ref == r));
-    let Some(hit) = hit.filter(|e| !holds(e, c)) else {
+    if hit.is_none_or(|e| holds(e, c)) {
         return false;
-    };
-    let kind = if hit.role == "Button" {
-        "button"
-    } else {
-        "one"
-    };
+    }
+    // What they called it: the pointing model is unsure of a "button" that is a round picture.
+    let kind = said
+        .iter()
+        .skip_while(|w| *w != c)
+        .skip(1)
+        .find(|w| {
+            !matches!(
+                w.as_str(),
+                "colour" | "color" | "coloured" | "colored" | "uh" | "um" | "like"
+            )
+        })
+        .filter(|w| THINGS.contains(&w.as_str()))
+        .map_or("one", String::as_str);
     click.arguments["ref"] = json!(format!("screen: the {c} {kind}"));
     true
 }
@@ -221,12 +235,15 @@ impl Agent {
         &self,
         request: &str,
         calls: &mut [ToolCall],
+        trace: &Trace,
         cancel: &CancelToken,
         rep: &mut RequestReport,
     ) {
         if self.platform == Platform::Android
             || !self.cfg.perception.enabled
             || colour(request).is_none()
+            // Its colour was measured in the picture of the screen: nothing knows it better.
+            || rep.rules.iter().any(|r| r == "described.colour")
         {
             return;
         }
@@ -234,6 +251,26 @@ impl Agent {
             .px_elements_req(cancel, rep, None)
             .await
             .unwrap_or_default();
+        // "Yeah, the red one": which one is red is measured, as for "select the red one". Only a
+        // single hit counts; with none or several the pointing model looks.
+        let mut tried = calls.to_vec();
+        if by_colour(request, &mut tried, &els) {
+            let (route, message, reply) = (rep.route, rep.message.clone(), rep.reply.clone());
+            let rules = rep.rules.len();
+            let said = nf_screen::spatial::said(request);
+            let found = match colour(request) {
+                Some(c) => self.of_colour(c, &said, trace, cancel, rep).await,
+                None => None,
+            };
+            if let Some([one]) = found.as_deref() {
+                if let Some(c) = calls.iter_mut().find(|c| c.name == "ui_click") {
+                    *c = one.clone();
+                    return;
+                }
+            }
+            rep.rules.truncate(rules);
+            (rep.route, rep.message, rep.reply) = (route, message, reply);
+        }
         if by_colour(request, calls, &els) {
             rep.rules.push("colour:pointed".into());
         }
@@ -312,7 +349,14 @@ mod tests {
         let els = parse_tree(CHATS);
         let mut calls = [click("e4")];
         assert!(by_colour("Uh the blue one.", &mut calls, &els));
-        assert_eq!(calls[0].arguments["ref"], "screen: the blue button");
+        assert_eq!(calls[0].arguments["ref"], "screen: the blue one");
+        let mut calls = [click("e4")];
+        assert!(by_colour(
+            "select the yellow colour profile",
+            &mut calls,
+            &els
+        ));
+        assert_eq!(calls[0].arguments["ref"], "screen: the yellow profile");
         let mut calls = [click("e2")];
         assert!(!by_colour("click on Priya", &mut calls, &els));
         assert!(!by_colour("scroll down", &mut [], &els));

@@ -190,7 +190,16 @@ impl FastPath {
             .expect("bare app switch pattern")
         });
         let norm = crate::norm::normalize(text);
-        let a = re.captures(&norm)?.name("a")?.as_str().trim().to_string();
+        // "Go on Chrome", when that is the whole name of an app.
+        let onto = norm
+            .strip_prefix("go on ")
+            .or_else(|| norm.strip_prefix("go onto "))
+            .map(|a| a.strip_prefix("the ").unwrap_or(a).trim().to_string())
+            .filter(|a| self.resolver().is_app_exactly(a));
+        let a = match onto {
+            Some(a) => a,
+            None => re.captures(&norm)?.name("a")?.as_str().trim().to_string(),
+        };
         if a.split_whitespace().any(|w| {
             matches!(
                 w.to_lowercase().as_str(),

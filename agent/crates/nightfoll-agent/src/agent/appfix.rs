@@ -264,11 +264,16 @@ pub(crate) fn fix_open_names(calls: &mut [ToolCall], running: &[String], apps: &
 /// A name that is no app, opened while a browser runs, is a site: open it in one step on its
 /// own domain when one is known, else on a first-hit search. Never a made-up address.
 pub(crate) fn open_as_sites(calls: &mut [ToolCall], running: &[String], apps: &AppIndex) -> usize {
+    let browser = running.iter().any(|r| nf_core_types::is_browser(r));
     let mut n = 0;
     for c in calls.iter_mut() {
         let Some(spoken) = unknown_open(c, running, apps).map(str::to_string) else {
             continue;
         };
+        // An address opens in the browser of the Mac also when none runs yet; a bare name does not.
+        if !browser && !is_address(&spoken) {
+            continue;
+        }
         *c = site_call(&spoken, c.arguments.get("browser"));
         n += 1;
     }
@@ -353,6 +358,12 @@ mod tests {
         assert_eq!(fix_open_names(&mut calls, &r, &idx()), 0);
         assert_eq!(open_as_sites(&mut calls, &r, &idx()), 1);
         assert_eq!(calls[0].arguments["url"], "https://ledgerly.app");
+        // No browser runs yet: the address is one all the same, a bare name is not.
+        let r = running(&["Finder"]);
+        let mut calls = vec![ToolCall::new("app_open", json!({"app": "ledgerly.app"}))];
+        assert_eq!(open_as_sites(&mut calls, &r, &idx()), 1);
+        let mut calls = vec![ToolCall::new("app_open", json!({"app": "Ledgerly"}))];
+        assert_eq!(open_as_sites(&mut calls, &r, &idx()), 0);
     }
 
     #[test]

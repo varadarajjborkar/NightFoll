@@ -199,6 +199,17 @@ impl Agent {
         !matches!(plan.steps.as_slice(), [Skill::OpenItem { .. }])
     }
 
+    /// Whether the window in front has a box messages are written in.
+    pub(super) async fn has_message_box(
+        &self,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> bool {
+        self.skill_scene(cancel, rep)
+            .await
+            .is_some_and(|s| s.composer().is_some())
+    }
+
     async fn skill_scene(&self, cancel: &CancelToken, rep: &mut RequestReport) -> Option<Scene> {
         self.px_poll(cancel, Some(rep)).await;
         let els = self.px_elements_req(cancel, rep, None).await?;

@@ -186,6 +186,21 @@ impl Agent {
         (at.elapsed() <= Duration::from_secs(60) && is_yes(&tr.text)).then_some(calls)
     }
 
+    /// The screen as it is now, for a rule that acts on what is not there: what was read for an
+    /// earlier request may be of another window, or nothing at all.
+    pub(super) async fn fresh_screen(
+        &self,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Vec<Element> {
+        if self.cfg.perception.enabled {
+            if let Some(els) = self.px_elements_req(cancel, rep, self.gate_reuse()).await {
+                return els;
+            }
+        }
+        self.known_elements()
+    }
+
     pub(super) fn known_elements(&self) -> Vec<Element> {
         let mut els = self.px.shown();
         if els.is_empty() {

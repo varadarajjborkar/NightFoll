@@ -21,8 +21,9 @@ NightFoll is an open voice agent that controls your computer. It understands nat
 ## Features
 
 - **Natural speech.** Hesitations, corrections and half sentences are understood.
-- **Screen awareness.** Finds things by name, type, colour or position, in native apps and on the web.
+- **Screen awareness.** Finds things by name, type, colour, number or position, in native apps and on the web: "the third folder in the sidebar", "the option just below that".
 - **Multi-step tasks.** Plans, acts, checks the result and continues until the task is complete.
+- **Follow-ups.** "Even more", "the second one" and "the one next to it" refer to what was just done.
 - **Undo.** Remembers its own actions and can reverse them.
 - **Its own cursor.** A small blinking character does the pointing, so your own pointer stays free.
 - **Private by design.** Speech, screen content and models stay on your own network.
@@ -33,6 +34,9 @@ NightFoll is an open voice agent that controls your computer. It understands nat
 | "Undo that" | restores both tabs |
 | "Go to Appearance and switch to dark" | opens the page and changes the setting |
 | "Search for emperor penguin, then open the talk page" | types, searches and clicks |
+| "Reduce the sound by twenty percent", then "even more" | lowers the volume twice |
+| "Right click on the second file" | opens its context menu |
+| "Press seven plus eight equals" | presses each button of the calculator |
 
 ## How it works
 
@@ -84,7 +88,7 @@ The design principle: **models propose, code decides.** Small models are fast an
 
 | Role | Model | Format | Latency |
 | --- | --- | --- | --- |
-| Speech recognition | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | int8, CPU | 60 to 130 ms |
+| Speech recognition | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | Core ML on the Neural Engine, or int8 on the CPU | about 90 ms |
 | Planner | [Underdog-Poodle-4B](https://huggingface.co/LoyalAI/Underdog-Poodle-4B) + [NightFoll Planner LoRA](https://huggingface.co/varadarajborkar/NightFoll-Planner-4B-LoRA) | Q4_K_M, 16k context | 2 to 3 s |
 | Grounder | [Holo-3.1-4B](https://huggingface.co/Hcompany/Holo-3.1-4B) + [NightFoll Grounder LoRA](https://huggingface.co/varadarajborkar/NightFoll-Grounder-4B-LoRA) | Q4_K_M, 8k context | 1 to 2 s |
 
@@ -113,13 +117,14 @@ Fine-tuning improves accuracy on macOS screens (76.7% to 88.3%). On the two publ
 
 | Test set | Tasks | Success |
 | --- | ---: | ---: |
-| Live macOS with real applications | 43 | 91 to 95% |
+| Live macOS with real applications and websites | 315 | 91% |
 | Conversational requests | 118 | 93% |
-| Simulated desktop applications | 190 | 91% |
+| Simulated desktop applications | 190 | 90% |
+| Everyday requests with fillers and odd wording | 445 | 96% |
 | Safety-critical requests | 16 | 100% |
 | Held-out task types | 179 | 54% |
 
-The first three sets were used during development. The held-out set measures generalisation to unfamiliar tasks, where 20% of attempts ended in an incorrect action. Improving it is the main focus of current work. The evaluation code is in [evals](evals).
+Measured on 24 December 2026. The live set was graded by hand from the run logs. All sets but the held-out one were used during development. The held-out set measures generalisation to unfamiliar tasks, where 19% of attempts ended in an incorrect action. Improving it is the main focus of current work. The evaluation code is in [evals](evals).
 
 ## Requirements
 

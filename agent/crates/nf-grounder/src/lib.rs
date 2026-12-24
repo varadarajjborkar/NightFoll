@@ -349,19 +349,8 @@ impl Grounder {
     }
 
     /// Re-ground `instruction` on crops of each image side around a point, one model call per
-    /// `(centre, fraction)` pair in order: the votes of the pointer cascade. A pass that fails
-    /// is skipped; the points are in full-image pixels.
-    pub async fn vote_encoded(
-        &self,
-        bytes: &[u8],
-        instruction: &str,
-        crops: &[(Point, f32)],
-    ) -> Result<Vec<Point>, GrounderError> {
-        self.vote_encoded_until(bytes, instruction, crops, |_, _| false)
-            .await
-    }
-
-    /// [`Grounder::vote_encoded`] that stops asking once `done(points so far, passes asked)` says the
+    /// `(centre, fraction)` pair in order: the votes of the pointer cascade. A pass that fails is
+    /// skipped; the points are in full-image pixels. Stops asking once `done(points so far, passes asked)` says the
     /// remaining passes cannot change the outcome. Each pass is a model call of seconds, so this is
     /// where a vote saves wall time.
     pub async fn vote_encoded_until(

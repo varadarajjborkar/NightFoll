@@ -98,33 +98,6 @@ impl Trace {
     pub fn elapsed(&self) -> Duration {
         self.inner.started.elapsed()
     }
-
-    /// Total of the recorded stage durations.
-    pub fn stage_total(&self) -> Duration {
-        Duration::from_micros(self.stages().iter().map(|s| s.micros).sum())
-    }
-
-    /// Human-readable multi-line breakdown, for example
-    /// `fastpath      0.04 ms`.
-    pub fn breakdown(&self) -> String {
-        let stages = self.stages();
-        let width = stages
-            .iter()
-            .map(|s| s.stage.len())
-            .max()
-            .unwrap_or(5)
-            .max(5);
-        let mut out = String::new();
-        for s in &stages {
-            out.push_str(&format!("  {:<width$}  {:>9.2} ms\n", s.stage, s.millis()));
-        }
-        out.push_str(&format!(
-            "  {:<width$}  {:>9.2} ms\n",
-            "total",
-            self.elapsed().as_secs_f64() * 1000.0
-        ));
-        out
-    }
 }
 
 impl Default for Trace {
@@ -201,7 +174,6 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(s[0].stage, "a");
         assert_eq!(s[1].stage, "b");
-        assert!(t.breakdown().contains("total"));
     }
 
     #[test]

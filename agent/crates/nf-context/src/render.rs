@@ -173,11 +173,6 @@ impl Wants {
     pub fn any(&self) -> bool {
         self.apps || self.tabs || self.files || self.installed || self.memory
     }
-
-    /// Whether any live read (apps, windows, tabs, files) is needed.
-    pub fn needs_machine(&self) -> bool {
-        self.apps || self.tabs || self.files
-    }
 }
 
 /// What the words of `request` can use. `machine` only tells whether the

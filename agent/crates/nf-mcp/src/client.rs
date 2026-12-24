@@ -351,11 +351,6 @@ impl McpClient {
         lock(&self.observed).clone()
     }
 
-    /// Forget the last observation (a new connection, or a test).
-    pub fn forget_state(&self) {
-        *lock(&self.observed) = None;
-    }
-
     /// State-bound actions (spec 0.5.0): an action that targets a place on the screen carries
     /// the id of the observation it was planned on. The id is the last one the executor
     /// returned, kept even after an action made it stale: the executor then refuses the call

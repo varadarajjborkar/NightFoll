@@ -212,8 +212,9 @@ final class InputSessionTests: MockInputTestCase {
 
     func testKeyHoldPressesThenReleasesAfterTheHold() throws {
         try Keyboard.press(chord: "cmd+space", holdMs: 2000)
-        XCTAssertEqual(sink.events, [.key(49, true, .maskCommand), .key(49, false, .maskCommand)])
-        XCTAssertEqual(sink.pauses, [2000])
+        // cmd goes down and up as a key of its own, so nothing is left held.
+        XCTAssertEqual(sink.events, [.key(55, true, .maskCommand), .key(49, true, .maskCommand), .key(49, false, .maskCommand), .key(55, false, [])])
+        XCTAssertEqual(sink.pauses, [4, 2000, 4])
     }
 
     func testScrollAtAPointMovesFirst() throws {
@@ -297,5 +298,21 @@ final class InputToolTests: MockInputTestCase {
     func testScreenCaptureConventionFieldsAreDocumentedInTheSpec() throws {
         let conv = try XCTUnwrap(try TestEnv.specJSON()["conventions"]?.objectValue)
         XCTAssertTrue(conv["coordinates"]?.stringValue?.contains("screen_per_pixel") == true)
+    }
+
+    func testAShortcutWithTwoModifiersReleasesBoth() {
+        let sink = RecordingSink()
+        let s = InputSession(sink: sink)
+        Gesture.key(s, code: 17, flags: [.maskCommand, .maskShift], holdMs: 0)
+        XCTAssertEqual(sink.events.first, .key(56, true, .maskShift))
+        XCTAssertEqual(sink.events.last, .key(56, false, []))
+        XCTAssertEqual(sink.events.count, 6)
+    }
+
+    func testTypedTextCarriesNoModifier() {
+        let src = CGEventSource(stateID: .hidSystemState)
+        let e = Keyboard.textEvents(Array("hi".utf16), source: src)
+        XCTAssertEqual(e.count, 2)
+        XCTAssertTrue(e.allSatisfy { $0.flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate]).isEmpty })
     }
 }

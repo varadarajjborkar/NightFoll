@@ -20,6 +20,7 @@ mod license;
 mod macintents;
 mod menus;
 mod named;
+mod nthplace;
 mod owntabs;
 mod perception;
 mod phone;
@@ -27,8 +28,10 @@ mod place;
 mod plain;
 mod pointer;
 mod pointrec;
+mod pressing;
 mod question;
 mod repair;
+mod reword;
 mod salience;
 mod scrollfix;
 mod sense;
@@ -38,6 +41,7 @@ mod tabfix;
 mod task;
 mod tone;
 mod vocab;
+mod whichone;
 use actionguard::Pre;
 use attention::{AttState, AttnOpen};
 use caption::{CaptionConfirmer, Captions};
@@ -299,6 +303,10 @@ pub struct Agent {
     heard: evidence::Heard,
     /// The app in front before the first click of the request.
     clicked_in: Mutex<Option<String>>,
+    /// Roundabout wording is restated by the model before anything else reads it.
+    restate: bool,
+    /// The app the last request opened, and when: it may still be on its way up.
+    coming_up: Mutex<Option<(Instant, String)>>,
     /// The app and site the last request was in.
     place: Mutex<Option<place::Place>>,
     /// The last request that was a real one, for "try again".
@@ -331,6 +339,21 @@ pub struct Agent {
     answer_questions: bool,
     /// A request goes on until the screen shows it, not only through its first plan.
     finish_requests: bool,
+    /// The page as it was before the last press on it.
+    pressed_on: Mutex<Option<closetop::PressedOn>>,
+    /// The part of the window that was counted last: "the last one in that list".
+    counted_last: Mutex<Option<nf_screen::counted::Area>>,
+    /// What was last asked for by its number ("video"), in which app: "the third one" is one more.
+    kind_last: Mutex<Option<(String, String, Instant)>>,
+    /// The button, the count or the held key this request asks for.
+    press_how: Mutex<Option<pressing::How>>,
+    last_pressed: Mutex<Option<pressing::Pressed>>,
+    /// The request in hand as it was said, before anything was left out of it.
+    said_whole: Mutex<String>,
+    /// "Search for" that was asked back: what comes next may be only the name.
+    unfinished: Mutex<Option<(Instant, &'static str)>>,
+    /// The choices of the last "which one?", until something else is said.
+    asked_which: Mutex<Option<(Instant, u64, Vec<nf_screen::Choice>)>>,
     /// The last commands and how each went are part of what the model reads.
     rolling_log: bool,
     /// Typing held back until the box it belongs in has been seen.
@@ -529,9 +552,19 @@ impl Agent {
             host_apps: Mutex::new(host_apps),
             heard,
             clicked_in: Mutex::new(None),
+            restate: false,
+            coming_up: Mutex::default(),
             ask_gate: false,
             answer_questions: false,
             finish_requests: false,
+            asked_which: Mutex::new(None),
+            counted_last: Mutex::new(None),
+            kind_last: Mutex::new(None),
+            press_how: Mutex::new(None),
+            last_pressed: Mutex::new(None),
+            said_whole: Mutex::new(String::new()),
+            unfinished: Mutex::new(None),
+            pressed_on: Mutex::new(None),
             rolling_log: false,
             held: Mutex::default(),
             arranged: Mutex::default(),
@@ -1207,7 +1240,11 @@ impl Agent {
 
     /// Replace a reference word ("his chat", "the second one", "click it again") with the thing
     /// it names, from the entity store. `Some(call)` is a click on a ref of the list in view.
-    fn resolve_entities(&self, tr: &mut Transcript, rep: &mut RequestReport) -> Option<ToolCall> {
+    fn resolve_entities(
+        &self,
+        tr: &mut Transcript,
+        rep: &mut RequestReport,
+    ) -> Option<(ToolCall, String)> {
         if !self.cfg.context.entity_refs {
             return None;
         }
@@ -1230,12 +1267,46 @@ impl Agent {
                 tr.words.clear();
                 None
             }
-            Resolved::Click { r#ref, .. } => {
+            Resolved::Click { r#ref, label } => {
                 rep.rules.push("ref_store:list".into());
-                Some(ToolCall::new("ui_click", json!({ "ref": r#ref })))
+                Some((ToolCall::new("ui_click", json!({ "ref": r#ref })), label))
             }
             Resolved::None => None,
         }
+    }
+
+    /// A pick from a list seen earlier, held against the screen as it is now: the user may have
+    /// gone to another window since, where the same ref is something else.
+    async fn still_that_item(
+        &self,
+        (call, label): (ToolCall, String),
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<ToolCall> {
+        if !self.cfg.perception.enabled || label.trim().is_empty() {
+            return Some(call);
+        }
+        let Some(els) = self.px_elements_req(cancel, rep, None).await else {
+            return Some(call);
+        };
+        if els.is_empty() || Self::is_item_named(&call, &label, &els) {
+            return Some(call);
+        }
+        rep.rules.retain(|r| r != "ref_store:list");
+        rep.rules.push("ref_store_gone".into());
+        None
+    }
+
+    /// Whether the ref of the call still carries the name it had in the list.
+    fn is_item_named(call: &ToolCall, label: &str, els: &[nf_screen::Element]) -> bool {
+        let at = call.arguments.get("ref").and_then(Value::as_str);
+        let label = label.trim().to_lowercase();
+        els.iter()
+            .find(|e| Some(e.r#ref.as_str()) == at)
+            .is_some_and(|e| {
+                let own = format!("{} {}", e.label, e.value).to_lowercase();
+                own.contains(&label)
+            })
     }
 
     /// The ambiguity gate for the planner route: a send or destructive request whose target name
@@ -1329,6 +1400,9 @@ impl Agent {
         epoch: u64,
     ) {
         let q = nf_screen::ambiguity_question(&choices);
+        rep.ask = Some(nf_screen::short_question(&choices, &self.known_elements()));
+        *self.asked_which.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((Instant::now(), epoch, choices.clone()));
         let items = choices
             .iter()
             .map(|c| nf_context::entities::Item {
@@ -1380,6 +1454,43 @@ impl Agent {
         )
     }
 
+    /// The request in plain words, and the rules that made it so. Odd wording is restated by the
+    /// model, which is asked nothing else; what it says is taken only when it adds nothing. The
+    /// rules do the rest, and all of it when the model gives no answer.
+    async fn said_plainly(&self, tr: &mut Transcript) -> Vec<String> {
+        if !self.finish_requests || self.platform == Platform::Android {
+            return Vec::new();
+        }
+        if let Some(t) = reword::tidied(&tr.text) {
+            tr.text = t;
+        }
+        let asked = if self.restate
+            && !asked::tells_what_happened(&tr.text)
+            && !asked::disowns_the_act(&tr.text)
+            && reword::is_roundabout(&tr.text)
+        {
+            self.planner.plain_request(&tr.text).await
+        } else {
+            None
+        };
+        let mut rules = Vec::new();
+        let plain = match asked {
+            Some(p) if p.is_empty() => None,
+            Some(p) if reword::stands_for(&tr.text, &p) => {
+                rules.push("restated".to_string());
+                Some(reword::as_heard(&p))
+            }
+            _ => reword::plainly(&tr.text),
+        };
+        if let Some(plain) = plain {
+            rules.push("reworded".into());
+            let kept: HashSet<String> = plain.split_whitespace().map(spoken_form).collect();
+            tr.words.retain(|w| kept.contains(&spoken_form(&w.word)));
+            tr.text = plain;
+        }
+        rules
+    }
+
     /// Run one request (one step of a chain) end to end.
     async fn handle_one(&self, tr: Transcript) -> RequestReport {
         self.chains.question.store(false, Ordering::SeqCst);
@@ -1395,6 +1506,8 @@ impl Agent {
         let cancel = self.hub.arm();
         let mut rep = RequestReport::new(trace.id().to_string(), tr.text.clone());
         let mut tr = tr;
+        self.take_how(&mut tr);
+        self.wait_for_the_opened(&cancel).await;
         if let Some(ms) = tr.stt_latency_ms {
             trace.record("stt", Duration::from_millis(ms));
         }
@@ -1402,6 +1515,15 @@ impl Agent {
         let click = self
             .resolve_entities(&mut tr, &mut rep)
             .filter(|_| !self.screen_goes_stale(&tr.text));
+        let click = match click {
+            Some(c) if self.platform != Platform::Android => {
+                self.still_that_item(c, &cancel, &mut rep).await
+            }
+            c => c.map(|(call, _)| call),
+        };
+        if click.is_none() && self.finish_requests && self.platform != Platform::Android {
+            self.one_more_of_them(&mut tr, &mut rep);
+        }
         if self.platform == Platform::Android {
             self.phone_pipeline(&tr, &trace, &cancel, &mut rep, started)
                 .await;
@@ -1411,7 +1533,9 @@ impl Agent {
             self.finish_request(&tr, &trace, &cancel, &mut rep, started)
                 .await;
         }
+        self.note_opened(&rep);
         self.say_plainly(&mut rep);
+        self.tell_how(&mut rep);
         self.say_what_came_forward(&tr.text, &mut rep).await;
         self.history_record(&tr, &rep);
         self.sal_record(&tr, &rep);
@@ -1484,6 +1608,7 @@ impl Agent {
                             asked::scroll_again(&tr.text, if dy < 0.0 { -1 } else { 1 })
                         })
                     })
+                    .or_else(|| asked::scroll_repeated(&tr.text))
                     .or_else(|| asked::still_wanted(&tr.text))
             })
             .flatten()
@@ -1537,7 +1662,9 @@ impl Agent {
             rep.route = Route::Ignored;
             return;
         }
-        if self.finish_requests && asked::passed_on(&tr.text) {
+        if self.finish_requests
+            && (asked::passed_on(&tr.text) || asked::tells_what_happened(&tr.text))
+        {
             rep.rules.push("passed_on".into());
             rep.route = Route::Ignored;
             return;
@@ -1771,6 +1898,16 @@ impl Agent {
                         .map(|r| format!("{}: {} -> {}", r.tier, r.input, r.output))
                         .collect();
                     rep.web_search = m.web_search.clone();
+                    // "Go to People" with a People tab on the page: what is there comes before an
+                    // address made of the word.
+                    if m.resolutions
+                        .iter()
+                        .any(|r| matches!(r.tier, "site_exact" | "site_fuzzy"))
+                    {
+                        if let Some(c) = self.place_of_the_page(&m.calls, cancel, rep).await {
+                            m.calls = vec![c];
+                        }
+                    }
                     // "open Messages" with a Messages link on the page in front: the link. With
                     // attention, what is visible comes first for sites and apps that are not
                     // running; an exact running app is focused.
@@ -1789,7 +1926,11 @@ impl Agent {
                     // An explicit scope word ("the Music app", "the Mac's trash", "sound settings")
                     // names the global place: what is on the screen does not compete.
                     let scoped = self.sal.routing && self.sal.is_scoped(&tr.text);
-                    let on_screen = if scoped {
+                    let on_screen = if scoped
+                        || (self.finish_requests
+                            && launches_app
+                            && self.files_in_front(cancel).await)
+                    {
                         None
                     } else if self.att_on() {
                         match fast_kind {
@@ -1805,6 +1946,9 @@ impl Agent {
                     } else {
                         None
                     };
+                    // "Open Notes" is the app, not a file called notes.txt.
+                    let on_screen =
+                        on_screen.filter(|c| !launches_app || !self.label_says_more(c, &tr.text));
                     match on_screen {
                         Some(c) => {
                             rep.rules.push("on_screen_open".into());
@@ -1870,6 +2014,11 @@ impl Agent {
                     } else {
                         self.open_on_screen_call(tr, cancel, rep).await
                     };
+                    // "Open pinwheel.garden" goes to that address, whatever the page shows.
+                    let address = tr.text.split_whitespace().any(|w| {
+                        appfix::is_address(w.trim_matches(|c: char| !c.is_alphanumeric()))
+                    });
+                    let on_screen = on_screen.filter(|_| !address);
                     let sr = if on_screen.is_some() || forced.is_some() || skip_screen {
                         ScreenRoute::Planner
                     } else {
@@ -1938,8 +2087,20 @@ impl Agent {
             self.read_machine(cancel, None).await;
         }
         let mut calls = calls;
-        self.hold_blind_typing(&mut calls, &tr.text, cancel, rep)
-            .await;
+        // An app brought up twice in a row, or one address opened twice, is one act.
+        calls.dedup_by(|a, b| {
+            a.name == b.name
+                && a.arguments == b.arguments
+                && matches!(
+                    a.name.as_str(),
+                    "app_focus" | "app_open" | "browser_open_url" | "settings_open" | "file_open"
+                )
+        });
+        // Buttons that were named one by one are pressed as they were named.
+        if !rep.rules.iter().any(|r| r == "own.buttons") {
+            self.hold_blind_typing(&mut calls, &tr.text, cancel, rep)
+                .await;
+        }
         if calls.is_empty()
             && rep
                 .rules
@@ -1951,8 +2112,14 @@ impl Agent {
         // A key pressed as often as was said, or as tabs were closed: each press is a step of its
         // own, since the floor takes the same key twice in one plan for a slip of the model.
         let counted = calls.len() > 1
-            && calls.iter().all(|c| c.name == "ui_key")
-            && rep.rules.iter().any(|r| r.starts_with("own."));
+            && (calls.iter().all(|c| c.name == "ui_key")
+                && rep.rules.iter().any(|r| r.starts_with("own."))
+                || rep.rules.iter().any(|r| r == "own.buttons"));
+        let pause = if calls.iter().all(|c| c.name == "ui_click") {
+            60
+        } else {
+            350
+        };
         let steps = if counted {
             let mut all = Vec::new();
             for c in calls {
@@ -1964,7 +2131,7 @@ impl Agent {
                 if !went || cancel.is_cancelled() {
                     break;
                 }
-                Self::nap(Duration::from_millis(350), cancel).await;
+                Self::nap(Duration::from_millis(pause), cancel).await;
             }
             all
         } else {
@@ -2583,6 +2750,9 @@ impl Agent {
         let mut calls = calls;
         // A search uses the box in front, whichever route planned it.
         self.search_the_box(request, &mut calls, cancel, rep).await;
+        if self.platform == Platform::MacOs {
+            stale::name_the_box(&mut calls, &self.known_elements());
+        }
         let mut steps = Vec::new();
         loop {
             // The phone's executor checks its own refs.
@@ -2685,11 +2855,23 @@ impl Agent {
         // draft the context holds ("Anyways." after a cancelled message pressed enter).
         let before = calls.len();
         let last = self.context_snapshot().last_call;
+        // "Louder" said twice, and the second one of "eleven": the same act is what is asked for.
+        let named = rep
+            .rules
+            .iter()
+            .any(|r| matches!(r.as_str(), "own.more_of_it" | "own.buttons"));
         calls.retain(|c| {
             !guard::is_unasked_submit(request, c)
-                && !guard::is_unasked_repeat(request, c, last.as_ref())
+                && (named || !guard::is_unasked_repeat(request, c, last.as_ref()))
                 && !self.is_unasked_send_click(request, c)
+                && !self.is_unasked_page_turn(request, c)
+                && !self.is_unasked_ring(request, c)
         });
+        if calls.is_empty() && before > 0 && !rep.calls.is_empty() {
+            // What was asked for ran before this: the press that is left out needs no word.
+            rep.rules.push("unasked_after_the_fact".into());
+            return Vec::new();
+        }
         if calls.is_empty() && before > 0 {
             rep.rules.push("unasked_submit_or_repeat".into());
             Self::refuse_plainly(rep, "That was a send or a repeat you did not ask for.");
@@ -2733,7 +2915,8 @@ impl Agent {
             rep.rules.push("dictation_kept".into());
         }
         self.fill_click_target(&mut calls);
-        self.point_by_colour(request, &mut calls, cancel, rep).await;
+        self.point_by_colour(request, &mut calls, trace, cancel, rep)
+            .await;
         let notes = match self
             .resolve_screen_refs(&mut calls, request, trace, cancel, rep)
             .await
@@ -2868,7 +3051,7 @@ impl Agent {
                 }
             }
             let call = match self.guard_pre(call, request, cancel, rep).await {
-                Pre::Run(c) => c,
+                Pre::Run(c) => self.as_pressed(c),
                 Pre::Skip => continue,
                 Pre::Stop => break,
             };
@@ -3203,9 +3386,6 @@ impl Agent {
         if appfix::fix_open_names(calls, &running, &apps) > 0 {
             rep.rules.push("app_name_matched".into());
         }
-        if !running.iter().any(|r| nf_core_types::is_browser(r)) {
-            return;
-        }
         if appfix::open_as_sites(calls, &running, &apps) > 0 {
             rep.rules.push("open_as_site".into());
         }
@@ -3303,6 +3483,15 @@ impl Agent {
             match tabfix::resolve_call(call, &tabs) {
                 Ok(true) => rep.rules.push("tab_name_resolved".into()),
                 Ok(false) => {}
+                // "Return to the shop" with no tab of that name: the page this one was opened from.
+                Err(_)
+                    if call.name == "browser_tab_switch"
+                        && tabfix::returns_to(request)
+                        && self.opened_from_a_page() =>
+                {
+                    *call = self.back_call();
+                    rep.rules.push("own.back".into());
+                }
                 Err(q) => {
                     rep.refusals.push(format!(
                         "{}: no tab fits the name (tab.no_fallback)",
@@ -3756,6 +3945,12 @@ impl Agent {
             rep.message = format!("{} {short}", rep.message);
         }
     }
+}
+
+/// A word without its marks, to find it again.
+fn spoken_form(w: &str) -> String {
+    w.trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
 }
 
 #[cfg(test)]

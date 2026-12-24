@@ -94,103 +94,16 @@ pub struct Corrector {
     cfg: CorrectorConfig,
 }
 
-/// Command words that are never a name, so they are never replaced on their own.
-const COMMAND: &[&str] = &[
-    "open",
-    "quit",
-    "close",
-    "hide",
-    "show",
-    "turn",
-    "on",
-    "off",
-    "the",
-    "volume",
-    "tab",
-    "tabs",
-    "to",
-    "by",
-    "percent",
-    "play",
-    "pause",
-    "next",
-    "set",
-    "up",
-    "down",
-    "of",
-    "in",
-    "a",
-    "mute",
-    "go",
-    "for",
-    "me",
-    "take",
-    "add",
-    "remove",
-    "from",
-    "dock",
-    "settings",
-    "can",
-    "you",
-    "please",
-    "hey",
-    "lock",
-    "sleep",
-    "click",
-    "clicks",
-    "tap",
-    "press",
-    "select",
-    "scroll",
-    "type",
-    "search",
-    "find",
-    "chat",
-    "chats",
-    "send",
-    "call",
-    "start",
-    "stop",
-    "make",
-    "mode",
-    "dark",
-    "light",
-    "window",
-    "screen",
-    "bright",
-    "brightness",
-    "new",
-    "back",
-    "here",
-    "there",
-    "this",
-    "that",
-    "switch",
-    "first",
-    "last",
-    "minimize",
-    "maximize",
-    "browser",
-    "app",
-    "could",
-    "would",
-    "video",
-    "like",
-    "reduce",
-    "increase",
-    "decrease",
-    "bring",
-    "front",
-    "again",
-    "right",
-    "left",
-    "top",
-    "bottom",
-    "it",
-    "and",
-    "then",
-    "also",
+/// What this adds to the command words of `nf-lexicon`, which are never a name.
+const MORE_COMMANDS: &[&str] = &[
+    "tabs", "switch", "first", "last", "minimize", "maximize", "browser", "app", "could", "would",
+    "video", "like", "reduce", "increase", "decrease", "bring", "front", "again", "right", "left",
+    "top", "bottom", "it", "and", "then", "also",
 ];
+
+fn is_command(w: &str) -> bool {
+    nf_lexicon::PROTECT.contains(&w) || MORE_COMMANDS.contains(&w)
+}
 
 /// Ordinary English words a recogniser may produce for a name. A span made of one of these
 /// needs more evidence than an unusual word.
@@ -590,9 +503,7 @@ impl Corrector {
                 let in_verbatim = start >= verbatim_from;
                 let words: Vec<String> = span.iter().map(|t| t.core.clone()).collect();
                 let sp = Phrase::from_words(words.clone());
-                if len == 1
-                    && (COMMAND.contains(&words[0].as_str()) || words[0].chars().count() < 4)
-                {
+                if len == 1 && (is_command(words[0].as_str()) || words[0].chars().count() < 4) {
                     continue;
                 }
                 // The usual guards: no filler, no loose edge, no function word inside. A span
@@ -602,7 +513,7 @@ impl Corrector {
                     || sp.has_loose_edge()
                     || (len > 1 && words.iter().any(|w| STOP.contains(&w.as_str()))));
                 // A span whose every word is a command word is a command, not a name.
-                if words.iter().all(|w| COMMAND.contains(&w.as_str())) {
+                if words.iter().all(|w| is_command(w.as_str())) {
                     continue;
                 }
                 let before = if start > 0 {
@@ -900,7 +811,7 @@ fn same_letters(a: &str, b: &str) -> bool {
 fn is_filler_run(words: &[String]) -> bool {
     words
         .iter()
-        .all(|w| STOP.contains(&w.as_str()) || COMMAND.contains(&w.as_str()))
+        .all(|w| STOP.contains(&w.as_str()) || is_command(w.as_str()))
 }
 
 #[cfg(test)]
