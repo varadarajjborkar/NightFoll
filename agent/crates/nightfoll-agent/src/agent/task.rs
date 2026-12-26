@@ -60,6 +60,11 @@ impl Agent {
             .clone()
     }
 
+    /// Show the look after a step the list of the task it belongs to. Off until it is measured.
+    pub fn set_checklist(&mut self, on: bool) {
+        self.checklist = on;
+    }
+
     /// Whether a task is running now.
     pub fn task_active(&self) -> bool {
         self.task.active.load(Ordering::SeqCst)

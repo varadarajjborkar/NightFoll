@@ -23,6 +23,7 @@ mod client;
 mod context;
 mod error;
 mod inline;
+mod letters;
 mod planner;
 mod sse;
 mod tools;
@@ -36,6 +37,7 @@ pub use context::{
 };
 pub use error::PlannerError;
 pub use inline::parse_inline_tool_calls;
-pub use planner::{Answer, NextStep, PlanOutput, PlanRequest, Planner, PriorStep};
+pub use letters::{Done, Pick, MOST};
+pub use planner::{AheadStep, Answer, NextStep, PlanOutput, PlanRequest, Planner, PriorStep};
 pub use sse::{SseDecoder, StreamAccumulator};
 pub use tools::{ToolSet, ToolSetOptions};

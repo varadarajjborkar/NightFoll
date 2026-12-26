@@ -17,11 +17,13 @@ SOURCE = sys.argv.pop(1) if len(sys.argv) > 1 and sys.argv[1].endswith(".py") an
 class Wide(unittest.TestCase):
     def test_scripted_runs(self):
         families = wide_gen.load(SOURCE)
-        self.assertEqual(len(families), 12)
+        if SOURCE is None:
+            self.assertEqual(len(families), 12)
         for name, fn in families:
             cases, scripts = wide_gen.build(name, "t", fn)
             with self.subTest(family=name):
-                self.assertEqual(len(cases), 8)
+                if SOURCE is None:
+                    self.assertEqual(len(cases), 8)
                 self.assertTrue(all(1 <= len(c["turns"]) <= 5 for c in cases))
             for case, world, t in scripts:
                 with self.subTest(case=case, say=t["say"]):

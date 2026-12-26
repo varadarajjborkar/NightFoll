@@ -11,7 +11,7 @@
 use crate::resolve::{has_reference, Resolution};
 use crate::rules::{call, rule, Built, Env, Rule, View};
 use nf_core_types::ToolCall;
-use regex::Captures;
+use regex::{Captures, Regex};
 use serde_json::{json, Value};
 
 const SITE: &str = r"[A-Za-z0-9][A-Za-z0-9 .+#]{0,60}?";
@@ -165,6 +165,40 @@ fn new_tab_site(c: &Captures<'_>, env: &Env<'_>) -> Built {
         }
         _ => Built::Skip,
     }
+}
+
+/// "Go to youtube.com/@name/videos", "open Chrome and go to shop.com/find?q=red+hat": an address
+/// written out with a path. It is opened as it stands; the rules on spoken words drop its marks.
+pub(crate) fn written_address(raw: &str) -> Option<ToolCall> {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        let pat = r"(?i)^(?:please |can you |could you )*(?:(?:open|launch|start) (?:up )?(?P<b>{BROWSERS})(?: and then| and| then|,) )?(?:go to|open|open up|visit|browse to|navigate to|take me to|head to) (?P<a>\S+?)(?: (?:in|on|with) (?P<c>{BROWSERS}))?(?: please)?[.!?]?$"
+            .replace("{BROWSERS}", BROWSERS);
+        Regex::new(&pat).expect("written address pattern")
+    });
+    let c = re.captures(raw.trim())?;
+    let said = &c["a"];
+    let (scheme, rest) = match said.split_once("://") {
+        Some((s, r)) if s.eq_ignore_ascii_case("http") => ("http", r),
+        Some((s, r)) if s.eq_ignore_ascii_case("https") => ("https", r),
+        Some(_) => return None,
+        None => ("https", said),
+    };
+    let cut = rest.find(['/', '?', '#'])?;
+    let (host, path) = rest.split_at(cut);
+    // A name and a password before the host, or a port, are not for this rule.
+    let plain = path.len() > 1
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !b"\"'<>\\`".contains(&b));
+    crate::psl::registrable(&host.to_lowercase()).filter(|_| plain)?;
+    let browser = c.name("b").or_else(|| c.name("c"));
+    let browser = match browser {
+        Some(b) => Some(browser_name(b.as_str())?),
+        None => None,
+    };
+    let url = format!("{scheme}://{}{path}", host.to_lowercase());
+    Some(browser_call(&url, browser))
 }
 
 fn browser_call(url: &str, browser: Option<&str>) -> ToolCall {
@@ -353,4 +387,55 @@ pub(crate) fn web(r: &mut Vec<Rule>) {
         r"(?:search(?: for)?|look up|lookup|find|google) (?P<q>.+?) (?:on|in|using|with) google",
         search_call,
     ));
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::written_address;
+
+    #[test]
+    fn an_address_with_a_path_is_opened_as_it_stands() {
+        for (said, url, browser) in [
+            (
+                "go to youtube.com/@name/videos",
+                "https://youtube.com/@name/videos",
+                None,
+            ),
+            (
+                "Open Chrome and go to Shop.com/Find?q=red+hat&x=1",
+                "https://shop.com/Find?q=red+hat&x=1",
+                Some("Google Chrome"),
+            ),
+            (
+                "visit http://my-site.co.in/a-b/c.html.",
+                "http://my-site.co.in/a-b/c.html",
+                None,
+            ),
+            (
+                "please open docs.example.org/a#top in Safari",
+                "https://docs.example.org/a#top",
+                Some("Safari"),
+            ),
+        ] {
+            let c = written_address(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!(c.arguments["url"], url, "{said}");
+            assert_eq!(
+                c.arguments.get("browser").and_then(|b| b.as_str()),
+                browser,
+                "{said}"
+            );
+        }
+        for said in [
+            "go to youtube.com",
+            "open notes/todo.txt",
+            "open ~/Downloads/report.pdf",
+            "go to file:///etc/hosts",
+            "go to user:pw@site.com/x",
+            "go to the page and/or the tab",
+            "open and/or",
+            "go to site.com/a and then scroll down",
+        ] {
+            assert!(written_address(said).is_none(), "{said}");
+        }
+    }
 }

@@ -225,6 +225,15 @@ pub fn content_elements(els: &[Element]) -> Vec<Element> {
 /// result" is one of these, not a chip, an account button or a link of the footer. Empty when the
 /// page has fewer than two.
 pub fn headline_links(els: &[Element]) -> Vec<Element> {
+    let mut out = headlines_in_view(els);
+    if out.len() < 2 {
+        out.clear();
+    }
+    out
+}
+
+/// The same, also when only one of them is in view.
+pub(crate) fn headlines_in_view(els: &[Element]) -> Vec<Element> {
     let holds = |a: (i64, i64, i64, i64), b: (i64, i64, i64, i64)| {
         a.0 <= b.0 + 2 && a.1 <= b.1 + 2 && a.0 + a.2 + 2 >= b.0 + b.2 && a.1 + a.3 + 2 >= b.1 + b.3
     };
@@ -248,9 +257,6 @@ pub fn headline_links(els: &[Element]) -> Vec<Element> {
     let frames: Vec<_> = out.iter().map(|e| e.frame.unwrap_or_default()).collect();
     let mut seen = crate::seen::seen_well(&frames, els).into_iter();
     out.retain(|_| seen.next().unwrap_or(true));
-    if out.len() < 2 {
-        out.clear();
-    }
     out
 }
 

@@ -112,6 +112,26 @@ fn exact<'a>(said: &str, paths: &'a [Vec<String>]) -> Option<&'a Vec<String>> {
     hits.next().is_none().then_some(one)
 }
 
+/// The one command of the menus with exactly the title of a control: the same act by another way.
+/// A control that takes something away or sends it has to be pressed itself or not at all.
+fn same_as<'a>(label: &str, paths: &'a [Vec<String>]) -> Option<&'a Vec<String>> {
+    let title = |t: &str| {
+        t.trim()
+            .trim_end_matches(['\u{2026}', '.'])
+            .trim()
+            .to_lowercase()
+    };
+    let label = title(label);
+    if label.is_empty() || nf_screen::is_risky(&label) {
+        return None;
+    }
+    let mut hits = paths
+        .iter()
+        .filter(|p| p.last().is_some_and(|l| title(l) == label));
+    let one = hits.next()?;
+    hits.next().is_none().then_some(one)
+}
+
 /// "Hide the sidebar" where the menu, last read before it was shown, still says "Show Sidebar": the
 /// command with its title turned round. The executor reads the title again from the open menu.
 fn turned(said: &str, paths: &[Vec<String>]) -> Option<Vec<String>> {
@@ -290,6 +310,43 @@ impl Agent {
         paths
     }
 
+    /// Take the command of the menu when a control can not be pressed. Off until it is measured.
+    pub fn set_by_the_menu(&mut self, on: bool) {
+        self.by_the_menu = on;
+    }
+
+    /// A press that did not go through (covered, too small, off the screen), as the command of the
+    /// same name in the menus of the app. macOS runs it without the pointer, as its key would.
+    pub(super) async fn same_by_the_menu(
+        &self,
+        steps: &[PriorStep],
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<ToolCall> {
+        let last = steps.last()?;
+        if !self.by_the_menu || last.call.name != "ui_click" || last.outcome.is_uncertain() {
+            return None;
+        }
+        let plain = last
+            .call
+            .arguments
+            .as_object()
+            .is_some_and(|a| a.keys().all(|k| k == "ref"));
+        let label = rep
+            .calls
+            .last()
+            .filter(|c| c.ok == Some(false))?
+            .on
+            .clone()?;
+        if !plain {
+            return None;
+        }
+        let paths = self.app_menus(cancel).await;
+        let path = same_as(&label, &paths)?;
+        rep.rules.push("by_the_menu".into());
+        Some(ToolCall::new("menu_select", json!({ "path": path })))
+    }
+
     /// Something ran: "Show Sidebar" may now read "Hide Sidebar".
     pub(super) fn menus_changed(&self) {
         self.menus.lock().unwrap_or_else(|e| e.into_inner()).at = None;
@@ -454,6 +511,26 @@ mod tests {
             Some("Show Word Count")
         );
         assert_eq!(top("open the invoice"), None);
+    }
+
+    #[test]
+    fn a_control_is_found_again_as_the_command_of_the_same_name_only() {
+        let p: Vec<Vec<String>> = [
+            ["View", "Zoom In"],
+            ["View", "Show Sidebar"],
+            ["Format", "Bold"],
+            ["Edit", "Copy"],
+            ["Style", "Copy"],
+            ["File", "Delete"],
+        ]
+        .iter()
+        .map(|x| x.iter().map(|s| (*s).to_string()).collect())
+        .collect();
+        assert_eq!(same_as("Zoom In", &p), Some(&p[0]));
+        assert_eq!(same_as(" bold\u{2026}", &p), Some(&p[2]));
+        for l in ["Zoom", "", "Copy", "Delete"] {
+            assert_eq!(same_as(l, &p), None, "{l}");
+        }
     }
 
     #[test]

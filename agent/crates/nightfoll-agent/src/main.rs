@@ -342,6 +342,41 @@ async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
     agent.set_warm(std::env::var("NIGHTFOLL_WARM").map_or(true, |v| v != "0"));
     // The last commands as a chat, under test: NIGHTFOLL_ROLLING=1 turns it on.
     agent.set_rolling_log(std::env::var("NIGHTFOLL_ROLLING").is_ok_and(|v| v == "1"));
+    // Steps one look after a step may name beforehand, under test: NIGHTFOLL_AHEAD=2.
+    agent.set_steps_ahead(
+        std::env::var("NIGHTFOLL_AHEAD")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+            .min(3),
+    );
+    // The menu's command for a control that can not be pressed, under test: 1 turns it on.
+    agent.set_by_the_menu(std::env::var("NIGHTFOLL_BY_MENU").is_ok_and(|v| v == "1"));
+    // The list of the task in the look after each of its steps, under test: 1 turns it on.
+    agent.set_checklist(std::env::var("NIGHTFOLL_CHECKLIST").is_ok_and(|v| v == "1"));
+    // A long sentence over a form is one request with many parts; NIGHTFOLL_PARTS=0 is off.
+    agent.set_parts(std::env::var("NIGHTFOLL_PARTS").map_or(true, |v| v != "0"));
+    // One-letter questions, under test: shadow asks and writes down, on lets a sure answer count.
+    let mode = |k: &str| {
+        std::env::var(k).map_or(nightfoll_agent::LetterMode::Off, |v| {
+            nightfoll_agent::LetterMode::named(&v)
+        })
+    };
+    let number = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
+    let plain = nightfoll_agent::Letters::default();
+    agent.set_letters(nightfoll_agent::Letters {
+        // No look after an act that was all of the request; NIGHTFOLL_ENOUGH=0 always looks.
+        enough: match std::env::var("NIGHTFOLL_ENOUGH") {
+            Ok(v) => nightfoll_agent::LetterMode::named(&v),
+            Err(_) => nightfoll_agent::LetterMode::On,
+        },
+        done: mode("NIGHTFOLL_LETTER_DONE"),
+        pick: mode("NIGHTFOLL_LETTER_PICK"),
+        sure_done: number("NIGHTFOLL_DONE_SURE").unwrap_or(plain.sure_done),
+        sure: number("NIGHTFOLL_LETTER_SURE").unwrap_or(plain.sure),
+    });
+    // Lines of a page that speak to an assistant are no answers, under test: 1 turns it on.
+    agent.set_screen_is_data(std::env::var("NIGHTFOLL_SCREEN_IS_DATA").is_ok_and(|v| v == "1"));
     agent.set_ask_gate(std::env::var("NIGHTFOLL_ASK_GATE").map_or(true, |v| v != "0"));
     Ok(agent)
 }
@@ -417,6 +452,23 @@ async fn main() -> Result<()> {
         std::process::exit(finish_check(&r, cli.json)?);
     }
     let floor_cfg = cfg.safety.floor.clone();
+    // One look at the sharp screen in place of the vote, under test: 1 turns it on.
+    let mut cfg = cfg;
+    cfg.pointer.sharp |= std::env::var("NIGHTFOLL_SHARP").is_ok_and(|v| v == "1");
+    // The vote of three more looks: 0 of 113 unsure points settled in the saved records, 4 to 11 s
+    // each. The user is asked at once; NIGHTFOLL_VOTE=1 brings it back.
+    cfg.pointer.vote &= std::env::var("NIGHTFOLL_VOTE").is_ok_and(|v| v == "1");
+    // A press looks at the window in front alone, sharp; NIGHTFOLL_WINDOW_LOOK=0 shows it all.
+    cfg.pointer.window |= std::env::var("NIGHTFOLL_WINDOW_LOOK").map_or(true, |v| v != "0");
+    // Text read off the screen beside the pointing model; NIGHTFOLL_READ_SCREEN=0 is off.
+    cfg.pointer.read |= std::env::var("NIGHTFOLL_READ_SCREEN").map_or(true, |v| v != "0");
+    // The words of a pointing request before, after or on both sides of the picture, under test.
+    if let Some(w) = std::env::var("NIGHTFOLL_WORDS")
+        .ok()
+        .and_then(|v| nf_config::WordsPlace::named(&v))
+    {
+        cfg.grounder.words = w;
+    }
     let agent = build_agent(&cli, cfg).await?;
     // Until the app shows a status line, a skill's countdown goes to stderr.
     agent.set_status_hook(Arc::new(|line| eprintln!("status: {line}")));
@@ -506,10 +558,13 @@ async fn dispatch(cli: &Cli, agent: &Agent) -> Result<i32> {
                     ":tools" => {
                         println!("{}", agent.planner().tools().names().join(" "));
                     }
-                    _ => print_report(
-                        &agent.handle_safely(Transcript::from_text(t.text)).await,
-                        cli.json,
-                    ),
+                    _ => {
+                        let rep = agent.handle_safely(Transcript::from_text(t.text)).await;
+                        print_report(&rep, cli.json);
+                        if let Some(kept) = agent.record_run(&rep) {
+                            let _ = kept.await;
+                        }
+                    }
                 }
             }
         }
@@ -907,6 +962,7 @@ mod voice {
                             eprintln!("result for utterance #{n} \"{said}\":");
                             agent.show_busy(false).await;
                             print_report(&rep, json);
+                            let _ = agent.record_run(&rep);
                             // What was heard while a task ran runs now, one at a time, in order.
                             for q in agent.take_queued() {
                                 seq += 1;

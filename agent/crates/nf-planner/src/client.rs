@@ -58,6 +58,9 @@ pub struct ChatResult {
     /// Log probability of each generated token, when the client asked for them and the server
     /// sent them (llama.cpp sends them in streamed chunks too).
     pub token_logprobs: Vec<(String, f64)>,
+    /// The likeliest tokens for the first place of the reply with their log probabilities, when
+    /// they were asked for ([`ChatClient::one_token`]).
+    pub top_logprobs: Vec<(String, f64)>,
 }
 
 impl ChatResult {
@@ -115,6 +118,7 @@ pub struct ChatClient {
     max_tokens: u32,
     stream: bool,
     logprobs: bool,
+    top: u32,
     schema: Option<Value>,
 }
 
@@ -152,6 +156,7 @@ impl ChatClient {
             max_tokens: cfg.max_tokens,
             stream: cfg.stream,
             logprobs: false,
+            top: 0,
             schema: None,
         })
     }
@@ -171,6 +176,25 @@ impl ChatClient {
             max_tokens: 200,
             stream: false,
             logprobs: false,
+            ..self.clone()
+        }
+    }
+
+    /// The same with another limit on the length of a reply, in tokens.
+    pub fn at_most(mut self, max_tokens: u32) -> Self {
+        self.max_tokens = max_tokens;
+        self
+    }
+
+    /// A copy of this client that writes one token and tells the `top` likeliest ones.
+    pub fn one_token(&self, top: u32) -> Self {
+        Self {
+            schema: None,
+            temperature: 0.0,
+            max_tokens: 1,
+            stream: false,
+            logprobs: true,
+            top,
             ..self.clone()
         }
     }
@@ -216,6 +240,9 @@ impl ChatClient {
         }
         if self.logprobs {
             body["logprobs"] = json!(true);
+            if self.top > 0 {
+                body["top_logprobs"] = json!(self.top);
+            }
         }
         body
     }
@@ -458,7 +485,21 @@ pub(crate) fn parse_full_response(v: &Value) -> Result<ChatResult, PlannerError>
             });
         }
     }
+    let pairs = |a: Option<&Value>| -> Vec<(String, f64)> {
+        a.and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|t| {
+                Some((
+                    t.get("token")?.as_str()?.to_string(),
+                    t.get("logprob")?.as_f64()?,
+                ))
+            })
+            .collect()
+    };
+    let told = choice.get("logprobs").and_then(|l| l.get("content"));
     Ok(ChatResult {
+        top_logprobs: pairs(told.and_then(|c| c.get(0)?.get("top_logprobs"))),
         content,
         tool_calls: calls,
         finish_reason: choice
@@ -469,21 +510,7 @@ pub(crate) fn parse_full_response(v: &Value) -> Result<ChatResult, PlannerError>
         ttft: None,
         elapsed: Duration::ZERO,
         retries: 0,
-        token_logprobs: choice
-            .get("logprobs")
-            .and_then(|l| l.get("content"))
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|t| {
-                        Some((
-                            t.get("token")?.as_str()?.to_string(),
-                            t.get("logprob")?.as_f64()?,
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        token_logprobs: pairs(told),
     })
 }
 

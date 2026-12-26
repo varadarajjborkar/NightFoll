@@ -316,12 +316,94 @@ fn after_a_complaint(text: &str) -> Option<String> {
 /// that came before it.
 pub(super) fn mended(text: &str, before: Option<&str>) -> Option<String> {
     only_a_scroll(text)
+        .or_else(|| every_window(text))
         .or_else(|| wanted_instead(text))
         .or_else(|| on_the_other_side(text, before))
         .or_else(|| named_twice(text))
         .or_else(|| typed_again(text))
         .or_else(|| after_a_complaint(text))
         .filter(|t| t != text)
+}
+
+/// "Click on the third, uh, no I get it", "That's not the third video. Anyways.": what was begun is
+/// left alone in the same breath.
+pub(super) fn is_let_go(text: &str) -> bool {
+    let all: Vec<String> = words(text)
+        .into_iter()
+        .filter(|x| !HESITATION.contains(&x.as_str()))
+        .collect();
+    let s = all.join(" ");
+    let ends = [
+        "no i get it",
+        "no i got it",
+        "no never mind",
+        "never mind",
+        "nevermind",
+        "no forget it",
+        "no leave it",
+        "no it's fine",
+        "no that's fine",
+    ]
+    .iter()
+    .any(|e| s.ends_with(e));
+    let shrugs = matches!(
+        all.last().map(String::as_str),
+        Some("anyways" | "anyway" | "whatever")
+    ) && ["that's not ", "that isn't ", "that is not ", "it's not "]
+        .iter()
+        .any(|b| s.starts_with(b));
+    // "Type never mind" is what is to be typed.
+    let dictated = all.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "type" | "write" | "say" | "send" | "reply" | "search" | "tell" | "called"
+        )
+    });
+    all.len() > 2 && !dictated && (ends || shrugs)
+}
+
+/// "Show me all the windows which are open right now": macOS has a view for that.
+fn every_window(text: &str) -> Option<String> {
+    let w: Vec<String> = words(text)
+        .into_iter()
+        .filter(|x| {
+            !HESITATION.contains(&x.as_str())
+                && !matches!(
+                    x.as_str(),
+                    "the"
+                        | "my"
+                        | "of"
+                        | "me"
+                        | "which"
+                        | "that"
+                        | "are"
+                        | "right"
+                        | "now"
+                        | "currently"
+                        | "please"
+                        | "or"
+                        | "rather"
+                        | "could"
+                        | "can"
+                        | "would"
+                        | "you"
+                        | "just"
+                        | "okay"
+                        | "i"
+                        | "want"
+                        | "to"
+                        | "let"
+                        | "have"
+                )
+        })
+        .collect();
+    let w: Vec<&str> = w.iter().map(String::as_str).collect();
+    let all = matches!(
+        w.as_slice(),
+        ["show" | "see" | "view" | "display", "all" | "every", rest @ ..]
+            if matches!(rest, ["windows" | "window"] | ["open", "windows"] | ["windows", "open"])
+    );
+    all.then(|| "open Mission Control".to_string())
 }
 
 /// "Thirty two thousand": a number and no word of what to do with it. A video says such things.
@@ -407,6 +489,46 @@ mod tests {
     }
 
     // All of these are from the demo of 26 December.
+    #[test]
+    fn what_is_let_go_is_not_done() {
+        for t in [
+            "Could you please click on the third uh yeah yeah no I get it.",
+            "That's not the third video. Uh anyways.",
+            "open the settings, never mind",
+        ] {
+            assert!(is_let_go(t), "{t}");
+        }
+        for t in [
+            "Uh minimize the terminal, yeah, anyways. Um open helium browser.",
+            "click on Never Mind the Gap",
+            "Uh anyways, could you scroll down",
+            "that's not the one, click on the second",
+            "type no it's fine with me",
+            "uh type never mind",
+        ] {
+            assert!(!is_let_go(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn all_windows_have_a_view_of_their_own() {
+        for t in [
+            "Uh or rather could you please show me uh all the windows which are open right now.",
+            "show me all open windows",
+            "I want to see all my windows",
+        ] {
+            assert_eq!(m(t).as_deref(), Some("open Mission Control"), "{t}");
+        }
+        for t in [
+            "close all windows",
+            "show me all the windows of Chrome",
+            "show all tabs",
+            "show me the window",
+        ] {
+            assert_ne!(m(t).as_deref(), Some("open Mission Control"), "{t}");
+        }
+    }
+
     #[test]
     fn a_scroll_said_in_several_starts() {
         assert_eq!(

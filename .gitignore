@@ -49,3 +49,6 @@ node_modules/
 # vendored lookup tables compiled into nf-fastpath (small text, licences in DATA.md)
 !agent/crates/nf-fastpath/data/
 infra/kaggle/kernels/nfdata_napack3/run.py
+showcase/
+*.mp4
+*.mov

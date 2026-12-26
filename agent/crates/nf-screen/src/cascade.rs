@@ -44,6 +44,8 @@ pub enum Step {
     Eliminate,
     /// A majority of zoomed re-grounding passes agree.
     Vote,
+    /// A look at the sharp part of the screen agrees with the first one and is sure.
+    Sharp,
 }
 
 impl Step {
@@ -55,6 +57,7 @@ impl Step {
             Step::Context => "context",
             Step::Eliminate => "eliminate",
             Step::Vote => "vote",
+            Step::Sharp => "sharp",
         }
     }
 }

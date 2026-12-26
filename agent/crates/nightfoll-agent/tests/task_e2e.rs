@@ -274,3 +274,43 @@ async fn a_stop_word_cancels_a_running_task_and_another_request_waits_for_it() {
     assert_eq!(a.take_queued(), ["open Comet and play the video"]);
     assert!(a.hear_during_task("stop").is_none());
 }
+
+/// The looks after the steps of a task whose last one is a press, as the model read them.
+async fn looks_of_a_task(checklist: bool) -> Vec<String> {
+    let mock = machine(true);
+    let model = MockOpenAi::start().await;
+    model.set_fallback(|r| {
+        let sys = r["messages"][0]["content"].as_str().unwrap_or("");
+        if sys.contains("one step at a time") {
+            return MockReply::Text(
+                json!({"have": "", "left": "", "next": "none", "on": 0, "text": ""}).to_string(),
+            );
+        }
+        let user = r["messages"].to_string();
+        if user.contains("now 3 of") {
+            return MockReply::ToolCalls(vec![("ui_click".into(), json!({"ref": "e2"}))]);
+        }
+        editor_model(r, "buy milk", false)
+    });
+    let mut a = agent(mock, &model).await;
+    a.set_finish_requests(true);
+    a.set_checklist(checklist);
+    say(&a, "open TextEdit, type buy milk, set the margin to wide").await;
+    user_messages(&model)
+        .into_iter()
+        .filter(|m| m.starts_with("They asked:"))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_look_after_a_step_sees_the_list_only_when_it_is_told_to() {
+    let with = looks_of_a_task(true).await;
+    assert!(!with.is_empty(), "no look was taken");
+    for m in &with {
+        assert!(m.contains("Do only the line \"now\""), "{m}");
+        assert!(m.contains("of 3: "), "{m}");
+    }
+    for m in looks_of_a_task(false).await {
+        assert!(!m.contains("Do only the line"), "{m}");
+    }
+}

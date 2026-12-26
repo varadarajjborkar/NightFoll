@@ -138,7 +138,7 @@ async fn main() {
         cfg.perception.settle_cap_ms = 50;
         cfg.chains.settle_ms = 5;
         let inst = Some(world.installed());
-        let agent = Agent::new(
+        let mut agent = Agent::new(
             cfg,
             AgentOptions {
                 platform: test_platform(),
@@ -150,6 +150,19 @@ async fn main() {
         )
         .await
         .expect("agent");
+        // As the program itself runs (main.rs); without this the look after a step never comes,
+        // and with it nothing that is shown to that look.
+        let on = |k: &str| std::env::var(k).is_ok_and(|v| v == "1");
+        agent.set_finish_requests(!on("NIGHTFOLL_NO_FINISH"));
+        agent.set_answer_questions(true);
+        agent.set_restate(true);
+        agent.set_checklist(on("NIGHTFOLL_CHECKLIST"));
+        agent.set_steps_ahead(
+            std::env::var("NIGHTFOLL_AHEAD")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+        );
         let t0 = std::time::Instant::now();
         let rep = agent
             .handle(Transcript::from_text(c.utterance.clone()))
@@ -220,6 +233,7 @@ async fn main() {
             "false_success": claimed && !world_ok, "lost": lost, "split_ok": split_ok, "ordered": true,
             "duplicate": dup, "end_ok": end_ok, "over_asked": end == "asked" && exp.kind != "asked",
             "said": [rep.message.clone()], "log": log, "facts": facts,
+            "rules": rep.rules, "looks": rep.looks,
             "calls": rep.calls.iter().map(|c| format!("{} {}", c.tool, c.args)).collect::<Vec<_>>(),
             "ms": t0.elapsed().as_secs_f64() * 1000.0,
         });

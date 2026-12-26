@@ -186,8 +186,36 @@ pub struct GrounderConfig {
     /// Host and model of the grounder VLM.
     #[serde(flatten)]
     pub host: ModelHost,
+    /// Where the words of the request stand to the picture. Another place than `after` only once
+    /// it is measured.
+    pub words: WordsPlace,
     /// Test-time zoom (second pass on a crop around the first click).
     pub zoom: ZoomConfig,
+}
+
+/// Where the words of a pointing request stand to its picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WordsPlace {
+    /// Behind it, the order the model was trained with.
+    #[default]
+    After,
+    /// Before it.
+    Before,
+    /// The same words on both sides.
+    Both,
+}
+
+impl WordsPlace {
+    /// `after`, `before` or `both`; nothing for any other word.
+    pub fn named(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "after" => Some(Self::After),
+            "before" => Some(Self::Before),
+            "both" => Some(Self::Both),
+            _ => None,
+        }
+    }
 }
 
 /// How the grounder uses its second, zoomed pass.
@@ -237,6 +265,7 @@ impl Default for GrounderConfig {
                 timeout_ms: 30_000,
                 ..ModelHost::default()
             },
+            words: WordsPlace::After,
             zoom: ZoomConfig::default(),
         }
     }
@@ -772,6 +801,16 @@ pub struct PointerConfig {
     /// majority resolves the point. Costs `len(vote_scales)` grounder calls per candidate point
     /// (about 2 s each on the laptop host), only on points the cheaper steps did not resolve.
     pub vote: bool,
+    /// In place of the vote: one look at a part of the screen with all its pixels, which must agree
+    /// with the first point and be sure of itself. Off
+    /// until it is measured.
+    pub sharp: bool,
+    /// For a press, look at the window in front alone, with all its pixels, and not at the whole
+    /// screen with one pixel a point. Off until it is measured.
+    pub window: bool,
+    /// Read the text of the front window off the screen beside the pointing model: a line that says
+    /// just the name asked for is the target. Off until it is measured.
+    pub read: bool,
     /// Crop sizes of the vote passes, as fractions of each image side.
     pub vote_scales: Vec<f32>,
     /// Fewest agreeing passes (the first and second pass count) that make a vote.
@@ -795,6 +834,9 @@ impl Default for PointerConfig {
             skip_verify_conf: 0.70,
             cascade: true,
             vote: true,
+            sharp: false,
+            window: false,
+            read: false,
             vote_scales: vec![0.5, 0.33, 0.22],
             vote_min: 3,
             record: false,

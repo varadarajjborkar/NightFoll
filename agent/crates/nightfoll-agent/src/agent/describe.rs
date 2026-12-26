@@ -140,6 +140,10 @@ impl Agent {
         if !presses(ask) || ELSEWHERE.iter().any(|w| low.contains(w)) {
             return None;
         }
+        // "Go to shop.com/find?q=red+hat": what stands in an address describes nothing on the screen.
+        if super::salience::has_address(&low) {
+            return None;
+        }
         let said = spatial::said(ask);
         let colour = said
             .names

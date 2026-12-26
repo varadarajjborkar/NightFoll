@@ -244,6 +244,16 @@ impl FastPath {
         if plain.is_empty() {
             return Decision::Defer(DeferReason::Empty);
         }
+        if let Some(c) = crate::webrules::written_address(text) {
+            if self.available.as_ref().is_none_or(|a| a.contains(&c.name)) {
+                return Decision::Match(FastMatch {
+                    calls: vec![c],
+                    rules: vec!["site.written_address"],
+                    resolutions: Vec::new(),
+                    web_search: None,
+                });
+            }
+        }
         let outcome = match self.clause(&plain, text, ctx, &res, true) {
             Clause::Match(h) => Ok(vec![h]),
             Clause::Defer(DeferReason::NoMatch) => {

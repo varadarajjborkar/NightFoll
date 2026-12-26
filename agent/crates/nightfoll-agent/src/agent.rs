@@ -13,11 +13,13 @@ mod describe;
 mod dictation;
 mod digest;
 mod elsewhere;
+mod enough;
 mod evidence;
 mod finish;
 mod followup;
 mod guard;
 mod history;
+mod letter;
 mod license;
 mod macintents;
 mod mended;
@@ -25,6 +27,7 @@ mod menus;
 mod named;
 mod nthplace;
 mod owntabs;
+mod parts;
 mod perception;
 mod phone;
 mod place;
@@ -36,6 +39,7 @@ mod pressing;
 mod question;
 mod repair;
 mod reword;
+mod runrec;
 mod salience;
 mod scrollfix;
 mod sense;
@@ -52,6 +56,7 @@ use attention::{AttState, AttnOpen};
 use caption::{CaptionConfirmer, Captions};
 use digest::DigestState;
 use history::HistoryState;
+pub use letter::{LetterMode, Letters};
 use perception::{Px, ScreenRoute};
 use phone::{PhoneHub, Routed};
 use skills::Drafts;
@@ -269,6 +274,9 @@ enum Gate {
     Refuse(Reason),
 }
 
+/// A read of the form in front: when, the epoch of the screen, the elements, the trace.
+type FormSeen = (Instant, u64, Vec<nf_screen::Element>, String);
+
 /// The request pipeline.
 pub struct Agent {
     cfg: Config,
@@ -342,6 +350,19 @@ pub struct Agent {
     own_tabs: owntabs::OwnTabs,
     /// Questions are answered from what can be read, on a path that runs no action.
     answer_questions: bool,
+    /// The one-letter questions (`agent/letter.rs`).
+    letters: Letters,
+    /// A control that can not be pressed is taken from the menu when it has the same command.
+    by_the_menu: bool,
+    /// The look after a step sees the list of the task it belongs to.
+    checklist: bool,
+    /// A long sentence over a form is one request with many parts (`agent/parts.rs`).
+    parts: bool,
+    /// The form a sentence was read over: when, the epoch of the screen, the elements and the
+    /// trace the read was made under.
+    form_seen: Mutex<Option<FormSeen>>,
+    /// An answer that rests on a line written for a machine is looked for again without it.
+    screen_is_data: bool,
     /// A request goes on until the screen shows it, not only through its first plan.
     finish_requests: bool,
     /// The page as it was before the last press on it.
@@ -575,6 +596,12 @@ impl Agent {
             coming_up: Mutex::default(),
             ask_gate: false,
             answer_questions: false,
+            letters: Letters::default(),
+            by_the_menu: false,
+            checklist: false,
+            parts: false,
+            form_seen: Mutex::new(None),
+            screen_is_data: false,
             finish_requests: false,
             asked_which: Mutex::new(None),
             counted_last: Mutex::new(None),
@@ -730,15 +757,29 @@ impl Agent {
         target: &str,
     ) -> Result<Shot, String> {
         let g = trace.stage("capture");
-        let shot = self
-            .mcp
+        let shot = Self::capture_with(&self.mcp, cancel, target).await;
+        g.finish();
+        shot
+    }
+
+    /// The capture itself, for a caller that outlives the request (the record of a run).
+    async fn capture_with(
+        mcp: &McpClient,
+        cancel: &CancelToken,
+        target: &str,
+    ) -> Result<Shot, String> {
+        let shot = mcp
             .call_tool(
                 "screen_capture",
                 json!({"target": target, "max_side": CAPTURE_MAX_SIDE}),
                 Self::call_opts(cancel, 5000),
             )
             .await;
-        g.finish();
+        Self::shot_of(shot)
+    }
+
+    /// The picture of a capture and where it is on the screen.
+    fn shot_of(shot: Result<nf_core_types::ToolOutcome, nf_mcp::McpError>) -> Result<Shot, String> {
         let shot = match shot {
             Ok(o) if o.ok => o,
             Ok(o) => return Err(format!("Could not capture the screen: {}", o.summary)),
@@ -816,7 +857,10 @@ impl Agent {
         } else {
             Vec::new()
         };
-        let shot = self.shot_for_window(shot, &els, trace, cancel).await;
+        let shot = match self.window_alone(&els, instruction, trace, cancel).await {
+            Some(w) => w,
+            None => self.shot_for_window(shot, &els, trace, cancel).await,
+        };
         // "chat at the top": the place goes to the grounder, not into the label.
         let placed = nf_screen::place_of(instruction)
             .map(|p| format!("{desc} {}", p.phrase()))
@@ -827,10 +871,44 @@ impl Agent {
             role: pointer::Role::Click,
             desc: &desc,
             instruction: &placed,
+            cancel,
         };
         let t = Instant::now();
-        let located = match self.locate(&shot, trace, &q, &els).await {
+        // Its words may be plain to read while accessibility knows nothing of it: the reader and
+        // the pointing model look at once, a line that says just that wins (as for `screen:` refs).
+        let pointing = self.locate(&shot, trace, &q, &els);
+        let located = if self.cfg.pointer.read {
+            let reading = self.read_off(&desc, &els, cancel);
+            tokio::pin!(reading, pointing);
+            let read = tokio::select! {
+                biased;
+                r = &mut reading => Ok(r),
+                p = &mut pointing => Err(p),
+            };
+            match read {
+                Ok(Some(at)) => {
+                    rep.rules.push("read_off_the_screen".into());
+                    return self
+                        .click_read(at, &desc, instruction, t, trace, cancel, rep, started)
+                        .await;
+                }
+                Ok(None) => pointing.await,
+                Err(p) => {
+                    tracing::info!(target: "nf_pointer", step = "read", "the pointing model answered before the reader");
+                    p
+                }
+            }
+        } else {
+            pointing.await
+        };
+        let located = match located {
             Ok(l) => l,
+            // Stopped while it looked: no question about it either.
+            Err(_) if cancel.is_cancelled() => {
+                rep.route = Route::Cancelled;
+                rep.message = "Cancelled.".into();
+                return None;
+            }
             Err(pointer::Miss::Unsure(question)) => {
                 rep.route = Route::Reply;
                 rep.message = question.clone();
@@ -870,6 +948,57 @@ impl Agent {
             self.finish_message(rep);
         }
         Some(grounded)
+    }
+
+    /// A click on a line read off the picture of the window, logged as the reader's.
+    #[allow(clippy::too_many_arguments)]
+    async fn click_read(
+        &self,
+        (x, y): (f64, f64),
+        desc: &str,
+        instruction: &str,
+        t: Instant,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> Option<Grounded> {
+        rep.pointer.push(crate::report::PointerResolution {
+            tool: "ui_click".into(),
+            reference: format!("screen:{desc}"),
+            role: "click".into(),
+            point: Some((x.round() as i64, y.round() as i64)),
+            source: "text".into(),
+            why: None,
+            ms: t.elapsed().as_secs_f64() * 1000.0,
+            check: None,
+            distance: None,
+            verify_ms: 0.0,
+        });
+        let call = ToolCall {
+            id: String::new(),
+            name: "ui_click".into(),
+            arguments: json!({ "x": x, "y": y }),
+        };
+        rep.route = Route::Planner;
+        let steps = self
+            .authorize_and_run(vec![call], instruction, false, trace, cancel, rep, started)
+            .await;
+        if rep.route != Route::Cancelled && rep.route != Route::Refused {
+            self.remember(instruction, &steps);
+            self.finish_message(rep);
+        }
+        // No model was asked: no passes, and the point is the one on the screen.
+        let at = nf_grounder::Point { x, y };
+        Some(Grounded {
+            point: at,
+            first: at,
+            window: None,
+            passes: 0,
+            zoom_used: false,
+            elapsed: t.elapsed(),
+            confidence: None,
+        })
     }
 
     /// Handle utterances from `source` until it ends, calling `on_report`
@@ -1507,6 +1636,12 @@ impl Agent {
             }
             _ => reword::plainly(&tr.text),
         };
+        let mut plain = plain;
+        if let Some(p) = &plain {
+            if self.restating_loses(&tr.text, p).await {
+                (plain, rules) = (None, vec!["parts.said_as_it_was".to_string()]);
+            }
+        }
         if let Some(plain) = plain {
             rules.push("reworded".into());
             let kept: HashSet<String> = plain.split_whitespace().map(spoken_form).collect();
@@ -1530,6 +1665,7 @@ impl Agent {
         let trace = Trace::new();
         let cancel = self.hub.arm();
         let mut rep = RequestReport::new(trace.id().to_string(), tr.text.clone());
+        self.adopt_form_read(&rep.trace_id);
         let mut tr = tr;
         self.take_how(&mut tr);
         self.wait_for_the_opened(&cancel).await;
@@ -2132,12 +2268,15 @@ impl Agent {
         if !rep.rules.iter().any(|r| r == "own.buttons") {
             self.hold_blind_typing(&mut calls, &tr.text, cancel, rep)
                 .await;
+            self.values_first(&mut calls, &tr.text, cancel, rep).await;
         }
         if calls.is_empty()
-            && rep
-                .rules
-                .iter()
-                .any(|r| r == "look_before_typing" || r == "look_first" || r.starts_with("held."))
+            && rep.rules.iter().any(|r| {
+                matches!(
+                    r.as_str(),
+                    "look_before_typing" | "look_first" | "parts.values_first"
+                ) || r.starts_with("held.")
+            })
         {
             return;
         }
@@ -2216,6 +2355,19 @@ impl Agent {
             if rep.rules.last().is_some_and(|r| r == menus::GREYED) {
                 self.remember(&tr.text, &steps);
                 return;
+            }
+        }
+        // The control could not be pressed, and the menu has the same command.
+        if !cancel.is_cancelled() {
+            if let Some(c) = self.same_by_the_menu(&steps, cancel, rep).await {
+                let ran = self
+                    .authorize_and_run(vec![c], &tr.text, false, trace, cancel, rep, started)
+                    .await;
+                if !ran.is_empty() && ran.iter().all(|s| s.outcome.ok) {
+                    self.remember(&tr.text, &ran);
+                    self.finish_message(rep);
+                    return;
+                }
             }
         }
         // 2. One bounded replan after a failure the planner could fix. A close, quit or hide that
@@ -2650,7 +2802,12 @@ impl Agent {
                     && !evidence::clearly_asks(&tr.text)
                     && !(self.finish_requests
                         && (evidence::names_option(&tr.text, &self.px.last_elements())
-                            || evidence::fills_a_box(&tr.text, &self.px.last_elements())))
+                            || evidence::fills_a_box(&tr.text, &self.px.last_elements())
+                            || self.parts && {
+                                let els = self.px.last_elements();
+                                parts::fills_boxes(&tr.text, &els)
+                                    || parts::names_the_thing(&tr.text, &els)
+                            }))
                 {
                     // While a task is under way the words are read as part of it, and either
                     // judge can let the action through.
@@ -2958,7 +3115,9 @@ impl Agent {
         });
         calls.retain(|c| {
             !guard::is_unasked_submit(request, c)
-                && (named || !guard::is_unasked_repeat(request, c, last.as_ref()))
+                && (named
+                    || !guard::is_unasked_repeat(request, c, last.as_ref())
+                    || self.is_another_button(c, rep))
                 && !self.is_unasked_send_click(request, c)
                 && !self.is_unasked_page_turn(request, c)
                 && !self.is_unasked_ring(request, c)
@@ -3282,14 +3441,17 @@ impl Agent {
                         );
                     }
                     let mut outcome = Self::nothing_moved(&call, outcome);
-                    // A page that is still loading has nothing to scroll yet.
-                    if call.name == "ui_scroll"
-                        && !outcome.ok
-                        && self.finish_requests
-                        && self.platform != Platform::Android
-                        && !cancel.is_cancelled()
-                    {
-                        Self::nap(Duration::from_millis(900), cancel).await;
+                    // A page that is still loading, or a busy Mac, has nothing to scroll yet.
+                    for wait in [900, 1500] {
+                        if call.name != "ui_scroll"
+                            || outcome.ok
+                            || !self.finish_requests
+                            || self.platform == Platform::Android
+                            || cancel.is_cancelled()
+                        {
+                            break;
+                        }
+                        Self::nap(Duration::from_millis(wait), cancel).await;
                         let opts = Self::call_opts(cancel, 4000);
                         let args = call.arguments.clone();
                         if let Ok(o) = self.mcp.call_tool("ui_scroll", args, opts).await {

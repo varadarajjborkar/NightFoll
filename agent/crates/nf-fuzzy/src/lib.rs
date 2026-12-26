@@ -65,7 +65,8 @@ pub fn skeleton(k: &str) -> String {
 /// runs collapse to one `A` (aa, a, ee, i, oo, u and the final a or ah are the same), `th dh bh kh
 /// gh jh sh ph ch` fold to their plain consonant, `w` is `v`, `z` is `j`, a silent `h` and doubled
 /// letters vanish, `c` is `s` before e, i, y and `k` elsewhere, `y` is a vowel except before a vowel
-/// at the start ("Yash"). Two words with the same key sound alike for a listener who does not
+/// at the start ("Yash"), and `que` and `qui` inside a name are a plain k ("Marques", "Enrique"),
+/// at its start kv ("Quentin"). Two words with the same key sound alike for a listener who does not
 /// know the spelling.
 pub fn name_key(word: &str) -> String {
     let w: String = word
@@ -74,6 +75,9 @@ pub fn name_key(word: &str) -> String {
         .flat_map(char::to_lowercase)
         .collect();
     let mut t = w;
+    if let Some((first, rest)) = t.char_indices().nth(1).map(|(i, _)| t.split_at(i)) {
+        t = format!("{first}{}", rest.replace("que", "ke").replace("qui", "ki"));
+    }
     for (a, b) in [
         ("tch", "C"),
         ("ch", "C"),
@@ -428,6 +432,10 @@ mod tests {
             ("Rajesh Kumar", "Rajesh Kumaar"),
             ("Vaibhav Naudiyal", "Vybhav Naudial"),
             ("Katherine Lee", "Catherine Lee"),
+            ("Marcus Brownley", "Marques Brownlee"),
+            ("Enrike Soto", "Enrique Soto"),
+            ("Rakel Dias", "Raquel Dias"),
+            ("Kwentin Hale", "Quentin Hale"),
         ] {
             assert!(ph(a, b).is_some(), "{a} should sound like {b}");
         }
@@ -450,6 +458,8 @@ mod tests {
             ("Anita Desai", "Amit Desai"),
             ("Ishaan", "Ishita"),
             ("Mohan Das", "Mohit Das"),
+            ("Kentin Hale", "Quentin Hale"),
+            ("Marcus Brown", "Marques Bailey"),
         ] {
             assert!(ph(a, b).is_none(), "{a} must not match {b}: {:?}", ph(a, b));
         }

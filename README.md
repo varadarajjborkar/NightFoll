@@ -38,6 +38,8 @@ NightFoll is an open voice agent that controls your computer. It understands nat
 | "Reduce the sound by twenty percent", then "even more" | lowers the volume twice |
 | "Right click on the second file" | opens its context menu |
 | "Press seven plus eight equals" | presses each button of the calculator |
+| "Open the video by National Geographic" | finds the one from that channel |
+| "Open the fifth video" | counts on past the edge of the screen |
 
 ## How it works
 
@@ -209,6 +211,7 @@ NightFoll is experimental software. Supervise it, especially for actions that ca
 - Controls without accessible names are harder to find.
 - Requests that need the planner take 2 to 5 seconds.
 - Uncommon names may be misheard.
+- Filling in a whole form from one sentence does not always place every value.
 
 ## Contributing
 

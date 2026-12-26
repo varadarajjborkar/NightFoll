@@ -18,7 +18,7 @@
 
 use base64::Engine;
 use image::{imageops::FilterType, DynamicImage, GenericImageView};
-use nf_config::{GrounderConfig, PlannerConfig, ZoomConfig, ZoomMode};
+use nf_config::{GrounderConfig, PlannerConfig, WordsPlace, ZoomConfig, ZoomMode};
 use nf_planner::{ChatClient, PlannerError};
 use serde_json::{json, Value};
 use std::io::Cursor;
@@ -250,6 +250,7 @@ fn encode_jpeg(img: &DynamicImage) -> Result<String, GrounderError> {
 pub struct Grounder {
     client: ChatClient,
     zoom: ZoomConfig,
+    words: WordsPlace,
 }
 
 impl Grounder {
@@ -266,6 +267,7 @@ impl Grounder {
         Ok(Self {
             client: ChatClient::new(&planner_cfg)?.with_logprobs(),
             zoom: cfg.zoom.clone(),
+            words: cfg.words,
         })
     }
 
@@ -274,11 +276,15 @@ impl Grounder {
         &self.zoom
     }
 
-    fn message(b64: &str, instruction: &str) -> Value {
-        json!({"role": "user", "content": [
-            {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b64}")}},
-            {"type": "text", "text": ground_prompt(instruction)},
-        ]})
+    fn message(&self, b64: &str, instruction: &str) -> Value {
+        let picture = json!({"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b64}")}});
+        let words = json!({"type": "text", "text": ground_prompt(instruction)});
+        let content = match self.words {
+            WordsPlace::After => vec![picture, words],
+            WordsPlace::Before => vec![words, picture],
+            WordsPlace::Both => vec![words.clone(), picture, words],
+        };
+        json!({"role": "user", "content": content})
     }
 
     async fn ask(
@@ -297,7 +303,7 @@ impl Grounder {
     ) -> Result<((f64, f64), Option<f64>), GrounderError> {
         let r = self
             .client
-            .complete(&[Self::message(&encode_jpeg(img)?, instruction)], &[])
+            .complete(&[self.message(&encode_jpeg(img)?, instruction)], &[])
             .await?;
         let conf = r.digit_confidence();
         match parse_point(&r.content) {
@@ -379,6 +385,32 @@ impl Grounder {
             }
         }
         Ok(out)
+    }
+
+    /// One look at a picture that already is the part to look at: brought to the size of a crop,
+    /// asked once. The point is in the pixels of `bytes`, with the confidence of its digits.
+    pub async fn look_encoded(
+        &self,
+        bytes: &[u8],
+        instruction: &str,
+    ) -> Result<(Point, Option<f64>), GrounderError> {
+        let img =
+            image::load_from_memory(bytes).map_err(|e| GrounderError::Image(e.to_string()))?;
+        let (w, h) = img.dimensions();
+        if w == 0 || h == 0 {
+            return Err(GrounderError::EmptyImage);
+        }
+        let (cw, ch) = fill_pixels(w, h, MAX_PIXELS);
+        let (p, conf) = self
+            .ask_conf(&img.resize_exact(cw, ch, FilterType::Lanczos3), instruction)
+            .await?;
+        let whole = Window {
+            x0: 0,
+            y0: 0,
+            x1: w,
+            y1: h,
+        };
+        Ok((map_back(p, whole), conf))
     }
 
     async fn zoom_pass(

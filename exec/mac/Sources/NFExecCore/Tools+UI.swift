@@ -521,7 +521,25 @@ enum ScreenGrab {
 
     struct Shot { var jpeg: Data; var pixelWidth: Int; var pixelHeight: Int; var region: CGRect; var scale: Double; var kind: String; var app: String }
 
+    struct Picture { var image: CGImage; var region: CGRect; var scale: Double; var kind: String; var app: String }
+
     static func capture(window: Bool, maxSide: Int) async throws -> Shot {
+        let p = try await image(window: window, maxSide: maxSide)
+        return Shot(jpeg: try jpeg(p.image), pixelWidth: p.image.width, pixelHeight: p.image.height, region: p.region, scale: p.scale, kind: p.kind, app: p.app)
+    }
+
+    static func jpeg(_ image: CGImage) throws -> Data {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw ToolFailure(.failed, "cannot encode the image")
+        }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { throw ToolFailure(.failed, "cannot encode the image") }
+        return data as Data
+    }
+
+    /// `sharp`: up to two pixels for a point, so that small print can be read.
+    static func image(window: Bool, maxSide: Int, sharp: Bool = false) async throws -> Picture {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         var front = AppResolver.frontmost()
         // A window capture of the app in front never means the hidden terminal: the next one.
@@ -550,7 +568,7 @@ enum ScreenGrab {
             region = CGRect(x: d.frame.minX, y: d.frame.minY, width: CGFloat(d.width), height: CGFloat(d.height))
         }
         let longest = max(region.width, region.height)
-        let scale = min(1.0, Double(maxSide) / Double(longest))
+        let scale = min(sharp ? 2.0 : 1.0, Double(maxSide) / Double(longest))
         let cfg = SCStreamConfiguration()
         cfg.width = max(1, Int((region.width * scale).rounded()))
         cfg.height = max(1, Int((region.height * scale).rounded()))
@@ -562,14 +580,8 @@ enum ScreenGrab {
         } catch {
             throw ToolFailure(.failed, "capture failed: \(error.localizedDescription)")
         }
-        let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw ToolFailure(.failed, "cannot encode the image")
-        }
-        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { throw ToolFailure(.failed, "cannot encode the image") }
         lastWindow = kind == "window" ? frontPID.map { ($0, region) } : nil
-        return Shot(jpeg: data as Data, pixelWidth: image.width, pixelHeight: image.height, region: region, scale: scale, kind: kind, app: frontName)
+        return Picture(image: image, region: region, scale: scale, kind: kind, app: frontName)
     }
 }
 

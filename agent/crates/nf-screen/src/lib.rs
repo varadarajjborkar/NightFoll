@@ -10,6 +10,7 @@
 mod afford;
 mod aim;
 mod bubble;
+mod cards;
 pub mod cascade;
 mod choice;
 mod comments;
@@ -39,6 +40,7 @@ mod rowact;
 mod scope;
 mod search_ask;
 pub mod seen;
+mod seenline;
 mod settle;
 mod skills;
 pub mod spatial;
@@ -58,6 +60,7 @@ pub use bubble::{
     bubbles_of, match_message, parse_bubble, parse_message_query, Author, Bubble, MessageQuery,
     MsgPick, Parsed, Which,
 };
+pub use cards::{count_on, in_reading_order, made_by, titles_by};
 pub use choice::{
     parse_choice, pick_row, question as choice_question, rows_of, ChoiceRequest, Row, RowPick,
     Which as ChoiceWhich,
@@ -105,6 +108,7 @@ pub use search_ask::{
     real_search_address, search_ask, site_name, site_search_url, spoken_address,
     without_hesitation, SearchAsk,
 };
+pub use seenline::{line_saying, name_in, SeenLine};
 pub use settle::{SettleCfg, SettleResult, Settler, Step};
 pub use skills::{ActResult, Do, Draft, Next, Runner, Scene, Scope, SendHow, Skill, Who};
 pub use state::{ScreenState, Surface};

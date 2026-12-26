@@ -388,6 +388,8 @@ pub(super) struct Query<'a> {
     pub role: Role,
     pub desc: &'a str,
     pub instruction: &'a str,
+    /// The stop of the request this is for.
+    pub cancel: &'a CancelToken,
 }
 
 /// A grounded and checked point.
@@ -521,6 +523,26 @@ fn in_window(app: &str, title: &str, noun: Option<&str>, target: &str) -> String
     format!("{window}, the {noun} the user means by: {target}")
 }
 
+/// A window smaller than this on a side is a panel: what is around it is needed to know it.
+const SMALL_WINDOW: i64 = 160;
+/// How far down the title of a window reaches, in points.
+const TITLE_BAR: i64 = 40;
+
+/// Half of each side of `region` round `at`, kept inside it. Nothing when the point lies outside.
+fn part_round(at: (f64, f64), region: (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    let (x, y, w, h) = region;
+    let (pw, ph) = (w / 2.0, h / 2.0);
+    let inside = (x..=x + w).contains(&at.0) && (y..=y + h).contains(&at.1);
+    inside.then(|| {
+        (
+            (at.0 - pw / 2.0).clamp(x, x + w - pw),
+            (at.1 - ph / 2.0).clamp(y, y + h - ph),
+            pw,
+            ph,
+        )
+    })
+}
+
 impl Agent {
     /// Ground `q` on `shot` and check the point before anything clicks it. Order of trust: an
     /// accessibility element under the point whose label fits the description confirms it (no
@@ -582,6 +604,96 @@ impl Agent {
         }
         let noun = nf_screen::parse_target(q.request, false).and_then(|t| t.noun);
         in_window(&app, &title, noun.as_deref(), q.instruction)
+    }
+
+    /// The window in front with all its pixels, for a press in it: what lies in other windows can
+    /// not be taken for it, and the picture holds more of what can. Nothing with the switch off,
+    /// for the menu bar and the Dock, or when the window is not known or not on the main display.
+    pub(super) async fn window_alone(
+        &self,
+        els: &[Element],
+        request: &str,
+        trace: &Trace,
+        cancel: &CancelToken,
+    ) -> Option<Shot> {
+        if !self.cfg.pointer.window || outside_windows(request) {
+            return None;
+        }
+        let (x, y, w, h) = els.iter().find(|e| e.role == "Window")?.frame?;
+        if w < SMALL_WINDOW || h < SMALL_WINDOW {
+            return None;
+        }
+        let g = trace.stage("capture");
+        let args = json!({"x": x, "y": y, "w": w, "h": h});
+        let o = self
+            .mcp
+            .call_tool("screen_sharp", args, Self::call_opts(cancel, 3000))
+            .await;
+        g.finish();
+        let shot = Self::shot_of(o).ok()?;
+        // Half of it on another display: the whole picture is the better one.
+        let (_, _, sw, sh) = shot.region()?;
+        (sw * sh > 0.9 * (w * h) as f64).then_some(shot)
+    }
+
+    /// Where the one line of text stands that says just what is to be pressed.
+    pub(super) async fn read_off(
+        &self,
+        desc: &str,
+        els: &[Element],
+        cancel: &CancelToken,
+    ) -> Option<(f64, f64)> {
+        let name = nf_screen::name_in(desc)?;
+        let o = match self
+            .mcp
+            .call_tool("screen_text", json!({}), Self::call_opts(cancel, 1800))
+            .await
+        {
+            Ok(o) if o.ok => o,
+            Ok(o) => {
+                tracing::info!(target: "nf_pointer", step = "read", why = %o.summary, "the reader gave nothing");
+                return None;
+            }
+            Err(e) => {
+                tracing::info!(target: "nf_pointer", step = "read", why = %e, "the reader failed");
+                return None;
+            }
+        };
+        // The title of the window names no button.
+        let title = els.iter().find(|e| e.role == "Window").and_then(|e| {
+            let (_, y, _, _) = e.frame?;
+            Some((nf_screen::name_in(&format!("\"{}\"", e.label))?, y))
+        });
+        let is_title = |l: &nf_screen::SeenLine| {
+            title.as_ref().is_some_and(|(t, y)| {
+                l.frame.1 < y + TITLE_BAR
+                    && nf_screen::name_in(&format!("\"{}\"", l.text)).as_ref() == Some(t)
+            })
+        };
+        let lines: Vec<nf_screen::SeenLine> = o
+            .data
+            .get("lines")?
+            .as_array()?
+            .iter()
+            .filter_map(|l| {
+                let n = |k: &str| l.get(k).and_then(Value::as_i64);
+                Some(nf_screen::SeenLine {
+                    text: l.get("text")?.as_str()?.to_string(),
+                    frame: (n("x")?, n("y")?, n("w")?, n("h")?),
+                })
+            })
+            .filter(|l| !is_title(l))
+            .collect();
+        let Some(line) = nf_screen::line_saying(&name, &lines) else {
+            tracing::info!(target: "nf_pointer", step = "read", name = %name, lines = lines.len(), "no one line says it");
+            return None;
+        };
+        let (x, y, w, h) = line.frame;
+        let at = ((x + w / 2) as f64, (y + h / 2) as f64);
+        // The user's own words, printed somewhere, are no button.
+        let echo = self.on_echo(at.0, at.1);
+        tracing::info!(target: "nf_pointer", step = "read", name = %name, x = at.0, y = at.1, echo, "a line says it");
+        (!echo).then_some(at)
     }
 
     async fn locate_inner(
@@ -744,7 +856,11 @@ impl Agent {
         let mut hit: Option<(cascade::Step, (f64, f64), String, String)> =
             cascade::resolve(&ev).map(|h| (h.step, h.point, h.label, h.role));
         if hit.is_none() {
-            hit = self.vote(shot, trace, q, &ev, trail).await;
+            hit = if pc.sharp {
+                self.sharp_look(shot, trace, q, trail).await
+            } else {
+                self.vote(shot, trace, q, &ev, trail).await
+            };
         }
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         let Some((step, point, label, role)) = hit else {
@@ -800,10 +916,69 @@ impl Agent {
                 cascade::Step::Context => "cascade:context",
                 cascade::Step::Eliminate => "cascade:eliminate",
                 cascade::Step::Vote => "cascade:vote",
+                cascade::Step::Sharp => "cascade:sharp",
             },
             distance: trail.distance,
             verify_ms: trail.verify_ms + ms,
         })
+    }
+
+    /// In place of the vote: the part of the screen round the first point, half of each side, with
+    /// every pixel the display has. Its point counts when it lies as near to the first as a second
+    /// pass has to and the model is as sure of it as a click needs. A crop of the ordinary picture
+    /// shows nothing new; this one does.
+    async fn sharp_look(
+        &self,
+        shot: &Shot,
+        trace: &Trace,
+        q: &Query<'_>,
+        trail: &mut Trail,
+    ) -> Option<(cascade::Step, (f64, f64), String, String)> {
+        let pc = &self.cfg.pointer;
+        let first = trail.first_screen?;
+        let region = shot.region()?;
+        let part = part_round(first, region)?;
+        let g = trace.stage("grounder");
+        // "Stop" ends this look at once, and what it saw no longer counts.
+        let seen = tokio::select! {
+            biased;
+            () = q.cancel.cancelled() => None,
+            seen = self.sharp_point(q, part) => seen,
+        };
+        g.finish();
+        let (p, conf) = seen?;
+        let far = (p.0 - first.0).hypot(p.1 - first.1) / region.2.hypot(region.3).max(1.0);
+        tracing::info!(target: "nf_pointer", ?conf, far, "sharp look");
+        trail.second_screen = Some(p);
+        trail.distance = Some(far);
+        let sure = conf.is_some_and(|c| c >= f64::from(pc.min_conf));
+        (sure && far <= f64::from(pc.agree)).then(|| {
+            (
+                cascade::Step::Sharp,
+                p,
+                q.desc.to_string(),
+                "place".to_string(),
+            )
+        })
+    }
+
+    async fn sharp_point(
+        &self,
+        q: &Query<'_>,
+        part: (f64, f64, f64, f64),
+    ) -> Option<((f64, f64), Option<f64>)> {
+        let args = json!({"x": part.0, "y": part.1, "w": part.2, "h": part.3});
+        let o = self
+            .mcp
+            .call_tool("screen_sharp", args, Self::call_opts(q.cancel, 3000))
+            .await;
+        let sharp = Self::shot_of(o).ok()?;
+        let (p, conf) = self
+            .grounder
+            .look_encoded(&sharp.bytes, q.instruction)
+            .await
+            .ok()?;
+        Some((sharp.to_screen(p), conf))
     }
 
     /// Step 5: re-ground on zoomed crops at several scales around the first-pass point (and the
@@ -1095,6 +1270,7 @@ impl Agent {
             }
         }
         let mut shot: Option<Shot> = None;
+        let mut alone: Option<Option<Shot>> = None;
         for (i, s) in slots.iter().enumerate() {
             if found[i].is_some() {
                 continue;
@@ -1129,7 +1305,12 @@ impl Agent {
                     }
                 }
             }
-            let Some(sh) = shot.as_ref() else {
+            // A press is looked for in its window alone. Drags and scrolls may leave it.
+            if matches!(s.role, Role::Click) && alone.is_none() {
+                alone = Some(self.window_alone(&els, request, trace, cancel).await);
+            }
+            let window = alone.as_ref().filter(|_| matches!(s.role, Role::Click));
+            let Some(sh) = window.and_then(Option::as_ref).or(shot.as_ref()) else {
                 return Err(s.role.question(&s.desc));
             };
             let t = Instant::now();
@@ -1140,8 +1321,46 @@ impl Agent {
                 role: s.role,
                 desc: &s.desc,
                 instruction: &instruction,
+                cancel,
             };
-            let mut hit = self.locate(sh, trace, &q, &els).await;
+            // Its words may be plain to read while accessibility knows nothing of it. Both look at
+            // once: a line that says just that is there first, and the pointing model is let go.
+            let by_text = self.cfg.pointer.read && s.role.may_use_element() && tool == "ui_click";
+            let mut hit = {
+                let reading = async {
+                    if by_text {
+                        self.read_off(&s.desc, &els, cancel).await
+                    } else {
+                        None
+                    }
+                };
+                let pointing = self.locate(sh, trace, &q, &els);
+                tokio::pin!(reading, pointing);
+                let read = tokio::select! {
+                    biased;
+                    r = &mut reading => Ok(r),
+                    p = &mut pointing => Err(p),
+                };
+                match read {
+                    Ok(Some((x, y))) => {
+                        rep.rules.push("read_off_the_screen".into());
+                        log(rep, s, &tool, Some((x, y)), "text", None, ms(t));
+                        found[i] = Some(Found::Point(x, y));
+                        continue;
+                    }
+                    Ok(None) => pointing.await,
+                    Err(p) => {
+                        if by_text {
+                            tracing::info!(target: "nf_pointer", step = "read", "the pointing model answered before the reader");
+                        }
+                        p
+                    }
+                }
+            };
+            // Stopped while it looked: no question about it either.
+            if hit.is_err() && cancel.is_cancelled() {
+                return Err(String::new());
+            }
             // Nothing there on the left: people say left for right now and then.
             if let (true, Some(other)) = (hit.is_err(), whichone::mirrored(&s.desc)) {
                 let instruction = s.role.instruction(&other);

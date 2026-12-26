@@ -240,3 +240,30 @@ async fn passes_that_disagree_are_reported() {
     assert!(!v.agree);
     assert!(v.distance > 0.1);
 }
+
+#[tokio::test]
+async fn the_words_stand_where_the_setting_says_and_behind_the_picture_by_default() {
+    for (place, want) in [
+        (None, vec!["image_url", "text"]),
+        (Some("before"), vec!["text", "image_url"]),
+        (Some("both"), vec!["text", "image_url", "text"]),
+    ] {
+        let mock = MockOpenAi::start().await;
+        mock.push(MockReply::Text(r#"{"x":500,"y":250}"#.into()));
+        let mut c = cfg(&mock.base_url(), ZoomMode::Off);
+        if let Some(p) = place {
+            c.words = nf_config::WordsPlace::named(p).unwrap();
+        }
+        let g = Grounder::new(&c).unwrap();
+        g.ground(&blank(640, 400), "Close").await.unwrap();
+        let sent = mock.requests()[0]["messages"][0]["content"].clone();
+        let kinds: Vec<&str> = sent
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, want);
+    }
+    assert!(nf_config::WordsPlace::named("sideways").is_none());
+}

@@ -486,7 +486,9 @@ impl Agent {
                     .await
                     .unwrap_or(els);
             }
-            if let Some(target) = Self::guard_target(&call, &els) {
+            // "Type Old Drafts there and tick keep a copy": the box was named in full.
+            let whole = |e: &Element| self.parts && super::parts::said_whole(request, e);
+            if let Some(target) = Self::guard_target(&call, &els).filter(|e| !whole(e)) {
                 match nf_guard::named::check(request, target, &els) {
                     nf_guard::named::Named::Fine => {}
                     nf_guard::named::Named::Snap(r) => {

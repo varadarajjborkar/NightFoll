@@ -67,6 +67,8 @@ pub struct Planner {
     os: Option<&'static OsTerms>,
     notes: Option<&'static str>,
     warm: Option<Arc<Warm>>,
+    /// Further steps one look may name, 0 for one step at a time.
+    ahead: usize,
 }
 
 /// Longest extra `os terms:` section added to a request, in characters (about 250 tokens).
@@ -197,6 +199,23 @@ const NEXT_SHOWN: &[(&str, &str)] = &[
     ),
 ];
 
+/// Added to [`NEXT_PROMPT`] when a look may name more than one step.
+const AHEAD_PROMPT: &str = "then: the steps after that one which are certain already, on controls that are in the list now, in their order; most often the button that confirms a box that is filled in now. [] when the next step brings up something else first, when it may change what comes after it, or when nothing more is needed.";
+
+/// The steps that come after the first one in [`NEXT_SHOWN`], in the same order.
+const AHEAD_SHOWN: &[&str] = &["[]", r#"[{"next":"click","on":4,"text":""}]"#, "[]", "[]"];
+
+/// A step a look names for later. It is only taken when its control is still there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AheadStep {
+    /// `click` or `type`.
+    pub next: String,
+    /// Number of the control in the list shown.
+    pub on: usize,
+    /// Text to type.
+    pub text: String,
+}
+
 /// What [`Planner::next_step`] sees and wants done.
 #[derive(Debug, Clone)]
 pub struct NextStep {
@@ -210,6 +229,8 @@ pub struct NextStep {
     pub on: usize,
     /// Text to type.
     pub text: String,
+    /// Steps after this one, empty unless [`Planner::set_ahead`] allows them.
+    pub then: Vec<AheadStep>,
 }
 
 /// Added when a task is under way, so that a short sentence is read as part of it.
@@ -227,6 +248,7 @@ impl Planner {
             os: None,
             notes: None,
             warm: None,
+            ahead: 0,
         }
     }
 
@@ -422,6 +444,42 @@ impl Planner {
         })
     }
 
+    /// Let one look name up to `n` further steps besides the next one. 0 is one step at a time.
+    pub fn set_ahead(&mut self, n: usize) {
+        self.ahead = n;
+    }
+
+    /// The chat of [`Planner::next_step`] up to its last question.
+    pub(crate) fn next_messages(
+        &self,
+        earlier: &[(String, String)],
+        shown: &str,
+    ) -> Vec<serde_json::Value> {
+        let system = if self.ahead > 0 {
+            format!("{NEXT_PROMPT}\n{AHEAD_PROMPT}")
+        } else {
+            NEXT_PROMPT.to_string()
+        };
+        let mut messages = vec![serde_json::json!({"role": "system", "content": system})];
+        for ((seen, step), then) in NEXT_SHOWN.iter().zip(AHEAD_SHOWN) {
+            let step = if self.ahead > 0 {
+                format!("{},\"then\":{then}}}", step.trim_end_matches('}'))
+            } else {
+                (*step).to_string()
+            };
+            messages.push(serde_json::json!({"role": "user", "content": seen}));
+            messages.push(serde_json::json!({"role": "assistant", "content": step}));
+        }
+        for (said, went) in earlier {
+            messages.push(
+                serde_json::json!({"role": "user", "content": format!("They asked: \"{said}\"")}),
+            );
+            messages.push(serde_json::json!({"role": "assistant", "content": went}));
+        }
+        messages.push(serde_json::json!({"role": "user", "content": shown}));
+        messages
+    }
+
     /// Look at the screen after a step: what is still missing of the request, and the one control
     /// that does it. `earlier` holds the commands before this one and how each went, `shown` the
     /// request and the screen with `n` numbered lines. `unfinished` when the screen itself
@@ -433,23 +491,12 @@ impl Planner {
         n: usize,
         unfinished: bool,
     ) -> Option<NextStep> {
-        let mut messages = vec![serde_json::json!({"role": "system", "content": NEXT_PROMPT})];
-        for (seen, step) in NEXT_SHOWN {
-            messages.push(serde_json::json!({"role": "user", "content": seen}));
-            messages.push(serde_json::json!({"role": "assistant", "content": step}));
-        }
-        for (said, went) in earlier {
-            messages.push(
-                serde_json::json!({"role": "user", "content": format!("They asked: \"{said}\"")}),
-            );
-            messages.push(serde_json::json!({"role": "assistant", "content": went}));
-        }
-        messages.push(serde_json::json!({"role": "user", "content": shown}));
+        let messages = self.next_messages(earlier, shown);
         let mut steps = vec!["click", "double_click", "type", "return", "find"];
         if !unfinished {
             steps.push("none");
         }
-        let schema = serde_json::json!({"type": "object",
+        let mut schema = serde_json::json!({"type": "object",
             "properties": {
                 "have": {"type": "string", "maxLength": 120},
                 "left": {"type": "string", "minLength": usize::from(unfinished), "maxLength": 120},
@@ -457,9 +504,20 @@ impl Planner {
                 "on": {"type": "integer", "minimum": 0, "maximum": n},
                 "text": {"type": "string", "maxLength": 300}},
             "required": ["have", "left", "next", "on", "text"], "additionalProperties": false});
+        if self.ahead > 0 {
+            schema["properties"]["then"] = serde_json::json!({"type": "array", "maxItems": self.ahead,
+                "items": {"type": "object",
+                    "properties": {
+                        "next": {"type": "string", "enum": ["click", "type"]},
+                        "on": {"type": "integer", "minimum": 1, "maximum": n.max(1)},
+                        "text": {"type": "string", "maxLength": 300}},
+                    "required": ["next", "on", "text"], "additionalProperties": false}});
+            schema["required"] = serde_json::json!(["have", "left", "next", "on", "text", "then"]);
+        }
         let reply = self
             .client
             .with_schema(schema)
+            .at_most(200 + 80 * self.ahead as u32)
             .complete(&messages, &[])
             .await;
         let v: serde_json::Value = serde_json::from_str(reply.ok()?.content.trim()).ok()?;
@@ -470,6 +528,20 @@ impl Planner {
             next: text("next")?,
             on: v.get("on")?.as_u64()? as usize,
             text: text("text")?,
+            then: v
+                .get("then")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|s| {
+                    Some(AheadStep {
+                        next: s.get("next")?.as_str()?.to_string(),
+                        on: s.get("on")?.as_u64()? as usize,
+                        text: s.get("text")?.as_str()?.to_string(),
+                    })
+                })
+                .take(self.ahead)
+                .collect(),
         })
     }
 

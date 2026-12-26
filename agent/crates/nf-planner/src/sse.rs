@@ -169,6 +169,7 @@ impl StreamAccumulator {
             elapsed: self.started.elapsed(),
             retries: 0,
             token_logprobs: self.logprobs,
+            top_logprobs: Vec::new(),
         }
     }
 }

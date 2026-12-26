@@ -122,6 +122,50 @@ fn names(request: &str) -> Vec<String> {
     out
 }
 
+/// What follows the click word, as said: "click on Terms of use" is "Terms of use".
+fn said_after_click(request: &str) -> Option<String> {
+    let w: Vec<&str> = request
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let at = w
+        .iter()
+        .position(|x| CLICKS.contains(&x.to_lowercase().as_str()))?;
+    let rest: Vec<&str> = w[at + 1..]
+        .iter()
+        .copied()
+        .skip_while(|x| ["on", "the", "at"].contains(&x.to_lowercase().as_str()))
+        .collect();
+    (1..=8).contains(&rest.len()).then(|| rest.join(" "))
+}
+
+impl Agent {
+    /// Whether the words said after the click word stand as one line in the picture of the
+    /// window; if so the click goes to the middle of that line.
+    async fn seen_in_picture(
+        &self,
+        request: &str,
+        els: &[Element],
+        call: &mut ToolCall,
+        cancel: &CancelToken,
+    ) -> bool {
+        let Some(said) = said_after_click(request) else {
+            return false;
+        };
+        let Some((x, y)) = self.read_off(&format!("\"{said}\""), els, cancel).await else {
+            return false;
+        };
+        let Some(a) = call.arguments.as_object_mut() else {
+            return false;
+        };
+        a.remove("ref");
+        a.insert("x".into(), json!(x));
+        a.insert("y".into(), json!(y));
+        true
+    }
+}
+
 /// Whether the two words are one, allowing for how a name is heard.
 fn heard_as(said: &str, seen: &str) -> bool {
     let n = said.chars().count().min(seen.chars().count());
@@ -242,6 +286,8 @@ impl Agent {
         if self.platform == Platform::Android
             || !self.cfg.perception.enabled
             || colour(request).is_none()
+            // "Go to shop.com/find?q=red+hat": the colour is part of an address.
+            || super::salience::has_address(&request.to_lowercase())
             // Its colour was measured in the picture of the screen: nothing knows it better.
             // "I am white here" names a side of the game, not the colour of a button.
             || rep
@@ -330,6 +376,17 @@ impl Agent {
                 rep.rules.push("named:pressed_before".into());
                 false
             }
+            // Not in the tree, but its words are plain to read in the picture (a canvas, a
+            // picture of text): it is pointed at there, as a person would see it.
+            Named::Absent(_)
+                if self.cfg.pointer.read
+                    && self
+                        .seen_in_picture(request, &els, &mut calls[i], cancel)
+                        .await =>
+            {
+                rep.rules.push("named:seen_in_picture".into());
+                true
+            }
             Named::Absent(name) => {
                 rep.rules.push("named:absent".into());
                 let q =
@@ -356,6 +413,20 @@ mod tests {
 
     fn judged(said: &str, call: ToolCall) -> Named {
         judge(said, &call, &parse_tree(CHATS), |n| n == "whatsapp")
+    }
+
+    #[test]
+    fn the_words_after_the_click_word_are_what_is_seen() {
+        assert_eq!(
+            said_after_click("click Terms of use").as_deref(),
+            Some("Terms of use")
+        );
+        assert_eq!(
+            said_after_click("please click on the Export map.").as_deref(),
+            Some("Export map")
+        );
+        assert_eq!(said_after_click("open the menu"), None);
+        assert_eq!(said_after_click("click"), None);
     }
 
     #[test]

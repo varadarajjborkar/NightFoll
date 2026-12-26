@@ -524,6 +524,14 @@ impl Agent {
 
     /// How old a read of an earlier request may be to serve the precedence gate: the stream's
     /// reuse window, or none when it is switched off (`tree_clean_ms = 0`).
+    /// A read made under `from` while nothing has changed since is the read of `to` too.
+    pub(super) fn hand_on_read(&self, from: &str, to: &str) {
+        let mut g = self.px.lock();
+        if g.read_trace == from && g.elements_epoch == g.epoch && g.elements_at.is_some() {
+            g.read_trace = to.to_string();
+        }
+    }
+
     pub(super) fn gate_reuse(&self) -> Option<Duration> {
         (self.cfg.perception.tree_clean_ms > 0).then_some(Duration::from_millis(1500))
     }

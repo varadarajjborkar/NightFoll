@@ -56,6 +56,15 @@ fn mock(tree: &str) -> MockExecutor {
 }
 
 async fn agent(mock: MockExecutor, planner: &MockOpenAi, grounder: &MockOpenAi) -> Agent {
+    agent_with(mock, planner, grounder, |_| {}).await
+}
+
+async fn agent_with(
+    mock: MockExecutor,
+    planner: &MockOpenAi,
+    grounder: &MockOpenAi,
+    change: impl FnOnce(&mut Config),
+) -> Agent {
     let mut cfg = Config::default();
     cfg.telemetry.enabled = false;
     cfg.board.drag = false;
@@ -71,6 +80,7 @@ async fn agent(mock: MockExecutor, planner: &MockOpenAi, grounder: &MockOpenAi) 
     cfg.perception.settle_cap_ms = 100;
     cfg.fastpath.enabled = false;
     cfg.perception.direct_click = false;
+    change(&mut cfg);
     let inst = mock.state().installed;
     Agent::new(
         cfg,
@@ -286,4 +296,277 @@ async fn agent_off(mock: MockExecutor, planner: &MockOpenAi, grounder: &MockOpen
     )
     .await
     .unwrap()
+}
+
+/// The part round 350,150 (half of each side of the capture) with four pixels for a point.
+fn sharp_part() -> MockScreen {
+    MockScreen {
+        origin_x: 225.0,
+        origin_y: 50.0,
+        screen_per_pixel: 0.25,
+        ..screen()
+    }
+}
+
+/// An agent that takes the sharp look in place of the vote.
+async fn sharp_agent(g: &MockOpenAi, p: &MockOpenAi) -> (Agent, MockExecutor) {
+    let m = MockExecutor::with_config(MockConfig {
+        screen: Some(screen()),
+        report_region: true,
+        sharp_screen: Some(sharp_part()),
+        ..MockConfig::default()
+    });
+    // The other link is in view as well, or elimination would settle it.
+    let tree = TWINS.replace("@700,600", "@500,380");
+    m.with_state(|s| *s = mock(&tree).state());
+    (
+        agent_with(m.clone(), p, g, |c| c.pointer.sharp = true).await,
+        m,
+    )
+}
+
+#[tokio::test]
+async fn a_sharp_look_that_agrees_and_is_sure_settles_the_point_at_its_own_scale() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(sure_of_digits(500, 250, 0.2));
+    g.push(sure_of_digits(560, 500, 0.9));
+    let (a, m) = sharp_agent(&g, &p).await;
+    let (r, got) = a.click_target("click on the Docs link").await;
+    assert!(r.succeeded(), "{}", r.render());
+    assert!(got.is_some());
+    // 560 of 1000 in a part 250 points wide that begins at 225
+    assert_eq!(clicks(&m), ["click 365,150 mods= hold=0"]);
+    assert_eq!(r.pointer[0].check.as_deref(), Some("cascade:sharp"));
+    assert_eq!(g.requests().len(), 2, "one look, no vote");
+    let part = m
+        .calls()
+        .into_iter()
+        .find(|c| c.name == "screen_sharp")
+        .unwrap()
+        .arguments;
+    assert_eq!(part, json!({"x": 225.0, "y": 50.0, "w": 250.0, "h": 200.0}));
+    // The first look is the capture it always was.
+    let first = m
+        .calls()
+        .into_iter()
+        .find(|c| c.name == "screen_capture")
+        .unwrap()
+        .arguments;
+    assert_eq!(first, json!({"target": "screen", "max_side": 2048}));
+}
+
+#[tokio::test]
+async fn a_sharp_look_that_is_unsure_or_far_off_is_a_question() {
+    for second in [
+        sure_of_digits(500, 500, 0.4),
+        sure_of_digits(900, 900, 0.95),
+    ] {
+        let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+        g.push(sure_of_digits(500, 250, 0.2));
+        g.push(second);
+        let (a, m) = sharp_agent(&g, &p).await;
+        let (r, got) = a.click_target("click on the Docs link").await;
+        assert!(got.is_none(), "{}", r.render());
+        assert!(clicks(&m).is_empty());
+        assert_eq!(g.requests().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn an_executor_without_the_sharp_look_leads_to_the_question() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(sure_of_digits(500, 250, 0.2));
+    let m = mock(TWINS);
+    let a = agent_with(m.clone(), &p, &g, |c| c.pointer.sharp = true).await;
+    let (r, got) = a.click_target("click on the Docs link").await;
+    assert!(got.is_none(), "{}", r.render());
+    assert!(clicks(&m).is_empty());
+}
+
+/// "Stop" while the sharp look is under way: it ends at once, presses nothing and asks nothing.
+#[tokio::test]
+async fn a_stop_ends_the_sharp_look() {
+    let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+    g.push(sure_of_digits(500, 250, 0.2));
+    g.push(sure_of_digits(560, 500, 0.9));
+    let (a, m) = sharp_agent(&g, &p).await;
+    let (a, slow) = (Arc::new(a), Arc::new(g));
+    let hub = a.cancel_hub();
+    let look = slow.clone();
+    let stop = tokio::spawn(async move {
+        // At most this long: a look that never comes is a failed test and no endless one.
+        let seen = |n: usize| {
+            let look = look.clone();
+            async move {
+                for _ in 0..2000 {
+                    if look.requests().len() >= n {
+                        return;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                }
+                panic!("look {n} never came");
+            }
+        };
+        seen(1).await;
+        // Only the second look is slow.
+        look.set_delay(std::time::Duration::from_millis(2500));
+        seen(2).await;
+        let at = std::time::Instant::now();
+        hub.trigger();
+        at
+    });
+    let (r, _) = a.click_target("click on the Docs link").await;
+    let since = stop.await.unwrap().elapsed();
+    assert!(since.as_millis() < 1000, "went on for {since:?}");
+    assert!(clicks(&m).is_empty(), "{}", r.render());
+    assert!(r.reply.is_none(), "{}", r.render());
+}
+
+/// A window whose accessibility knows nothing of its buttons, and what is read off it.
+async fn reading_agent(g: &MockOpenAi, p: &MockOpenAi, on: bool) -> (Agent, MockExecutor) {
+    let m = MockExecutor::with_config(MockConfig {
+        screen: Some(screen()),
+        seen_text: Some(vec![
+            (
+                "We use cookies. Reject all or not.".into(),
+                [150, 100, 300, 16],
+            ),
+            ("Main".into(), [300, 60, 40, 16]),
+            ("Reject all".into(), [400, 300, 80, 20]),
+            ("Accept".into(), [500, 300, 60, 20]),
+            ("Accept".into(), [500, 340, 60, 20]),
+        ]),
+        ..MockConfig::default()
+    });
+    m.with_state(|s| *s = mock("e1 Window \"Main\" @100,50,500,400").state());
+    (
+        agent_with(m.clone(), p, g, |c| c.pointer.read = on).await,
+        m,
+    )
+}
+
+#[tokio::test]
+async fn a_name_read_off_the_screen_is_pressed_only_with_the_switch_and_only_when_it_is_one() {
+    for (on, what, want) in [
+        (true, "the Reject all button", "click 440,310 mods= hold=0"),
+        // Off, and two of the same: the pointing model says where (500 and 250 of 1000).
+        (false, "the Reject all button", "click 350,150 mods= hold=0"),
+        (true, "the Accept button", "click 350,150 mods= hold=0"),
+        // The title of the window says it too, and is no button.
+        (true, "the Main button", "click 350,150 mods= hold=0"),
+    ] {
+        let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+        g.set_delay(std::time::Duration::from_millis(150));
+        g.push(sure_of_digits(500, 250, 0.95));
+        plan(&p, "ui_click", json!({"ref": format!("screen:{what}")}));
+        let (a, m) = reading_agent(&g, &p, on).await;
+        let r = say(&a, &format!("click on {what}")).await;
+        assert_eq!(clicks(&m), [want], "{on} {what}: {}", r.render());
+        let read = r.rules.iter().any(|x| x == "read_off_the_screen");
+        assert_eq!(read, want.contains("440"));
+        assert_eq!(m.calls().iter().any(|c| c.name == "screen_text"), on);
+    }
+}
+
+/// The click the screen route makes itself ("click Reject all", no `screen:` ref of the planner)
+/// reads the picture too: before this, the reader was only asked for the planner's refs.
+#[tokio::test]
+async fn the_screen_route_reads_the_name_off_the_picture_with_the_switch() {
+    for (on, what, want) in [
+        (true, "the Reject all button", "click 440,310 mods= hold=0"),
+        (false, "the Reject all button", "click 350,150 mods= hold=0"),
+        (true, "the Accept button", "click 350,150 mods= hold=0"),
+    ] {
+        let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+        g.set_delay(std::time::Duration::from_millis(150));
+        g.push(sure_of_digits(500, 250, 0.95));
+        let (a, m) = reading_agent(&g, &p, on).await;
+        let (r, _) = a.click_target(&format!("click on {what}")).await;
+        assert_eq!(clicks(&m), [want], "{on} {what}: {}", r.render());
+        assert_eq!(
+            r.rules.iter().any(|x| x == "read_off_the_screen"),
+            want.contains("440")
+        );
+    }
+}
+
+/// A name that accessibility does not know but the picture shows is pointed at with the switch,
+/// and not refused as absent; without it, or when the picture lacks it too, it is said absent.
+#[tokio::test]
+async fn a_name_only_in_the_picture_is_not_called_absent_with_the_switch() {
+    for (on, said, want) in [
+        (true, "Reject all", Some("click 440,310 mods= hold=0")),
+        (false, "Reject all", None),
+        (true, "Delete everything", None),
+    ] {
+        let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+        g.set_delay(std::time::Duration::from_millis(150));
+        g.push(sure_of_digits(500, 250, 0.95));
+        plan(&p, "ui_click", json!({"ref": "e2"}));
+        let m = MockExecutor::with_config(MockConfig {
+            screen: Some(screen()),
+            seen_text: Some(vec![
+                ("Reject all".into(), [400, 300, 80, 20]),
+                ("Accept".into(), [500, 300, 60, 20]),
+            ]),
+            ..MockConfig::default()
+        });
+        m.with_state(|s| {
+            *s = mock(
+                "e1 Window \"Main\" @100,50,500,400\n e2 Button \"Settings\" @120,80,60,20\n e3 Button \"Help\" @200,80,60,20\n e4 Link \"Home\" @280,80,60,20\n e5 Button \"Search\" @360,80,60,20\n e6 Button \"Profile\" @440,80,60,20",
+            )
+            .state()
+        });
+        let a = agent_with(m.clone(), &p, &g, |c| c.pointer.read = on).await;
+        let r = say(&a, &format!("click {said}")).await;
+        let got = clicks(&m);
+        match want {
+            Some(w) => assert_eq!(got, [w], "{on} {said}: {}", r.render()),
+            None => {
+                assert!(got.is_empty(), "{on} {said}: {}", r.render());
+                assert!(
+                    r.reply.as_deref().unwrap_or("").contains("do not see"),
+                    "{}",
+                    r.render()
+                );
+            }
+        }
+    }
+}
+
+/// With the switch a press is looked for in the window alone, at its own scale; a drag is not.
+#[tokio::test]
+async fn a_press_looks_at_the_window_alone_when_switched_on() {
+    for on in [true, false] {
+        let (p, g) = (MockOpenAi::start().await, MockOpenAi::start().await);
+        g.push(sure_of_digits(500, 250, 0.95));
+        let m = MockExecutor::with_config(MockConfig {
+            screen: Some(screen()),
+            sharp_screen: Some(MockScreen {
+                origin_x: 100.0,
+                origin_y: 50.0,
+                screen_per_pixel: 0.25,
+                ..screen()
+            }),
+            ..MockConfig::default()
+        });
+        let tree = "e1 Window \"Main\" @100,50,250,200\n e2 Button \"Else\" @110,60,20,20";
+        m.with_state(|s| *s = mock(tree).state());
+        let a = agent_with(m.clone(), &p, &g, |c| c.pointer.window = on).await;
+        plan(&p, "ui_click", json!({"ref": "screen:the round thing"}));
+        let r = say(&a, "press the round thing").await;
+        // 500 and 250 of 1000: of a window of 250 by 200 points, or of the screen of 500 by 400.
+        let want = if on { "click 225,100" } else { "click 350,150" };
+        assert_eq!(
+            clicks(&m),
+            [format!("{want} mods= hold=0")],
+            "{}",
+            r.render()
+        );
+        let part = m.calls().into_iter().find(|c| c.name == "screen_sharp");
+        assert_eq!(part.is_some(), on);
+        if let Some(c) = part {
+            assert_eq!(c.arguments, json!({"x": 100, "y": 50, "w": 250, "h": 200}));
+        }
+    }
 }

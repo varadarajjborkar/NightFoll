@@ -10,16 +10,17 @@
 //! never an instruction, and a long list keeps the focused control and everything the request
 //! names.
 
+use super::parts::{another_page, is_a_form, wants_it_taken};
 use super::*;
 use nf_screen::Element;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 /// Further steps after the first plan.
 const MAX_STEPS: usize = 8;
 /// Controls and texts shown to the model; a longer list is cut by relevance.
 const MAX_LISTED: usize = 100;
 
-const FILLERS: &[&str] = &[
+pub(super) const FILLERS: &[&str] = &[
     "uh", "um", "okay", "ok", "so", "and", "yeah", "well", "then", "now", "also", "hey", "please",
     "can", "could", "would", "will", "you", "just", "actually", "wait", "no", "oh", "kindly",
 ];
@@ -97,7 +98,7 @@ const COMMITS: &[(&[&str], &[&str])] = &[
     ),
 ];
 
-fn words(text: &str) -> Vec<String> {
+pub(super) fn words(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -107,13 +108,20 @@ fn words(text: &str) -> Vec<String> {
 
 /// The words of the request from its verb on: "Um, I want you to press the plus sign" and "go
 /// ahead and press the plus sign" are both "press the plus sign".
-fn order(goal: &str) -> Vec<String> {
+pub(super) fn order(goal: &str) -> Vec<String> {
     const LEADS: &[&[&str]] = &[
         &["i", "want", "you", "to"],
         &["i", "need", "you", "to"],
         &["i", "d", "like", "you", "to"],
         &["i", "would", "like", "you", "to"],
         &["i", "want", "to"],
+        &["i", "wanted", "you", "to"],
+        &["i", "wanted", "to"],
+        &["i", "need", "to"],
+        &["i", "meant", "to"],
+        &["i", "m", "trying", "to"],
+        &["i", "am", "trying", "to"],
+        &["i", "was", "trying", "to"],
         &["i", "d", "like", "to"],
         &["i", "would", "like", "to"],
         &["go", "ahead", "and"],
@@ -144,13 +152,18 @@ fn order(goal: &str) -> Vec<String> {
             .iter()
             .take_while(|x| FILLERS.contains(&x.as_str()))
             .count();
-        let after = &rest[n..];
+        let mut after = &rest[n..];
+        // "I I want you to".
+        while after.len() > 1 && after[0] == "i" && after[1] == "i" {
+            after = &after[1..];
+        }
         let lead = LEADS
             .iter()
             .find(|l| after.len() > l.len() && l.iter().zip(after).all(|(a, b)| a == b))
             .map_or(0, |l| l.len());
+        let done = rest.len() == after.len() && lead == 0;
         rest = &after[lead..];
-        if n + lead == 0 {
+        if done {
             return rest.to_vec();
         }
     }
@@ -243,7 +256,7 @@ pub(super) fn asking_part(said: &str) -> &str {
 
 /// "Open the last email", "switch to the last tab", "open Asha's chat": one thing is brought up and
 /// that is all. Once it was pressed, another thing is never the next step.
-fn opens_one_thing(goal: &str) -> bool {
+pub(super) fn opens_one_thing(goal: &str) -> bool {
     let g = order(asking_part(goal));
     g.first().is_some_and(|w| {
         matches!(
@@ -375,7 +388,7 @@ fn takes_it_away(goal: &[String]) -> bool {
 }
 
 /// A press the request did not ask for and that is hard to take back.
-fn unasked_commit(goal: &str, label: &str) -> bool {
+pub(super) fn unasked_commit(goal: &str, label: &str) -> bool {
     let l: Vec<String> = words(label).into_iter().take(3).collect();
     let mut g = words(goal);
     if takes_it_away(&g) {
@@ -489,7 +502,7 @@ fn was_said(text: &str, said: &str) -> bool {
 
 /// Whether a double click does anything here: a file in a list, or a row that is only selected.
 /// A card or a link that was pressed is open already.
-fn opens_by_double_click(e: &Element, els: &[Element], app: &str) -> bool {
+pub(super) fn opens_by_double_click(e: &Element, els: &[Element], app: &str) -> bool {
     let file =
         e.label.trim().rsplit_once('.').is_some_and(|(_, x)| {
             (2..=5).contains(&x.len()) && x.chars().all(char::is_alphanumeric)
@@ -1326,7 +1339,7 @@ fn has_to_do(goal: &str, e: &Element) -> bool {
         })
 }
 
-fn is_field(e: &Element) -> bool {
+pub(super) fn is_field(e: &Element) -> bool {
     matches!(
         e.role.as_str(),
         "TextField" | "TextArea" | "SearchField" | "ComboBox" | "Edit"
@@ -1595,6 +1608,88 @@ fn numbered(now: &[String], before: &[String]) -> String {
             format!("{} {l}{new}\n", i + 1)
         })
         .collect()
+}
+
+/// Nothing is known to be open, and the look is not one that was sent back with a hint.
+fn plain_enough(open: &Option<String>, unfound: bool, hint: &str) -> bool {
+    open.is_none() && !unfound && hint.is_empty()
+}
+
+/// A line of the screen without what a step before may rightly change about it: a box gets the
+/// focus, a button is no longer grey.
+fn settled(line: &str) -> String {
+    line.replace(", focused", "").replace(", greyed out", "")
+}
+
+/// A step named beforehand, kept by the line of its control: numbers and refs change with every
+/// look at the screen, and the line tells also what is in a box and whether a switch is on.
+#[derive(Debug, Clone)]
+struct Ahead {
+    next: String,
+    line: String,
+    text: String,
+}
+
+impl Ahead {
+    /// `None` when another control has the same line, or an icon without a name is meant.
+    fn of(a: &nf_planner::AheadStep, now: &[String], goal: &str) -> Option<Self> {
+        let one = Self {
+            next: a.next.clone(),
+            line: settled(now.get(a.on.checked_sub(1)?)?),
+            text: a.text.clone(),
+        };
+        // The model likes to end a row with Apply or Create, also when only boxes were to be
+        // filled in: a button nobody spoke of is left to a real look.
+        let unsaid = one.line.starts_with("Button ") && !wants_it_taken(goal, &one.line);
+        (!unsaid && !one.line.contains("without a name") && one.place(now).is_some()).then_some(one)
+    }
+
+    /// Where its control is, when it is there once and as it was.
+    fn place(&self, now: &[String]) -> Option<usize> {
+        let mut at = now
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| settled(l) == self.line);
+        let (i, l) = at.next()?;
+        (at.next().is_none() && !l.contains(", greyed out")).then_some(i)
+    }
+
+    fn now(&self, now: &[String]) -> Option<nf_planner::NextStep> {
+        Some(nf_planner::NextStep {
+            have: "as named beforehand".into(),
+            left: format!("{} {}", self.next, self.line),
+            next: self.next.clone(),
+            on: self.place(now)? + 1,
+            text: self.text.clone(),
+            then: Vec::new(),
+        })
+    }
+}
+
+/// Whether the last step, taken on `on`, changed nothing but that control (and the others of a row
+/// of which one is chosen). Anything else that came, went or changed (a message, another page, a
+/// box that was ticked along with it) can make a step named beforehand the wrong one.
+fn only_that_changed(
+    now: &[String],
+    list: &[&Element],
+    seen: &[String],
+    on: Option<&(String, Frame)>,
+) -> bool {
+    let Some((role, frame)) = on else {
+        return false;
+    };
+    let one_of = |r: &str| matches!(r, "RadioButton" | "Tab" | "Row" | "Cell");
+    let was: HashSet<String> = seen.iter().map(|l| settled(l)).collect();
+    let is: HashSet<String> = now.iter().map(|l| settled(l)).collect();
+    let came = now
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| !was.contains(&settled(l)));
+    let theirs = came.clone().all(|(i, _)| {
+        list.get(i)
+            .is_some_and(|e| e.frame.as_ref() == Some(frame) || one_of(role) && e.role == *role)
+    });
+    theirs && was.iter().filter(|l| !is.contains(*l)).count() <= came.count().max(1)
 }
 
 /// What is certainly still open, read from the screen and not judged by the model.
@@ -1993,7 +2088,12 @@ impl Agent {
             None => {
                 let first = words(request);
                 let first = first.iter().find(|x| !FILLERS.contains(&x.as_str()));
-                if first.is_some_and(|f| DICTATES.contains(&f.as_str())) {
+                let known = self.known_elements();
+                // "Type Old Drafts there" over a form with the cursor nowhere.
+                let nowhere = self.parts
+                    && (names_a_box
+                        || is_a_form(&known) && !known.iter().any(|e| e.focused && is_field(e)));
+                if first.is_some_and(|f| DICTATES.contains(&f.as_str())) && !nowhere {
                     false
                 } else {
                     let els = self
@@ -2090,6 +2190,9 @@ impl Agent {
         cancel: &CancelToken,
         rep: &mut RequestReport,
     ) -> Result<Option<Vec<ToolCall>>, String> {
+        if let Some(calls) = self.letter_picks(tr, trace, cancel, rep).await {
+            return Ok(Some(calls));
+        }
         let planned = self.plan(tr, trace, cancel, rep, &[], false).await;
         let (Ok(None), true, Some(q)) = (&planned, self.finish_requests, rep.reply.clone()) else {
             return planned;
@@ -2188,6 +2291,9 @@ impl Agent {
                     matches!(e.role.as_str(), "PopUpButton" | "MenuButton") || only_leads(goal, e)
                 })
         });
+        // What they said and no box holds: then nothing below ends it early.
+        let start = self.known_elements();
+        let owed = self.owed(goal, &start, &start, rep);
         let ran_fine = rep.calls.iter().all(|c| c.ok == Some(true))
             && (!rep.calls.is_empty() || !held.is_empty() || unfound);
         if picked
@@ -2196,7 +2302,11 @@ impl Agent {
             || rep.task.is_some()
             || (rep.skill.is_some() && !unfound)
             || !matches!(rep.route, Route::Fast | Route::Screen | Route::Planner)
-            || (held.is_empty() && !unfound && !opened && !may_be_unfinished(goal, &last_tool))
+            || (held.is_empty()
+                && !unfound
+                && !opened
+                && owed.is_empty()
+                && !may_be_unfinished(goal, &last_tool))
         {
             return;
         }
@@ -2209,13 +2319,24 @@ impl Agent {
         {
             return;
         }
-        // What was found by plain sense or by its description was the whole request.
-        let sure = rep
-            .rules
-            .iter()
-            .any(|r| r.starts_with("own.") || r.starts_with("described"));
+        // What was found by plain sense, by its description, by counting titles or by who made it
+        // was the whole request.
+        let sure = rep.rules.iter().any(|r| {
+            r.starts_with("own.")
+                || r.starts_with("described")
+                || matches!(
+                    r.as_str(),
+                    "salience:counted from the top of the page"
+                        | "salience:the title on the card of that name"
+                )
+        });
         let whole = rep.rules.iter().any(|r| super::sense::is_whole(r));
-        if sure && held.is_empty() && !unfound && (whole || !has_more_parts(asking_part(goal))) {
+        if sure
+            && owed.is_empty()
+            && held.is_empty()
+            && !unfound
+            && (whole || !has_more_parts(asking_part(goal)))
+        {
             return;
         }
         // The text in the box stands as it was asked for.
@@ -2230,6 +2351,7 @@ impl Agent {
         // sounds like it: it is open now. The link of
         // the same name on the page behind it is not the next step.
         if held.is_empty()
+            && owed.is_empty()
             && !unfound
             && !opened
             && rep.rules.iter().any(|r| {
@@ -2273,6 +2395,7 @@ impl Agent {
             .count();
         let clicks_only = rep.calls.iter().all(|c| c.tool == "ui_click");
         if held.is_empty()
+            && owed.is_empty()
             && !unfound
             && !opened
             && !clicks_only
@@ -2285,6 +2408,7 @@ impl Agent {
         // "Open Asha and then Neel and then Omar": each of them was pressed.
         let on: Vec<&str> = rep.calls.iter().filter_map(|c| c.on.as_deref()).collect();
         if held.is_empty()
+            && owed.is_empty()
             && !unfound
             && !opened
             && clicks_only
@@ -2295,6 +2419,8 @@ impl Agent {
         }
         // What the last press landed on: pressing it again would undo it.
         let mut pressed: HashSet<String> = HashSet::new();
+        // A page of a form was turned in this request: its buttons stand on the next page anew.
+        let mut turned_once = false;
         let mut names_pressed: HashSet<(String, String)> = HashSet::new();
         let before = self.known_elements();
         let id = |e: &Element| format!("{}|{}|{:?}", e.role, e.label, e.frame);
@@ -2307,6 +2433,7 @@ impl Agent {
                     .find(|w| !FILLERS.contains(&w.as_str()))
                     .unwrap_or_default();
                 if held.is_empty()
+                    && owed.is_empty()
                     && e.is_actionable()
                     && !is_field(e)
                     && !opened
@@ -2323,6 +2450,22 @@ impl Agent {
                     id(e)
                 ));
             }
+        }
+        // Nothing can be left of it: no look, and no model to imagine a further step.
+        // Nothing of the sentence may still be owed (agent/parts.rs): a value in no box, a choice
+        // not taken or a button not pressed keeps the look.
+        if held.is_empty()
+            && !unfound
+            && !opened
+            && owed.is_empty()
+            && !self.something_owed(goal, &before, &start, rep)
+            && self.nothing_left(goal, rep, &before)
+        {
+            // Only the model is left out, not the wait and the read before it: the next request
+            // meets the page whole. "Search for lighthouse" right after YouTube was opened found
+            // no box yet and went to the planner.
+            self.wait_for_the_screen(cancel, rep).await;
+            return;
         }
         // Where the plan pressed.
         let mut pressed_at: Vec<(i64, i64, i64, i64)> = rep
@@ -2353,7 +2496,17 @@ impl Agent {
         // Where a double click went: the row and its cell are one item, opened once.
         let mut opened_at: Vec<(i64, i64, i64, i64)> = Vec::new();
         let mut open_now: Option<String> = None;
-        for round in 0..=MAX_STEPS {
+        // Steps the last look named beforehand, with the window they were named in.
+        let mut ahead: VecDeque<Ahead> = VecDeque::new();
+        let mut ahead_in = (String::new(), String::new());
+        // What the last look said was missing and the step that ran for it.
+        let mut last: Option<super::enough::Last> = None;
+        let mut last_on: Option<(String, Frame)> = None;
+        // What was still owed at an earlier look: it is asked for once, and not a second time.
+        let mut asked_for: HashSet<String> = HashSet::new();
+        let mut page = start.clone();
+        let most = if self.parts { 2 * MAX_STEPS } else { MAX_STEPS };
+        for round in 0..=most {
             if cancel.is_cancelled() {
                 rep.route = Route::Cancelled;
                 return;
@@ -2409,21 +2562,107 @@ impl Agent {
                 .and_then(Value::as_str);
             let open = still_open(goal, &now, &first, to_type);
             open_now.clone_from(&open);
+            let turned = self.parts && another_page(&page, &els);
+            page.clone_from(&els);
+            let owed: Vec<String> = self
+                .owed(goal, &els, &before, rep)
+                .into_iter()
+                .filter(|o| !asked_for.contains(o))
+                .collect();
+            turned_once |= turned;
+            if turned {
+                // The same place on the next page is another box. "Next" is another button there
+                // only while something is still to be filled in: one page on was asked for once.
+                pressed.retain(|p| !p.starts_with("type|") && owed.is_empty());
+                if !owed.is_empty() {
+                    names_pressed.clear();
+                }
+            }
             let must = open
-                .as_ref()
+                .iter()
+                .chain(&owed)
                 .map(|o| format!("\nNot done yet: {o}."))
+                .collect::<String>();
+            // Part of a longer task: what is done of it, what is in hand and what comes later, so
+            // that this look neither does the next part nor misses what the last one left behind.
+            let whole = self
+                .checklist
+                .then(|| self.task_block())
+                .flatten()
+                .map(|b| {
+                    format!(
+                        "\nThis is one step of a task. Do only the line \"now\":\n{}",
+                        b.trim_end()
+                    )
+                })
                 .unwrap_or_default();
             let text = format!(
-                "They asked: \"{goal}\"\nDone so far: {done}{note}{must}{hint}\n\nThe screen now ({app}, {title}):\n{screen}"
+                "They asked: \"{goal}\"\nDone so far: {done}{note}{must}{hint}{whole}\n\nThe screen now ({app}, {title}):\n{screen}"
             );
-            let g = trace.stage("finish");
-            let step = self
-                .planner
-                .next_step(&earlier, &text, now.len(), open.is_some())
-                .await;
-            g.finish();
+            // Nothing is known to be open, the last step did something and one thing was asked for:
+            // a letter can say that the look below will find nothing.
+            let plain = open.is_none()
+                && !self.something_owed(goal, &els, &before, rep)
+                && !unfound
+                && !still
+                && hint.is_empty()
+                && parts == 1
+                && (steps_run > 0 || !self.only_a_start(rep, &before));
+            // A step named beforehand runs when nothing went otherwise: the last step changed its
+            // own control and nothing else, the window is the same and the next control is there
+            // as it was. It goes through every check below like any other. The first one that does
+            // not fit drops the rest, and the screen is looked at again.
+            let planned = ahead
+                .pop_front()
+                .filter(|_| open.is_none() && !still && hint.is_empty())
+                .filter(|_| ahead_in == (app.clone(), title.clone()))
+                .filter(|_| only_that_changed(&now, &list, &seen, last_on.as_ref()))
+                .and_then(|a| a.now(&now));
+            if planned.is_none() {
+                ahead.clear();
+            }
+            // Owed is read anew here, not from the list above: what was asked for once is not done.
+            if planned.is_none()
+                && plain_enough(&open, unfound && steps_run == 0, &hint)
+                && !self.something_owed(goal, &els, &before, rep)
+                && self.that_was_all(goal, last.take(), &list, still, rep)
+            {
+                break;
+            }
+            if planned.is_none()
+                && self
+                    .letter_says_done(&earlier, &text, plain, trace, rep)
+                    .await
+            {
+                rep.rules.push("finish.letter_done".into());
+                break;
+            }
+            // Only a look at the screen names what is missing, a step named beforehand does not.
+            let looked = planned.is_none();
+            let step = if planned.is_some() {
+                rep.rules.push("finish.ahead".into());
+                planned
+            } else {
+                let g = trace.stage("finish");
+                let unfinished = open.is_some() || !owed.is_empty();
+                asked_for.extend(owed.iter().cloned());
+                let step = self
+                    .planner
+                    .next_step(&earlier, &text, now.len(), unfinished)
+                    .await;
+                g.finish();
+                step
+            };
             seen = now;
             let Some(mut step) = step else { break };
+            if !step.then.is_empty() && matches!(step.next.as_str(), "click" | "type") {
+                ahead = step
+                    .then
+                    .iter()
+                    .map_while(|a| Ahead::of(a, &seen, goal))
+                    .collect();
+                ahead_in = (app.clone(), title.clone());
+            }
             if let (true, Some(e)) = (
                 step.next == "type",
                 step.on.checked_sub(1).and_then(|i| list.get(i)),
@@ -2462,7 +2701,7 @@ impl Agent {
                     step.on = i + 1;
                 }
             }
-            if step.left.trim().is_empty() || step.next == "none" || round == MAX_STEPS {
+            if step.left.trim().is_empty() || step.next == "none" || round == most {
                 if !step.left.trim().is_empty() {
                     rep.rules.push("finish.left_open".into());
                 }
@@ -2608,6 +2847,17 @@ impl Agent {
                 let typed_now = typed || rep.calls.iter().any(|c| c.tool == "ui_type");
                 let sends = sends_what_is_typed(e, &els, typed_now)
                     && !guard::asks_to_send(&self.with_before(goal));
+                if step.next == "click" && self.is_unasked_taking(goal, e, &els) {
+                    rep.rules.push("parts.not_asked_to".into());
+                    if owed.is_empty() || !hint.is_empty() {
+                        break;
+                    }
+                    hint = format!(
+                        "\nThey did not ask for \"{}\": only fill in what they said.",
+                        cut(&e.label, 60)
+                    );
+                    continue;
+                }
                 if commits
                     && (unasked_commit(goal, &e.label)
                         || ends_unsaid(&self.with_before(goal), &e.label))
@@ -2796,6 +3046,14 @@ impl Agent {
                     && on.is_some_and(|e| !pressed.insert(format!("type|{}|{:?}", e.role, e.frame)))
                 {
                     rep.rules.push("finish.typed_twice".into());
+                    if self.parts && hint.is_empty() {
+                        // The value belongs to a box that is not here yet.
+                        hint = format!(
+                            "\nThat box holds what belongs in it. If no box here is for \"{}\", press the button that leads on.",
+                            cut(&step.text, 60)
+                        );
+                        continue;
+                    }
                     break;
                 }
                 let Some(mut c) = self.step_calls(&step, on) else {
@@ -2854,7 +3112,17 @@ impl Agent {
                 break;
             }
             last_step = Some(step.on);
+            last = (looked && step.then.is_empty())
+                .then(|| super::enough::Last::new(&step, on, &list));
+            last_on = on.and_then(|e| Some((e.role.clone(), e.frame?)));
             typed |= step.next == "type";
+            if self.parts && step.next == "type" && (turned_once || super::parts::is_a_form(&els)) {
+                // A button of a form pressed before the box was filled took nothing, and "Next"
+                // of the page before is another button: it may be pressed now. Not in a chat or a
+                // list, where Send or Add took what stood in the box.
+                pressed.retain(|p| !p.starts_with("click|Button|"));
+                names_pressed.retain(|(role, _)| role != "Button");
+            }
             hint.clear();
             rep.rules.push(format!("finish.{}", step.next));
             self.note_typed(&ran);
@@ -3379,6 +3647,15 @@ mod tests {
             "ui_click"
         ));
         assert!(order("okay").is_empty());
+        for said in [
+            "I wanted to click at the third video",
+            "Uh I I want you to click at the third video",
+            "So I was trying to click at the third video",
+        ] {
+            assert_eq!(order(said)[0], "click", "{said}");
+            assert!(!has_more_parts(said), "{said}");
+        }
+        assert!(has_more_parts("I wanted to open Notes and start a new one"));
     }
 
     #[test]

@@ -136,6 +136,7 @@ public enum ExecServer {
 
     /// Starts the MCP server on stdio and returns when the client disconnects.
     public static func runStdio(registry: ToolRegistry) async throws {
+        TextReader.shared.warmUp()
         let server = Server(
             name: serverName,
             version: serverVersion,
@@ -143,11 +144,17 @@ public enum ExecServer {
             capabilities: .init(tools: .init(listChanged: false))
         )
         await server.withMethodHandler(ListTools.self) { _ in
-            .init(tools: registry.listTools() + PerceptionTools.tools + AttentionTools.tools + PageTools.tools + PlaceTools.tools)
+            .init(tools: registry.listTools() + PerceptionTools.tools + AttentionTools.tools + PageTools.tools + PlaceTools.tools + TextTools.tools + SharpLook.tools)
         }
         await server.withMethodHandler(CallTool.self) { params in
             if PageTools.names.contains(params.name) {
                 return await PageTools.call(params)
+            }
+            if SharpLook.names.contains(params.name) {
+                return await SharpLook.call(params)
+            }
+            if TextTools.names.contains(params.name) {
+                return await TextTools.call(params)
             }
             if PlaceTools.names.contains(params.name) {
                 return await PlaceTools.call(params)

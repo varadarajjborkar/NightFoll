@@ -23,7 +23,7 @@ mod queue;
 mod report;
 mod stdin;
 
-pub use agent::{Agent, AgentOptions, ExecutorChoice, StatusFn};
+pub use agent::{Agent, AgentOptions, ExecutorChoice, LetterMode, Letters, StatusFn};
 #[cfg(feature = "mock")]
 pub use bench::run_context_bench;
 pub use bench::{run_bench, run_context_cpu, BenchReport, ContextBench};

@@ -264,6 +264,11 @@ pub struct MockConfig {
     /// What `screen_capture` returns for `target: "window"` (the front window, possibly on another
     /// display); `None` serves `screen` for both targets.
     pub window_screen: Option<MockScreen>,
+    /// What the extra `screen_sharp` returns, whatever part is asked for; `None` leaves it unknown.
+    pub sharp_screen: Option<MockScreen>,
+    /// The lines the extra `screen_text` reads off the front window, with their frames (left, top,
+    /// width, height); `None` leaves it unknown.
+    pub seen_text: Option<Vec<(String, [i64; 4])>>,
     /// Play a state-binding executor (spec 0.5.0): `ui_tree` and `screen_capture` return a
     /// `state_id`, every `ui_*` action advances an epoch, and an action that carries a state_id
     /// from before the last action is refused with `outcome.status = stale_state`. Off by default.
@@ -313,6 +318,8 @@ impl Default for MockConfig {
             screen: None,
             report_region: false,
             window_screen: None,
+            sharp_screen: None,
+            seen_text: None,
             state_binding: false,
         }
     }
@@ -562,7 +569,9 @@ impl MockExecutor {
             );
         }
         let extra = (name.starts_with("perception_") && self.state().perception.is_some())
-            || (name == "attention_read" && self.state().attention.is_some());
+            || (name == "attention_read" && self.state().attention.is_some())
+            || (name == "screen_sharp" && self.cfg.sharp_screen.is_some())
+            || (name == "screen_text" && self.cfg.seen_text.is_some());
         if self.cfg.hide_tools.contains(&name) || (self.catalog.get(&name).is_none() && !extra) {
             return Err((-32602, format!("unknown tool: {name}")));
         }
@@ -666,6 +675,12 @@ impl MockExecutor {
                     .expect("content is an array")
                     .push(json!({"type": "image", "data": data, "mimeType": sc.mime}));
             }
+        }
+        if let (true, Some(sc)) = (name == "screen_sharp", &self.cfg.sharp_screen) {
+            result["content"]
+                .as_array_mut()
+                .expect("content is an array")
+                .push(json!({"type": "image", "data": sc.image_b64, "mimeType": sc.mime}));
         }
         if !self.cfg.text_only_results {
             result["structuredContent"] = v;
@@ -1204,8 +1219,10 @@ impl MockExecutor {
                 o.data.insert("screen_recording".into(), json!(true));
                 o
             }
-            "screen_capture" => {
-                match if a.get("target").and_then(Value::as_str) == Some("window") {
+            "screen_capture" | "screen_sharp" => {
+                match if name == "screen_sharp" {
+                    self.cfg.sharp_screen.as_ref()
+                } else if a.get("target").and_then(Value::as_str) == Some("window") {
                     self.cfg.window_screen.as_ref().or(self.cfg.screen.as_ref())
                 } else {
                     self.cfg.screen.as_ref()
@@ -1224,7 +1241,7 @@ impl MockExecutor {
                         ] {
                             o.data.insert(k.into(), v);
                         }
-                        if self.cfg.report_region {
+                        if self.cfg.report_region || name == "screen_sharp" {
                             o.data.insert(
                                 "region".into(),
                                 json!({"x": sc.origin_x, "y": sc.origin_y,
@@ -1236,6 +1253,18 @@ impl MockExecutor {
                     }
                     None => ToolOutcome::failure(ErrorCode::Unsupported, "no screen in the mock"),
                 }
+            }
+            "screen_text" => {
+                let mut o = ToolOutcome::success("read");
+                let lines: Vec<Value> = self
+                    .cfg
+                    .seen_text
+                    .iter()
+                    .flatten()
+                    .map(|(t, [x, y, w, h])| json!({"text": t, "x": x, "y": y, "w": w, "h": h}))
+                    .collect();
+                o.data.insert("lines".into(), json!(lines));
+                o
             }
             _ => ToolOutcome::success(format!("{name} done")),
         }

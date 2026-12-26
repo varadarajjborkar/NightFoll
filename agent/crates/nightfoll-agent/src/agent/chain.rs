@@ -154,6 +154,8 @@ impl Agent {
     /// Run one request end to end. A request that holds several clear steps runs them one after
     /// the other, each on fresh state, and stops at the first that did not go through.
     pub async fn handle(&self, tr: Transcript) -> RequestReport {
+        // The form in front is read at most once for a sentence, never for the one before it.
+        *self.form_seen.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let tr = match super::asked::put_right(&tr.text).filter(|_| self.finish_requests) {
             Some(text) => {
                 self.sal.forget_named();
@@ -220,8 +222,10 @@ impl Agent {
             return rep;
         }
         let mut mended = false;
+        let mut form = None;
         if self.finish_requests && self.platform != Platform::Android {
             if super::mended::is_feedback(&tr.text)
+                || super::mended::is_let_go(&tr.text)
                 || super::mended::only_a_number(&tr.text)
                     && !self.sal_pending()
                     && !nf_screen::keypad::is_a_row_of_keys(&tr.text)
@@ -231,7 +235,14 @@ impl Agent {
                 rep.route = Route::Ignored;
                 return rep;
             }
-            if let Some(t) = super::mended::mended(&tr.text, self.previous_text().as_deref()) {
+            // "..., note leave it at the door, no actually ring the bell": of a form the
+            // correction is one part, the parts before it stand, and "Email" is no app.
+            form = self.fills_the_form(&tr.text).await;
+            let fixed = match &form {
+                Some(els) => super::parts::corrected(&tr.text, els),
+                None => super::mended::mended(&tr.text, self.previous_text().as_deref()),
+            };
+            if let Some(t) = fixed {
                 tr.text = t;
                 tr.words.clear();
                 mended = true;
@@ -243,7 +254,7 @@ impl Agent {
                 self.fast.decide(&tr.text, &self.context_snapshot()),
                 Decision::Match(_)
             );
-            if read {
+            if read || form.is_some() {
                 tracing::debug!("plain as it stands");
             } else if let Some(t) = super::casual::plain(&tr.text, &is_app) {
                 tracing::info!(from = %tr.text, to = %t, "casual words");
@@ -301,7 +312,14 @@ impl Agent {
         // "send this, no wait, don't send, first switch to chat": what was taken back never runs,
         // on any route, chain or not. Only the clauses after the last retraction go on.
         let mut cancel_rule = None;
-        let tr = match nf_chains::cancel::resolve(&tr.text) {
+        let taken_back = match nf_chains::cancel::resolve(&tr.text) {
+            // "Name Omar Sheikh and city Bhopal, but don't join yet": the boxes are still wanted,
+            // and what is not is read where the button would be pressed.
+            nf_chains::cancel::Resolved::Unchanged => nf_chains::cancel::Resolved::Unchanged,
+            _ if form.is_some() => nf_chains::cancel::Resolved::Unchanged,
+            r => r,
+        };
+        let tr = match taken_back {
             nf_chains::cancel::Resolved::Unchanged => tr,
             nf_chains::cancel::Resolved::Run(text) => {
                 cancel_rule = Some(format!("{}:kept `{text}`", nf_chains::cancel::RULE));
@@ -381,7 +399,11 @@ impl Agent {
         }
         // Named things to click in order are clicks, one each: a row that is already open does
         // not change when clicked, so no step waits for a change.
-        let rep = match self.chain_of(&tr) {
+        let steps = match self.chain_of(&tr) {
+            Some(s) if self.is_about_one_form(&tr.text, &s).await => None,
+            s => s,
+        };
+        let rep = match steps {
             Some(_) if nf_chains::task::split::click_list(&tr.text).is_some() => {
                 let steps = nf_chains::task::split::click_list(&tr.text).unwrap_or_default();
                 self.handle_chain(tr.clone(), steps, false).await

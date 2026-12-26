@@ -148,6 +148,10 @@ impl Agent {
         if self.opens_app_in_front(&tr.text, cancel).await {
             return SalOut::Pass;
         }
+        // Several acts on one form: no single press is the request, by this rule or a later one.
+        if self.many_parts_of_a_form(&tr.text, cancel, rep).await {
+            return SalOut::Compound;
+        }
         // "Go back to the page", "take me back": the way back, whatever is called "Page" here.
         if goes_back(&tr.text) {
             return SalOut::Pass;
@@ -331,8 +335,15 @@ impl Agent {
                 && !heads.is_empty()
                 && (engine || !matches!(kind, "link" | "links"))
             {
-                els = heads;
+                els = nf_screen::in_reading_order(heads);
                 counted = true;
+                // "The third video" with two titles in view: it is on the next row.
+                let n = u.ordinal.as_ref().filter(|o| !o.last && o.row.is_none());
+                if let Some(n) = n.and_then(|o| o.n).filter(|n| *n > els.len() && *n <= 30) {
+                    if let Some((now, r)) = self.scroll_to_nth(n, &els, cancel, rep).await {
+                        return self.sal_click(rep, &now, &r, "counted from the top of the page");
+                    }
+                }
             }
         }
         // "The third item" of a file window is a file, never a place in its sidebar.
@@ -346,9 +357,28 @@ impl Agent {
         if colour_unread(&tr.text, &els) {
             return SalOut::Pass;
         }
+        // "The video by Asha": the title on her card. Her name is a link to her.
+        if let Some(who) = nf_screen::made_by(&tr.text).filter(|_| self.finish_requests) {
+            let titles = nf_screen::titles_by(&els, |l| nf_screen::name_score(&who, l));
+            if let Some(t) = titles.first() {
+                let r = t.r#ref.clone();
+                return self.sal_click(rep, &els, &r, "the title on the card of that name");
+            }
+        }
         let w = &self.sal.weights;
         let named = self.sal.named();
-        let list = rank_elements(&u, &els, &named, w);
+        let mut list = rank_elements(&u, &els, &named, w);
+        // "The second video": the word says what is counted. A title that has it too ("Our video
+        // studio") is not meant more than the others.
+        if counted {
+            let kind = nf_screen::content_kind(&tr.text).unwrap_or_default();
+            let one = kind.trim_end_matches('s');
+            list.retain(|c| {
+                !c.span
+                    .split_whitespace()
+                    .all(|x| x.trim_end_matches('s').eq_ignore_ascii_case(one))
+            });
+        }
         // "his chat", "that one": nothing is named, the conversation names it.
         // "Open uh yeah" points at nothing: it is a sentence that was not finished.
         if let Some(c) = named_element(&u, &els, &named).filter(|_| points_back(&tr.text)) {
@@ -359,7 +389,11 @@ impl Agent {
                 return self.sal_click(rep, &els, &c.r#ref, &c.reason);
             }
             if list.first().is_none_or(|t| f64::from(t.name) < w.ask_floor) {
-                if let Some(c) = ordinal_pick(&u, &els) {
+                // The titles of a page are counted as they are read. Only a row that is named has
+                // to be looked for among them.
+                let in_a_row = u.ordinal.as_ref().is_some_and(|o| o.row.is_some());
+                let grid = ordinal_pick(&u, &els).filter(|_| !counted || in_a_row);
+                if let Some(c) = grid {
                     return self.sal_click(rep, &els, &c.r#ref, &c.reason);
                 }
                 // Two videos in view are too few for a list, and the second is still the second.
@@ -380,6 +414,12 @@ impl Agent {
         let bare = matches!(u.verbs.first(), Some(nf_digest::Verb::Bare));
         match salience_decide(&list, w) {
             Verdict::Act(c) if bare && c.name < 100 && c.cover < 0.75 => SalOut::Pass,
+            // "Open the third one" counts: it does not point back at what was just spoken of.
+            Verdict::Act(c)
+                if u.ordinal.is_some() && c.reason.starts_with("named in the conversation") =>
+            {
+                SalOut::Pass
+            }
             Verdict::Act(c) => {
                 // A global rule gives way only to a whole, clear name in the window in front:
                 // "open terminal" is the app, not a file called "Terminal usage guide".
@@ -539,6 +579,55 @@ impl Agent {
                 .names_for(&front)
                 .iter()
                 .any(|n| n.eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// The `n`-th title of a page, counted on from those in view (`heads`) while it is scrolled
+    /// down. `None` at the end of the page, or when the scrolling brings nothing new.
+    async fn scroll_to_nth(
+        &self,
+        n: usize,
+        heads: &[nf_screen::Element],
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<(Vec<nf_screen::Element>, String)> {
+        let mut seen: Vec<String> = heads.iter().map(|e| e.label.clone()).collect();
+        let mut nothing_new = 0;
+        for _ in 0..12 {
+            let out = self
+                .mcp
+                .call_tool(
+                    "ui_scroll",
+                    json!({ "dy": 360 }),
+                    Self::call_opts(cancel, 2500),
+                )
+                .await;
+            if cancel.is_cancelled() || !out.is_ok_and(|o| o.ok) {
+                return None;
+            }
+            self.px.bump();
+            Self::nap(Duration::from_millis(450), cancel).await;
+            let els = self.px_elements_req(cancel, rep, None).await?;
+            let now = nf_screen::in_reading_order(nf_screen::headline_links(
+                &nf_screen::content_elements(&els),
+            ));
+            let before = seen.len();
+            nf_screen::count_on(&mut seen, &now);
+            if let Some(name) = seen.get(n - 1) {
+                let r = now.iter().find(|e| e.label == *name)?.r#ref.clone();
+                rep.rules.push("counted_on".into());
+                return Some((now, r));
+            }
+            // One screen may show only pictures or an ad; two of them are the end.
+            nothing_new = if seen.len() == before {
+                nothing_new + 1
+            } else {
+                0
+            };
+            if nothing_new == 2 {
+                return None;
+            }
+        }
+        None
     }
 
     /// The first screen of a results page may hold no result: a summary, a map or shop tiles
@@ -930,7 +1019,7 @@ fn asks_to_open(said: &str) -> bool {
 }
 
 /// "Go to en.wikipedia.org": a word of the request is a web address.
-fn has_address(low: &str) -> bool {
+pub(super) fn has_address(low: &str) -> bool {
     low.split_whitespace().any(|w| {
         let w = w.trim_end_matches(['.', ',', '?', '!']);
         let host = w.split_once("://").map_or(w, |(_, r)| r);
