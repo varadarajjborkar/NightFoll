@@ -48,6 +48,67 @@ const ROWS: &[&str] = &[
     "event",
 ];
 
+/// What has the colour, when it is neither a part of a window nor called so in a label.
+fn thing_of_colour(colour: &str, names: &[String], els: &[nf_screen::Element]) -> Option<String> {
+    const PARTS: &[&str] = &[
+        "card",
+        "tile",
+        "square",
+        "dot",
+        "circle",
+        "row",
+        "item",
+        "thing",
+        "profile",
+        "avatar",
+        "tab",
+        "text",
+        "label",
+        "line",
+        "bar",
+        "banner",
+        "badge",
+        "option",
+        "account",
+        "user",
+        "folder",
+        "file",
+        "note",
+        "event",
+        "tag",
+        "cell",
+        "block",
+        "heart",
+        "star",
+        "light",
+        "part",
+        "area",
+        "bubble",
+        "border",
+        "background",
+        "colour",
+        "color",
+        "coloured",
+        "colored",
+        "app",
+    ];
+    let what: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| *n != colour && n.len() > 2)
+        .collect();
+    let known = |n: &str| {
+        PARTS.contains(&n)
+            || els.iter().any(|e| {
+                e.label
+                    .to_lowercase()
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == n)
+            })
+    };
+    (what.len() == 1 && !known(what[0])).then(|| what[0].to_string())
+}
+
 fn presses(text: &str) -> bool {
     text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -238,6 +299,15 @@ impl Agent {
         });
         if titled {
             return None;
+        }
+        // "The blue ball": what is in a picture has no element of its own. The colour of the cards
+        // around it says nothing, and the pointing model looks for the thing.
+        if let Some(what) = thing_of_colour(colour, &said.names, &els) {
+            rep.rules.push("described.look".into());
+            return Some(vec![ToolCall::new(
+                "ui_click",
+                json!({ "ref": format!("screen: the {colour} {what}") }),
+            )]);
         }
         let shot = self.capture_shot(trace, cancel).await.ok()?;
         let img = image::load_from_memory(&shot.bytes).ok()?.to_rgb8();

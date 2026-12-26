@@ -73,14 +73,16 @@ enum PageFind {
 
 /// The executor extra `page_find`, outside the spec like `attention_read`.
 public enum PageTools {
-    public static let names: Set<String> = ["page_find"]
+    public static let names: Set<String> = ["page_find", "browsers_here"]
 
     public static var tools: [Tool] {
         let open: Value = .object(["type": .string("object"), "properties": .object([
             "texts": .object(["type": .string("array"), "items": .object(["type": .string("string")])]),
             "show": .object(["type": .string("string")]),
         ]), "additionalProperties": .bool(true)])
-        return [Tool(name: "page_find", description: "Executor extra: links and buttons anywhere on the page in front whose name holds one of the texts; `show` brings one of them into view.", inputSchema: open)]
+        let none: Value = .object(["type": .string("object"), "properties": .object([:]), "additionalProperties": .bool(true)])
+        return [Tool(name: "browsers_here", description: "Executor extra: the installed apps that open both web links and HTML files.", inputSchema: none),
+                Tool(name: "page_find", description: "Executor extra: links and buttons anywhere on the page in front whose name holds one of the texts; `show` brings one of them into view.", inputSchema: open)]
     }
 
     public static func call(_ params: CallTool.Parameters) async -> CallTool.Result {
@@ -88,7 +90,10 @@ public enum PageTools {
         var obj: [String: Value]
         do {
             let out: ToolOutput
-            if let ref = a.string("show") {
+            if params.name == "browsers_here" {
+                let names = BrowserKit.webHandlers().map(\.name)
+                out = ToolOutput("\(names.count) browsers.", ["browsers": .strings(names)])
+            } else if let ref = a.string("show") {
                 out = try PageFind.show(ref)
             } else {
                 out = try PageFind.find((params.arguments?["texts"]?.arrayValue ?? []).compactMap(\.stringValue))

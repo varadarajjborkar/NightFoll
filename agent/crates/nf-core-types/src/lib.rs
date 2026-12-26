@@ -20,7 +20,10 @@ mod transcript;
 
 pub use cancel::{CancelHub, CancelToken};
 pub use catalog::{CatalogError, Condition, RiskRule, ToolCatalog, ToolSpec};
-pub use context::{is_browser, ContextSnapshot, LastCall, LastTarget, TargetKind};
+pub use context::{
+    is_browser, is_learned_browser, learn_browsers, ContextSnapshot, LastCall, LastTarget,
+    TargetKind,
+};
 pub use outcome::{ErrorCode, ToolCall, ToolError, ToolOutcome};
 pub use platform::{DeviceTarget, Platform, Risk};
 pub use transcript::{

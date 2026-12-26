@@ -649,7 +649,21 @@ pub fn find(s: &Said, els: &[Element], context: &[String]) -> Found {
         return if named { Found::Nothing } else { Found::Look };
     }
     if let (Some(n), Some(Kind::Picture)) = (s.nth, s.kind) {
-        let p = pictures(els);
+        let mut p = pictures(els);
+        // "The first photo on the right side": the column at that side, from the top.
+        if let Some((Some(x), _)) = s.place.filter(|(x, _)| *x != Some(0.5)) {
+            let side = |e: &&Element| e.frame.map_or(0, |f| f.0 + f.2 / 2);
+            let edge = if x > 0.5 {
+                p.iter().map(side).max()
+            } else {
+                p.iter().map(side).min()
+            };
+            let wide = p.first().and_then(|e| e.frame).map_or(0, |f| f.2);
+            if let Some(c) = edge {
+                p.retain(|e| (side(e) - c).abs() * 2 < wide.max(80));
+            }
+            p.sort_by_key(|e| e.frame.map_or(0, |f| f.1));
+        }
         let hit = if n == 0 { p.last() } else { p.get(n - 1) };
         return hit.map_or(Found::Nothing, |e| Found::One(e.r#ref.clone()));
     }
@@ -881,6 +895,26 @@ mod tests {
             Some((Some(0.88), Some(0.12)))
         );
         assert_eq!(said("in the center").place, Some((Some(0.5), Some(0.5))));
+    }
+
+    // It pressed the first picture of the page (demo of 26 December).
+    #[test]
+    fn a_picture_on_a_side_is_counted_in_its_column() {
+        let grid = "e1 WebArea \"Pins\" @0,100,1400,800\n\
+            e3 Link \"Pin one\" @20,200,240,300\n\
+            e5 Link \"Pin two\" @280,204,240,180\n\
+            e6 Link \"Pin three\" @540,200,240,350\n\
+            e7 Link \"Pin four\" @800,206,240,200\n\
+            e8 Link \"Pin five\" @280,400,240,200\n\
+            e9 Link \"Pin six\" @800,420,240,200";
+        for (t, want) in [
+            ("select the first photo on the right side", "e7"),
+            ("select the second photo on the right side", "e9"),
+            ("click the first picture on the left", "e3"),
+            ("select the first photo", "e3"),
+        ] {
+            assert_eq!(one(t, grid, &[]), Found::One(want.into()), "{t}");
+        }
     }
 
     #[test]

@@ -45,7 +45,12 @@ public final class ToolRegistry: @unchecked Sendable {
         // State-bound actions (spec 0.5.0): refuse a call whose observation is out of date, before
         // anything is sent. A dry run dispatches nothing, so it skips this unless a test asks.
         let book = StateBook.shared
-        let binds = StateBinding.bound.contains(name) && (!dryRun || book.enforceInDryRun)
+        // A Dock icon or a file on the desktop is where it is whatever is in front.
+        let ofPlace = args.string("ref").map(PlaceStore.isRef) ?? false
+        if ofPlace, !dryRun, book.probe().locked == true {
+            return finish(Self.failure(ToolFailure(.failed, "the Mac is locked; nothing was sent. Unlock it first")))
+        }
+        let binds = !ofPlace && StateBinding.bound.contains(name) && (!dryRun || book.enforceInDryRun)
         var boundID: String?
         var place = false
         if binds {
@@ -109,6 +114,7 @@ public final class ToolRegistry: @unchecked Sendable {
         // The agent's one-line caption for this action, shown under the agent cursor. It rides on this
         // message, is drawn on the main thread without waiting, and is ignored when absent.
         if let text = params._meta?[CaptionText.metaKey]?.stringValue { AgentCursor.shared.caption(text) }
+        if !config.dryRun { AgentCursor.shared.before(params.name, params.arguments ?? [:]) }
         let (value, images) = await run(name: params.name, arguments: params.arguments, allowSecure: allowSecure)
         var content: [Tool.Content] = [.text(text: jsonString(value), annotations: nil, _meta: nil)]
         for img in images {
@@ -137,11 +143,14 @@ public enum ExecServer {
             capabilities: .init(tools: .init(listChanged: false))
         )
         await server.withMethodHandler(ListTools.self) { _ in
-            .init(tools: registry.listTools() + PerceptionTools.tools + AttentionTools.tools + PageTools.tools)
+            .init(tools: registry.listTools() + PerceptionTools.tools + AttentionTools.tools + PageTools.tools + PlaceTools.tools)
         }
         await server.withMethodHandler(CallTool.self) { params in
             if PageTools.names.contains(params.name) {
                 return await PageTools.call(params)
+            }
+            if PlaceTools.names.contains(params.name) {
+                return await PlaceTools.call(params)
             }
             if AttentionTools.names.contains(params.name) {
                 return await AttentionTools.call(params)

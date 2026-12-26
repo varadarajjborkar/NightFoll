@@ -95,6 +95,13 @@ pub fn plan_open(ask: &Ask, att: &Attention, fast: &Fast) -> OpenPlan {
     if *fast == Fast::Site {
         hits.retain(|h| h.score >= crate::label::score::PLURAL);
     }
+    // "Open YouTube Music" is that app, not a link of the same name in a window behind the front one.
+    if let (Fast::App(app), Verb::Open | Verb::GoTo) = (fast, ask.verb) {
+        if squash(app) == squash(&ask.name) {
+            let at = att.attended().map(|w| w.id);
+            hits.retain(|h| att.windows().get(h.window).map(|w| w.id) == at);
+        }
+    }
     match pick_hits(hits) {
         Ok(Some(h)) => return OpenPlan::Click(h),
         Err(c) => return OpenPlan::Ambiguous(c),
@@ -187,6 +194,29 @@ mod tests {
         // an app that is on no page is launched
         assert_eq!(
             plan("open spotify", &a, Fast::App("Spotify".into())),
+            OpenPlan::Continue
+        );
+    }
+
+    #[test]
+    fn an_app_of_that_exact_name_comes_before_a_link_in_a_window_behind() {
+        let a = Attention::build(
+            Snapshot::from_value(&json!({
+                "front": {"app": "Code"},
+                "windows": [
+                    {"id": 1, "app": "Code", "title": "nightfall", "x": 90, "y": 30, "w": 1200, "h": 780, "visible": 1.0, "focused": true},
+                    {"id": 2, "app": "Helium", "title": "Some video", "x": 0, "y": 30, "w": 1440, "h": 780, "visible": 0.2}
+                ],
+                "trees": [{"window": 2, "tree": "e4 Link \"YouTube Music\" @1300,300,120,30"}],
+            })),
+            Inputs {
+                running: vec!["Code".into(), "Helium".into()],
+                installed: vec!["YouTube Music".into()],
+                ..Inputs::default()
+            },
+        );
+        assert_eq!(
+            plan("open youtube music", &a, Fast::App("YouTube Music".into())),
             OpenPlan::Continue
         );
     }

@@ -21,6 +21,10 @@ if args.contains("--help") || args.contains("-h") {
     """)
     exit(0)
 }
+if args.contains("--mac-sound") {
+    signal(SIGPIPE, SIG_IGN)
+    MacSound.run()
+}
 if args.contains("--list-implemented") {
     let reg = ToolRegistry(config: config)
     let missing = Spec.tools.map(\.name).filter { !reg.implemented.contains($0) }

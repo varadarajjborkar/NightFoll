@@ -220,6 +220,24 @@ impl ChatClient {
         body
     }
 
+    /// Post to a call of the server itself, beside the OpenAI ones (`/tokenize`). `None` on any fault.
+    pub(crate) async fn post_root(&self, path: &str, body: &Value) -> Option<Value> {
+        let root = self.base_url.trim_end_matches('/').trim_end_matches("/v1");
+        let mut rb = self
+            .http
+            .post(format!("{root}/{path}"))
+            .timeout(Duration::from_secs(5))
+            .json(body);
+        if let Some(k) = &self.api_key {
+            rb = rb.bearer_auth(k);
+        }
+        let r = rb.send().await.ok()?;
+        if !r.status().is_success() {
+            return None;
+        }
+        r.json().await.ok()
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}/{}", self.base_url, path)
     }

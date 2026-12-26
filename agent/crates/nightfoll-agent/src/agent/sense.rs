@@ -760,6 +760,14 @@ pub(super) fn is_whole(rule: &str) -> bool {
             | "own.buttons"
             | "own.more_of_it"
             | "own.named_here"
+            | "own.reopen"
+            | "own.close_too"
+            | "own.same_key"
+            | "own.computer_search"
+            | "own.pointer"
+            | "own.tab_named"
+            | "own.player_sound"
+            | "own.minimize"
     )
 }
 
@@ -908,6 +916,20 @@ fn asks_back(text: &str) -> bool {
     (undo && !own && (what || w.len() <= 2)) || (back && what)
 }
 
+/// Whether the act closed or put away something that can come back.
+fn puts_away(c: &ToolCall) -> bool {
+    matches!(
+        c.name.as_str(),
+        "browser_tab_close"
+            | "window_minimize"
+            | "window_close"
+            | "app_hide"
+            | "app_quit"
+            | "dock_remove"
+            | "menu_select"
+    )
+}
+
 /// The calls that take back `c`. `None` when nothing does.
 fn inverse(c: &ToolCall, mac: bool) -> Option<Vec<ToolCall>> {
     let one = |n: &str, a: Value| Some(vec![ToolCall::new(n, a)]);
@@ -942,6 +964,18 @@ fn inverse(c: &ToolCall, mac: bool) -> Option<Vec<ToolCall>> {
         }
         "media_play_pause" => one("media_play_pause", json!({})),
         "media_next" => one("media_previous", json!({})),
+        "menu_select"
+            if c.arguments
+                .get("path")
+                .and_then(Value::as_array)
+                .and_then(|p| p.last()?.as_str())
+                .is_some_and(|l| {
+                    let l = l.to_lowercase();
+                    l.contains("close tab") || l.contains("close window")
+                }) =>
+        {
+            key(format!("{m}+shift+t"))
+        }
         "ui_type" | "menu_select" => key(format!("{m}+z")),
         "ui_key"
             if s("chord").is_some_and(|c| {
@@ -1225,8 +1259,17 @@ impl Agent {
         g.drain(..extra);
     }
 
-    /// Whether numbers are said outside a browser: the one place where a row of buttons is spelled.
-    fn names_digits(&self, text: &str) -> bool {
+    /// What was done this short a while ago, oldest first.
+    pub(super) fn own_acts_within(&self, within: Duration) -> Vec<ToolCall> {
+        let g = self.own.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter()
+            .filter(|d| d.at.elapsed() < within)
+            .flat_map(|d| d.calls.iter().cloned())
+            .collect()
+    }
+
+    /// Whether numbers are said: a row of buttons may be spelled.
+    fn names_digits(text: &str) -> bool {
         let n = text
             .split(|c: char| c.is_whitespace() || c == '-')
             .filter(|w| {
@@ -1239,7 +1282,7 @@ impl Agent {
                     || w.ends_with("ty")
             })
             .count();
-        n >= 1 && words(text).len() <= 20 && !nf_chains::observe::is_browser(&self.px.front().0)
+        n >= 1 && words(text).len() <= 20
     }
 
     /// Whether something was done this short a while ago.
@@ -1271,8 +1314,15 @@ impl Agent {
             rep.rules.push("noise".into());
             return Some(Sense::Noise);
         }
+        if let Some(q) = self.it_is_unsaid(text) {
+            rep.rules.push("own.which_again".into());
+            return Some(Sense::Say(q));
+        }
         if let Some(c) = self.answers_which(text, cancel, rep).await {
             return Some(Sense::Calls(c));
+        }
+        if let Some(s) = self.plain_words(text, cancel, rep).await {
+            return Some(s);
         }
         if let Some(c) = window_dot(text) {
             rep.rules.push("own.window_dot".into());
@@ -1302,9 +1352,29 @@ impl Agent {
             return Some(Sense::Calls(vec![c]));
         }
         // "Seven plus eight equals" with a calculator in front. Read only when digits are named.
-        if self.names_digits(text) {
-            let els = self.fresh_screen(cancel, rep).await;
-            if let Some(v) = nf_screen::keypad::spelled(finish::asking_part(text), &els) {
+        // What is in front is asked now: a program that jumped forward a moment ago is not it.
+        if Self::names_digits(text)
+            && !nf_chains::observe::is_browser(
+                &self.refresh_front(cancel).await.unwrap_or_default(),
+            )
+        {
+            let said = finish::asking_part(text);
+            let mut row = nf_screen::keypad::spelled(said, &self.fresh_screen(cancel, rep).await);
+            // A calculator that was opened a moment ago has not all its keys yet, and "Equals"
+            // alone is not what was asked for.
+            for _ in 0..5 {
+                if row.is_some()
+                    || !self.just_opened()
+                    || !nf_screen::keypad::is_a_row_of_keys(said)
+                    || cancel.is_cancelled()
+                {
+                    break;
+                }
+                Self::nap(Duration::from_millis(400), cancel).await;
+                self.px.bump();
+                row = nf_screen::keypad::spelled(said, &self.fresh_screen(cancel, rep).await);
+            }
+            if let Some(v) = row {
                 rep.rules.push("own.buttons".into());
                 return Some(Sense::Calls(
                     v.into_iter()
@@ -1318,6 +1388,11 @@ impl Agent {
             let c = ToolCall::new("browser_tab_close", json!({ "index": end }));
             return Some(Sense::Calls(vec![c; n]));
         }
+        // "Restore it" means what was closed or put away. After a scroll there is no such thing.
+        let undoes = core(text)
+            .iter()
+            .any(|x| matches!(x.as_str(), "undo" | "revert"));
+        let last = last.filter(|l| undoes || l.last().is_some_and(puts_away));
         if let Some(l) = last.filter(|_| asks_back(text)) {
             // The undo key is right for what was typed last.
             let (calls, lost) = take_back(&l, mac);

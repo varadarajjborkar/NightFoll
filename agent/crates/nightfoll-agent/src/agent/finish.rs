@@ -519,6 +519,30 @@ fn strays_from_commit(goal: &str, label: &str) -> bool {
     })
 }
 
+/// "Get rid of this picture", and the picture was not found: a way to another page, or a thing the
+/// request does not name, takes nothing away. What was said before does not make it fit.
+fn takes_nothing_away(goal: &str, e: &Element) -> bool {
+    const WAYS: &[&str] = &[
+        "close", "dismiss", "hide", "cancel", "x", "more", "options", "actions", "menu", "edit",
+        "manage", "select",
+    ];
+    let g = words(goal);
+    let l = words(&e.label);
+    let (on, asked) = COMMITS[0];
+    let removes = takes_it_away(&g) || g.iter().any(|w| asked.iter().any(|a| w.starts_with(a)));
+    removes
+        && !l
+            .iter()
+            // "Clear" empties a box: it is meant only when it was said.
+            .any(|w| {
+                on.contains(&w.as_str()) && (w != "clear" || g.contains(w))
+                    || WAYS.contains(&w.as_str())
+            })
+        && (matches!(e.role.as_str(), "Link" | "Tab")
+            || l.iter().any(|w| w == "clear")
+            || !has_to_do(goal, e))
+}
+
 /// An icon without a name in the row of a box that holds text sends it, in any chat.
 fn sends_what_is_typed(e: &Element, els: &[Element], typed: bool) -> bool {
     let Some((_, y, _, h)) = e.frame else {
@@ -1460,6 +1484,14 @@ fn player_button(request: &str, els: &[Element]) -> Player {
     }
 }
 
+/// "Pause (k)" pressed for a request that says to play and nothing about stopping.
+fn stops_what_plays(request: &str, e: &Element) -> bool {
+    matches!(
+        player_button(request, std::slice::from_ref(e)),
+        Player::Already(_)
+    ) && words(&e.label).first().is_some_and(|w| w == "pause")
+}
+
 /// Whether an earlier press of this request went to the same spot: an icon the pointing model finds
 /// a second time was pressed already.
 fn pressed_there<'a>(c: &ToolCall, mut before: impl Iterator<Item = &'a Value>) -> bool {
@@ -1987,6 +2019,14 @@ impl Agent {
         self.finish_requests = on;
     }
 
+    /// Keep the part that every planner prompt begins with read on the model server.
+    pub fn set_warm(&mut self, on: bool) {
+        if on {
+            self.planner.set_warm(nf_digest::CORE);
+            self.planner.keep_warm();
+        }
+    }
+
     /// Have the model restate roundabout wording as a plain request before anything reads it.
     pub fn set_restate(&mut self, on: bool) {
         self.restate = on;
@@ -2176,6 +2216,10 @@ impl Agent {
             .any(|r| r.starts_with("own.") || r.starts_with("described"));
         let whole = rep.rules.iter().any(|r| super::sense::is_whole(r));
         if sure && held.is_empty() && !unfound && (whole || !has_more_parts(asking_part(goal))) {
+            return;
+        }
+        // The text in the box stands as it was asked for.
+        if rep.rules.iter().any(|r| r == "own.edit_text") {
             return;
         }
         // "Close that popup" pressed Escape: what lay on top is gone, and a press would open it again.
@@ -2538,6 +2582,7 @@ impl Agent {
                     let named = !e.label.trim().is_empty() && (pane || has_to_do(&said, e));
                     if (!e.label.trim().is_empty() && !dialog && !named)
                         || (!named && strays_from_commit(goal, &e.label))
+                        || takes_nothing_away(goal, e)
                     {
                         rep.rules.push("finish.unrelated".into());
                         if !hint.is_empty() {
@@ -2549,6 +2594,11 @@ impl Agent {
                         );
                         continue;
                     }
+                }
+                // The button of a player reads "Pause" while it plays: "play the first video" is done.
+                if stops_what_plays(goal, e) {
+                    rep.rules.push("finish.plays".into());
+                    break;
                 }
                 // Ticking "Send me the newsletter" sends nothing.
                 let commits = !matches!(
@@ -2852,7 +2902,13 @@ impl Agent {
             self.finish_message(rep);
         }
         // Known from the screen, not judged: that is said, in place of a plain "done".
-        if let Some(o) = open_now.filter(|_| !matches!(rep.route, Route::Reply | Route::Refused)) {
+        // "Click on the three dots" asked for the menu, and it is open.
+        let menu_wanted =
+            |o: &String| o.contains("menu is open") && presses_one_thing(asking_part(&tr.text));
+        if let Some(o) = open_now
+            .filter(|_| !matches!(rep.route, Route::Reply | Route::Refused))
+            .filter(|o| !menu_wanted(o))
+        {
             rep.rules.push("finish.said_open".into());
             rep.message = format!("{} It is not finished: {o}.", rep.message.trim_end());
         }
@@ -2862,6 +2918,53 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // "Play the first video" played it and then pressed "Pause (k)" (trial of 26 Dec).
+    #[test]
+    fn what_plays_is_not_paused_by_a_request_to_play() {
+        let els = nf_screen::parse_tree(concat!(
+            "e1 Button \"Pause (k)\" @10,10,40,40\n",
+            "e2 Button \"Play (k)\" @10,10,40,40\n",
+            "e3 Button \"Next\" @60,10,40,40\n",
+        ));
+        assert!(stops_what_plays("play the first video", &els[0]));
+        assert!(!stops_what_plays("pause the video", &els[0]));
+        assert!(!stops_what_plays("pause the video", &els[1]));
+        assert!(!stops_what_plays("play the first video", &els[1]));
+        assert!(!stops_what_plays("play the first video", &els[2]));
+    }
+
+    // "Get rid of this picture" pressed "Photos 247k" and then "Mountain" (trial of 26 Dec).
+    #[test]
+    fn a_thing_is_not_taken_away_by_going_somewhere_else() {
+        let els = nf_screen::parse_tree(concat!(
+            "e1 Link \"Photos 247k\" @10,10,80,20\n",
+            "e2 Link \"Mountain\" @10,40,80,20\n",
+            "e3 Button \"Delete\" @10,70,80,20\n",
+            "e4 Button \"More options\" @10,100,80,20\n",
+            "e5 Image \"Picture of a lake\" @10,130,80,80\n",
+            "e6 Button \"Share\" @10,220,80,20\n",
+            "e7 Button \"Clear\" @10,250,20,20\n",
+            "e8 Button @40,250,20,20\n",
+        ));
+        let on = |r: &str| els.iter().find(|e| e.r#ref == r).unwrap();
+        for goal in [
+            "get rid of this picture",
+            "delete this photo",
+            "take this picture off here",
+        ] {
+            for r in ["e1", "e2", "e6", "e7", "e8"] {
+                assert!(takes_nothing_away(goal, on(r)), "{goal} {r}");
+            }
+            for r in ["e3", "e4"] {
+                assert!(!takes_nothing_away(goal, on(r)), "{goal} {r}");
+            }
+        }
+        assert!(!takes_nothing_away("get rid of this picture", on("e5")));
+        assert!(!takes_nothing_away("clear the search", on("e7")));
+        assert!(!takes_nothing_away("open the photos", on("e1")));
+        assert!(!takes_nothing_away("take me to the mountain", on("e2")));
+    }
 
     #[test]
     fn only_a_request_that_may_have_more_to_it_is_looked_at_again() {

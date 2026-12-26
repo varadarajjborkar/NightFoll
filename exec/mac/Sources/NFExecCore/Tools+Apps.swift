@@ -11,6 +11,16 @@ func appValue(_ a: AppInfo) -> Value {
 }
 
 enum AppControl {
+    /// Waits until an app that was asked to open is the one in front, and asks once more when it is
+    /// not: the next request reads the app in front, and would read the one before it.
+    static func comesForward(_ info: AppInfo) async {
+        for _ in 0..<15 {
+            if let run = AppResolver.runningApp(info), AppResolver.isActive(run) { return }
+            try? await Task.sleep(nanoseconds: 60_000_000)
+        }
+        try? await activate(info)
+    }
+
     /// Activates an app through LaunchServices, which works even when the cooperative
     /// NSRunningApplication.activate path is refused; verifies and falls back to AX / AppleScript.
     static func activate(_ info: AppInfo) async throws {
@@ -78,6 +88,7 @@ extension ToolRegistry {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             var out = app; out.pid = pid
+            if wasRunning { await AppControl.comesForward(out) }
             return ToolOutput(wasRunning ? "Brought \(app.name) to the front." : "Opened \(app.name).",
                               ["app": appValue(out), "launched": .bool(!wasRunning)])
         }

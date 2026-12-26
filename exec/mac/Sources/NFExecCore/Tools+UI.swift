@@ -290,6 +290,10 @@ extension ToolRegistry {
             // A ref has always been pressed through accessibility; only a forced pid or hid route skips that.
             let refAX = ![InputRoutePref.pid, .hid].contains(AgentCursor.shared.config.effectiveRoute)
             let note = PointerTarget.describe(args, count: count, button: button, holdMs: holdMs)
+            // An item of the Dock, the menu bar, the desktop and so on: opened where it is.
+            if let ref = args.string("ref"), PlaceStore.isRef(ref) {
+                return try await PlaceKit.act(ref, menu: button == "right", dry: args.dry)
+            }
             if args.dry {
                 _ = try PointerTarget.resolve(args, label: "click")
                 return args.wouldDo(note, ["accessibility": .bool(AXIsProcessTrusted())])
@@ -299,7 +303,16 @@ extension ToolRegistry {
                 guard let el = ElementStore.shared.get(ref) else {
                     throw ToolFailure(.notFound, "unknown element ref '\(ref)'; call ui_tree again, refs expire on each ui_tree")
                 }
-                let frame = AX.frame(el)
+                var frame = AX.frame(el)
+                // A row half out of its list: pressed or selected through accessibility, which
+                // needs no place on the screen, or else scrolled into view.
+                if let f = frame, f.width > 0, let w = CoverCheck.window(of: el), CoverCheck.isCutOff(f, by: w) {
+                    if plain, button == "left", count == 1, refAX, let route = CoverCheck.pressBehind(el) {
+                        AgentCursor.shared.showAction(at: CGPoint(x: f.midX, y: f.minY + 2))
+                        return ToolOutput("Clicked \(ref).", ["ref": .string(ref), "route": .string(route), "input_route": .string(InputRoute.ax.rawValue)])
+                    }
+                    if let moved = try await CoverCheck.scrollClear(el) { frame = moved }
+                }
                 var owner: pid_t = 0
                 if let f = frame, AXUIElementGetPid(el, &owner) == .success, owner != HostWindows.shared.hidden() {
                     try await HostWindows.shared.uncover(CGPoint(x: f.midX, y: f.midY))

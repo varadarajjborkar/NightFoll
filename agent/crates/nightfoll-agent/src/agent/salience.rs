@@ -269,6 +269,8 @@ impl Agent {
                 && matches!(kind, "result" | "results");
             // Headlines are what a search engine lists. A shop or a wall of pictures lists cards.
             let engine = nf_screen::spatial::is_search_page(&els);
+            // "The first link" there is the first result, also while the results are still coming.
+            let results = results || engine && matches!(kind, "link" | "links");
             els = nf_screen::content_elements(&els);
             let mut heads = nf_screen::headline_links(&els);
             // Videos stand below an ad and a shelf of shorts as results stand below a summary.
@@ -438,7 +440,12 @@ impl Agent {
                 }
                 // "Open WhatsApp" is the app, whatever on the screen only sounds like it ("what
                 // are the three tasks").
-                if cs.iter().all(|c| c.name < 100) && self.names_an_app(&tr.text) {
+                // Nor a list whose lines only speak of it ("Any browser, Helium included").
+                let app = self.app_named_alone(&tr.text);
+                if app.is_some_and(|a| {
+                    cs.iter()
+                        .all(|c| c.name < 100 || !c.label.trim().eq_ignore_ascii_case(&a))
+                }) {
                     return SalOut::Pass;
                 }
                 let refs: Vec<String> = cs.iter().map(|c| c.r#ref.clone()).collect();
@@ -473,21 +480,21 @@ impl Agent {
         }
     }
 
-    /// Whether all of what is to be opened, closed or switched to is the name of an app here.
-    fn names_an_app(&self, text: &str) -> bool {
+    /// The app a request opens, closes or switches to, when it names nothing else.
+    fn app_named_alone(&self, text: &str) -> Option<String> {
         let low = finish::asking_part(text).to_lowercase();
         let mut w: Vec<&str> = low
             .split(|c: char| !(c.is_alphanumeric() || c == '.'))
+            // Speech ends with a full stop, and "browser." is no other word than "browser".
+            .map(|w| w.trim_matches('.'))
             .filter(|w| !w.is_empty())
             .collect();
-        let Some(at) = w.iter().position(|x| {
+        let at = w.iter().position(|x| {
             matches!(
                 *x,
                 "open" | "launch" | "start" | "switch" | "close" | "quit" | "focus" | "bring"
             )
-        }) else {
-            return false;
-        };
+        })?;
         w.drain(..=at);
         while w
             .first()
@@ -495,20 +502,22 @@ impl Agent {
         {
             w.remove(0);
         }
-        while w
-            .last()
-            .is_some_and(|x| matches!(*x, "please" | "app" | "now" | "again" | "for" | "me"))
-        {
+        while w.last().is_some_and(|x| {
+            matches!(
+                *x,
+                "please" | "app" | "browser" | "now" | "again" | "for" | "me"
+            )
+        }) {
             w.pop();
         }
-        !w.is_empty()
-            && w.len() <= 4
-            && self
-                .fast
-                .resolver()
-                .apps()
-                .resolve(&w.join(" "), false)
-                .is_some()
+        if w.is_empty() || w.len() > 4 {
+            return None;
+        }
+        self.fast
+            .resolver()
+            .apps()
+            .resolve(&w.join(" "), false)
+            .map(|h| h.name.clone())
     }
 
     /// Whether the name said is the app in front and no kind of control goes with it.

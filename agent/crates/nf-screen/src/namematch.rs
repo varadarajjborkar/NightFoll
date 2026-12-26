@@ -50,6 +50,7 @@ const PROGRAMS: &[&str] = &[
     "zen",
     "chromium",
     "orion",
+    "helium",
 ];
 
 /// Whether a trailing title part is decoration of the program and not of the page: a memory

@@ -11,14 +11,23 @@ fn data() -> PathBuf {
 }
 
 fn engine(mode: Mode) -> Option<VoiceEngine> {
-    let paths = ModelPaths::from_dir(data().join("models"));
-    if paths.check().is_err() {
-        eprintln!("models not present, skipping");
-        return None;
-    }
-    let mut cfg = VoiceConfig::new(paths);
+    let dir = data().join("models");
+    let paths = ModelPaths::from_dir(&dir);
+    let mut cfg = VoiceConfig::new(paths.clone());
     cfg.mode = mode;
-    Some(VoiceEngine::new(cfg).unwrap())
+    if paths.check().is_ok() {
+        return Some(VoiceEngine::new(cfg).unwrap());
+    }
+    // The model of the Neural Engine is the one that is used on a Mac.
+    let npu = nf_voice::npu::NpuRecognizer::find(&dir)
+        .filter(|_| paths.check_ears().is_ok())
+        .and_then(|(program, model)| {
+            nf_voice::npu::NpuRecognizer::new(&cfg, &program, &model).ok()
+        });
+    if npu.is_none() {
+        eprintln!("models not present, skipping");
+    }
+    npu.map(|r| VoiceEngine::with_backend(cfg, std::sync::Arc::new(r)))
 }
 
 async fn collect(mut s: nf_voice::TranscriptStream) -> Vec<nf_voice::Transcript> {
@@ -199,5 +208,37 @@ async fn a_transcript_in_the_wrong_script_is_read_as_latin_or_dropped() {
         let all = collect(stream).await;
         let f = all.iter().find(|t| t.is_final).expect("a final");
         assert_eq!(f.text, want, "{said} ({lang}): {all:?}");
+    }
+}
+
+/// What a video says while nobody speaks is dropped; the user over a video is heard.
+#[tokio::test]
+async fn what_the_computer_plays_is_left_out() {
+    use nf_voice::machine::MachineSound;
+    use std::sync::Arc;
+    let (a, b) = (
+        data().join("commands/cmd000.wav"),
+        data().join("commands/cmd001.wav"),
+    );
+    if !a.exists() || !b.exists() {
+        return;
+    }
+    let (said, other) = (load_wav_16k(&a).unwrap(), load_wav_16k(&b).unwrap());
+    for (played, wanted) in [(&said, false), (&other, true)] {
+        let Some(e) = engine(Mode::PushToTalk) else {
+            return;
+        };
+        let copy = Arc::new(MachineSound::default());
+        let (s, stream) = e.with_machine_sound(copy.clone()).open().unwrap();
+        s.start_turn().unwrap();
+        copy.push(played);
+        for c in said.chunks(1600) {
+            s.feed(c).unwrap();
+        }
+        s.release().unwrap();
+        s.close();
+        let all = collect(stream).await;
+        let text = &all.iter().find(|t| t.is_final).unwrap().text;
+        assert_eq!(!text.is_empty(), wanted, "{text:?}");
     }
 }

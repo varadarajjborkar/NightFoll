@@ -302,6 +302,17 @@ impl Agent {
         })
     }
 
+    /// What came of the turn before this one, while it is recent.
+    pub(super) fn last_outcome(&self) -> Option<String> {
+        let g = self.turns.log.lock().unwrap_or_else(|e| e.into_inner());
+        // "Yeah, sure." in between changes nothing.
+        g.iter()
+            .rev()
+            .find(|t| t.outcome != "nothing was done")
+            .filter(|t| t.at.elapsed() <= TURN_TTL)
+            .map(|t| t.outcome.clone())
+    }
+
     /// The text of the turn before this one, while it is recent.
     pub(super) fn previous_text(&self) -> Option<String> {
         let g = self.turns.last.lock().unwrap_or_else(|e| e.into_inner());
@@ -343,6 +354,16 @@ impl Agent {
             .collect();
         let same = w.contains(&"same");
         let too = w.last() == Some(&"too") || low.contains("as well");
+        // "Open Helium browser, one and the same": it says what to do, and that is not the last act.
+        let says_an_act = w.iter().any(|x| {
+            matches!(
+                *x,
+                "open" | "launch" | "start" | "close" | "quit" | "minimize" | "maximize" | "hide"
+            )
+        });
+        if same && says_an_act {
+            return None;
+        }
         if !(same || too) || (nf_chains::gate::has_request(&tr.text) && !same) || w.len() > 9 {
             return None;
         }

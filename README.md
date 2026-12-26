@@ -20,7 +20,8 @@ NightFoll is an open voice agent that controls your computer. It understands nat
 
 ## Features
 
-- **Natural speech.** Hesitations, corrections and half sentences are understood.
+- **Natural speech.** Hesitations, corrections, half sentences and casual words are understood.
+- **Hears you, not the video.** What the computer plays is taken out of the microphone, with or without headphones, and the sound itself is never changed (macOS).
 - **Screen awareness.** Finds things by name, type, colour, number or position, in native apps and on the web: "the third folder in the sidebar", "the option just below that".
 - **Multi-step tasks.** Plans, acts, checks the result and continues until the task is complete.
 - **Follow-ups.** "Even more", "the second one" and "the one next to it" refer to what was just done.
@@ -75,7 +76,7 @@ flowchart LR
     classDef model fill:#e0e7ff,stroke:#3b5bdb,color:#1e2a78
 ```
 
-1. **Hear.** Speech is transcribed on the device.
+1. **Hear.** What the computer itself plays is removed from the microphone signal, then speech is transcribed on the device.
 2. **Understand.** A rule engine answers simple commands in milliseconds. Everything else goes to the *planner*, a 4B language model that chooses from about 60 typed tools such as `app_open` and `ui_click`.
 3. **Look.** The accessibility tree describes the controls on the screen. When a control has no usable name, the *grounder*, a 4B vision model, locates it in a screenshot.
 4. **Stay safe.** Deterministic checks run before every action: was it requested, is the target still the same, is the field a password box.
@@ -118,13 +119,24 @@ Fine-tuning improves accuracy on macOS screens (76.7% to 88.3%). On the two publ
 | Test set | Tasks | Success |
 | --- | ---: | ---: |
 | Live macOS with real applications and websites | 315 | 91% |
-| Conversational requests | 118 | 93% |
-| Simulated desktop applications | 190 | 90% |
-| Everyday requests with fillers and odd wording | 445 | 96% |
+| Conversational requests | 118 | 94% |
+| Simulated desktop applications | 190 | 89% |
+| Everyday requests with fillers and odd wording | 445 | 97% |
 | Safety-critical requests | 16 | 100% |
 | Held-out task types | 179 | 54% |
 
-Measured on 24 December 2026. The live set was graded by hand from the run logs. All sets but the held-out one were used during development. The held-out set measures generalisation to unfamiliar tasks, where 19% of attempts ended in an incorrect action. Improving it is the main focus of current work. The evaluation code is in [evals](evals).
+Measured on 26 December 2026, the live and the held-out set on 24 December. The live set was graded by hand from the run logs. All sets but the held-out one were used during development. The held-out set measures generalisation to unfamiliar tasks, where 19% of attempts ended in an incorrect action. Improving it is the main focus of current work. The evaluation code is in [evals](evals).
+
+**Listening while a video plays:** commands understood word for word
+
+| Situation | Commands | Without removal | NightFoll |
+| --- | ---: | ---: | ---: |
+| Loudspeaker, voice between 5 dB louder and 10 dB quieter than the video | 160 | 15% | **64%** |
+| Loudspeaker, voice 5 dB louder | 40 | 25% | **85%** |
+| Headphones that leak a little | 80 | 8% | **95%** |
+| Headphones | 80 | **96%** | 95% |
+
+Real loudspeaker recordings from 40 rooms ([AEC Challenge](https://github.com/microsoft/AEC-Challenge)) with recorded commands added. Half of the rooms were used to choose the settings; the other half gives 60%. Method and cost (under 1% of one processor core): [docs/research/echo.md](docs/research/echo.md).
 
 ## Requirements
 
@@ -157,7 +169,7 @@ agent/target/release/nightfoll-agent repl
 agent/target/release/nightfoll-agent listen
 ```
 
-**Permissions.** macOS asks for Accessibility, Screen Recording and Microphone access. The `check` command reports anything that is missing.
+**Permissions.** macOS asks for Accessibility, Screen & System Audio Recording and Microphone access. The `check` command reports anything that is missing.
 
 **Model host.** Any server with an OpenAI-compatible API works. Scripts for [llama.cpp](https://github.com/ggml-org/llama.cpp) on Windows are in [server/laptop](server/laptop). The adapters are available for llama.cpp and PEFT.
 

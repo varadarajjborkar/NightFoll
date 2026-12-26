@@ -79,6 +79,19 @@ final class ActionVerifyRouteTests: RoutedInputTestCase {
         XCTAssertTrue(backend.hidPosts.isEmpty)
     }
 
+    /// A video that plays in view is no page that moved.
+    func testWhatMovesByItselfIsNoScroll() {
+        func grid(_ g: [UInt8]) -> ActionSnapshot { ActionSnapshot(grid: g) }
+        let a = [UInt8](repeating: 100, count: 100)
+        let playing = (0..<100).map { $0 < 40 }
+        let video = (0..<100).map { UInt8($0 < 45 ? 160 : 100) }
+        XCTAssertEqual(ActionVerify.moved(grid(a), grid(video)), true)
+        XCTAssertEqual(ActionVerify.moved(grid(a), grid(video), restless: playing), false)
+        let page = (0..<100).map { UInt8($0 < 70 ? 160 : 100) }
+        XCTAssertEqual(ActionVerify.moved(grid(a), grid(page), restless: playing), true)
+        XCTAssertNil(ActionVerify.moved(grid(a), grid(page), restless: [Bool](repeating: true, count: 100)))
+    }
+
     func testAScrollThatMovedNothingIsRetriedThroughThePointerAndTheUsersPointerComesBack() async throws {
         // before 0.1, two looks after the first try show 0.1, then the retry shows 0.4
         let obs = ScriptedObserver(scrolls: [bar(0.1), bar(0.1), bar(0.1), bar(0.4)])

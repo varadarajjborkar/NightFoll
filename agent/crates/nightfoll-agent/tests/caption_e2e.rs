@@ -72,8 +72,12 @@ impl Wire {
             .map(|m| m["params"]["text"].as_str().unwrap().to_string())
             .collect()
     }
+    /// Without the question which apps are browsers: it is asked beside the request, at any moment.
+    fn beside(m: &Value) -> bool {
+        m["params"]["name"].as_str() == Some("browsers_here")
+    }
     fn count(&self) -> usize {
-        self.messages().len()
+        self.messages().iter().filter(|m| !Self::beside(m)).count()
     }
 }
 
@@ -152,6 +156,7 @@ async fn captions_ride_on_the_calls_the_agent_sends_anyway() {
     let names = |w: &Wire| {
         w.tool_calls()
             .iter()
+            .filter(|c| !Wire::beside(c))
             .map(|c| tool(c).to_string())
             .collect::<Vec<_>>()
     };
@@ -185,6 +190,7 @@ async fn captions_ride_on_the_calls_the_agent_sends_anyway() {
     let args = |w: &Wire| {
         w.tool_calls()
             .iter()
+            .filter(|c| !Wire::beside(c))
             .map(|c| c["params"]["arguments"].clone())
             .collect::<Vec<_>>()
     };
@@ -225,10 +231,15 @@ async fn a_short_reply_is_one_notification_with_no_extra_call() {
         .iter()
         .map(|c| tool(c).to_string())
         .collect();
+    // (which apps are browsers is asked once, by whichever test comes first)
+    let reads = [
+        "app_list_running",
+        "window_list",
+        "ui_tree",
+        "browsers_here",
+    ];
     assert!(
-        extra
-            .iter()
-            .all(|t| t == "app_list_running" || t == "window_list" || t == "ui_tree"),
+        extra.iter().all(|t| reads.contains(&t.as_str())),
         "{extra:?}"
     );
 

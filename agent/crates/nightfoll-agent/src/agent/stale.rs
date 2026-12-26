@@ -343,7 +343,16 @@ impl Agent {
                 return;
             }
             if is_the_opened(&front, &name) {
-                if i > 0 {
+                let mut waited = i > 0;
+                // In front and still without a window: what would be read is the window behind it.
+                for _ in 0..12 {
+                    if self.has_a_window(&front, cancel).await || cancel.is_cancelled() {
+                        break;
+                    }
+                    waited = true;
+                    Self::nap(Duration::from_millis(200), cancel).await;
+                }
+                if waited {
                     // Its window comes a moment after its name.
                     Self::nap(Duration::from_millis(300), cancel).await;
                     self.px.bump();
@@ -355,6 +364,18 @@ impl Agent {
                 return;
             }
         }
+    }
+
+    /// Whether an app has a window that is not minimized. A list that cannot be read, or that holds
+    /// no window of any app, says nothing, and that counts as yes.
+    async fn has_a_window(&self, app: &str, cancel: &CancelToken) -> bool {
+        let empty = |args: Value| async move {
+            self.mcp
+                .call_tool("window_list", args, Self::call_opts(cancel, 1500))
+                .await
+                .is_ok_and(|o| o.ok && no_window(&o.data))
+        };
+        !empty(json!({ "app": app })).await || empty(json!({})).await
     }
 
     /// Whether the request before this one opened an app, a few seconds ago: it may still be
@@ -509,6 +530,16 @@ fn asks_to_turn(request: &str) -> bool {
         })
 }
 
+/// Whether a list of windows was read and holds none that is open.
+fn no_window(data: &serde_json::Map<String, Value>) -> bool {
+    data.get("windows")
+        .and_then(Value::as_array)
+        .is_some_and(|w| {
+            w.iter()
+                .all(|w| w.get("minimized").and_then(Value::as_bool) == Some(true))
+        })
+}
+
 /// Whether the app in front is the one that was opened: "Google Chrome" for "chrome", "TextEdit"
 /// for "text editor".
 fn is_the_opened(front: &str, opened: &str) -> bool {
@@ -526,6 +557,18 @@ fn is_the_opened(front: &str, opened: &str) -> bool {
 mod tests {
     use super::*;
     use nf_screen::parse_tree;
+
+    // System Settings was in front for a second before its window came (26 Dec): the sidebar that
+    // was read was the one of Finder.
+    #[test]
+    fn an_app_without_an_open_window_is_still_coming_up() {
+        let list = |w: Value| no_window(json!({ "windows": w }).as_object().unwrap());
+        assert!(list(json!([])));
+        assert!(list(json!([{ "app": "Notes", "minimized": true }])));
+        assert!(!list(json!([{ "app": "Notes", "minimized": false }])));
+        assert!(!list(json!([{ "app": "Notes" }])));
+        assert!(!no_window(&serde_json::Map::new()));
+    }
 
     fn seen(role: &str, label: &str) -> Seen {
         Seen {

@@ -442,6 +442,16 @@ impl RequestReport {
             && self.calls.iter().all(|c| c.ok == Some(true))
     }
 
+    /// Whether it went through in the end, also when a first try failed ("tab 9 does not exist" and
+    /// then the right tab).
+    pub fn went_through(&self) -> bool {
+        matches!(
+            self.route,
+            Route::Fast | Route::Planner | Route::Screen | Route::Skill
+        ) && self.refusals.is_empty()
+            && self.calls.last().is_some_and(|c| c.ok == Some(true))
+    }
+
     /// Human-readable multi-line rendering with the timing breakdown.
     pub fn render(&self) -> String {
         let mut out = String::new();

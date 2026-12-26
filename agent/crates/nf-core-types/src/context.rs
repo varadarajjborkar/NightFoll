@@ -59,15 +59,55 @@ pub struct ContextSnapshot {
 }
 
 const BROWSERS: &[&str] = &[
-    "safari", "chrome", "firefox", "edge", "brave", "arc", "comet", "chromium", "opera", "vivaldi",
-    "orion", "zen",
+    "safari",
+    "chrome",
+    "firefox",
+    "edge",
+    "brave",
+    "arc",
+    "comet",
+    "chromium",
+    "opera",
+    "vivaldi",
+    "orion",
+    "zen",
+    "helium",
+    "librewolf",
+    "waterfox",
+    "floorp",
+    "duckduckgo",
+    "dia",
 ];
+
+/// The browsers this computer named itself, in lower case.
+static LEARNED: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// Remember which installed apps are browsers, as the computer says: a new one needs no list.
+pub fn learn_browsers(names: impl IntoIterator<Item = String>) {
+    let mut g = LEARNED.write().unwrap_or_else(|e| e.into_inner());
+    for n in names {
+        let n = n.trim().to_lowercase();
+        if !n.is_empty() && !g.contains(&n) {
+            g.push(n);
+        }
+    }
+}
+
+/// Whether the computer itself named `app` as a browser.
+pub fn is_learned_browser(app: &str) -> bool {
+    let app = app.trim().to_lowercase();
+    LEARNED
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&app)
+}
 
 /// Whether `app` names a known web browser (macOS or Windows spelling).
 pub fn is_browser(app: &str) -> bool {
     let l = app.to_lowercase();
     l.split(|c: char| !c.is_alphanumeric())
         .any(|w| BROWSERS.contains(&w))
+        || is_learned_browser(app)
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -131,6 +171,15 @@ impl ContextSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_browser_the_computer_names_is_one() {
+        assert!(is_browser("Helium"));
+        assert!(!is_browser("Nebula Surf"));
+        learn_browsers(["Nebula Surf".to_string()]);
+        assert!(is_browser("nebula surf") && is_learned_browser("Nebula Surf"));
+        assert!(!is_browser("Nebula"));
+    }
 
     #[test]
     fn browser_names() {

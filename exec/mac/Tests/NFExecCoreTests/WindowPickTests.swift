@@ -165,4 +165,16 @@ final class ToolkitClassifyTests: XCTestCase {
         XCTAssertEqual(AppToolkit.classify(bundleID: "com.apple.Notes", owner: "Notes", frameworks: ["Sparkle.framework", "Foo Framework.framework"]), .appkit)
         XCTAssertEqual(AppToolkit.classify(bundleID: "com.microsoft.VSCode", owner: "Code", frameworks: ["Electron Framework.framework", "Code Helper.app"]), .electron)
     }
+
+    /// Helium: not in any list, its helpers inside the framework. Its scrolls and clicks were lost.
+    func testAChromiumBrowserIsKnownByWhatIsInItsFramework() throws {
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent("nf-\(UUID().uuidString)/New.app")
+        defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        let inside = app.appendingPathComponent("Contents/Frameworks/New Framework.framework/Resources")
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        func kind() -> AppToolkit { AppToolkit.classify(bundleID: "net.example.new", owner: "New", frameworks: AppToolkit.frameworks(of: app)) }
+        XCTAssertEqual(kind(), .appkit)
+        try Data().write(to: inside.appendingPathComponent("icudtl.dat"))
+        XCTAssertEqual(kind(), .chromium)
+    }
 }

@@ -12,7 +12,8 @@ const SOFT: &[&str] = &[
     "could", "can", "would", "will", "you", "please", "kindly", "just", "uh", "um", "okay", "ok",
     "so", "now", "again", "quick", "quickly", "for", "me", "the", "a", "an", "to", "and", "then",
     "also", "yeah", "well", "hey", "actually", "maybe", "let's", "lets", "it", "this", "that", "i",
-    "want", "wanted", "need", "like", "love", "would", "do", "go", "ahead",
+    "want", "wanted", "need", "like", "love", "would", "do", "go", "ahead", "asked", "asking",
+    "ask", "said", "told", "i'm", "am", "was", "mean", "meant", "no", "mm", "hmm",
 ];
 
 fn words(text: &str) -> Vec<String> {
@@ -135,6 +136,9 @@ mod tests {
             drop_reason("open Kaggle", &[ran("could you open Kaggle", false)]),
             None
         );
+        // "I asked you to" said while the first one still ran is that one, not a second tab to close.
+        let first = "It didn't go right at all. Close this new tab.";
+        assert!(drop_reason("I I asked you to close this tab.", &[ran(first, true)]).is_some());
         // a different request is never skipped
         assert_eq!(drop_reason("scroll up", &[ran("scroll down", true)]), None);
         // paraphrase in another app

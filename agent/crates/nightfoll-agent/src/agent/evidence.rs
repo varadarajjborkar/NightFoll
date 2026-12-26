@@ -731,6 +731,19 @@ pub(crate) fn own_claim(reply: &str, last: Option<&str>) -> Option<String> {
     promises.then(|| "Okay.".into())
 }
 
+/// Whether the request says to go to the thing of this name.
+fn goes_to(request: &str, label: &str) -> bool {
+    let (r, l) = (words(request), words(label));
+    !l.is_empty()
+        && r.iter().enumerate().any(|(i, x)| {
+            x == "go"
+                && r[i + 1..]
+                    .iter()
+                    .position(|x| !matches!(x.as_str(), "to" | "the" | "back" | "h"))
+                    .is_some_and(|k| r[i + 1 + k..].starts_with(&l))
+        })
+}
+
 /// The scroll that a request asks for when its plan only clicks: "scroll up for the notes panel"
 /// must not press the panel. `None` unless the words ask to scroll, one way, and nothing else.
 pub(crate) fn scroll_instead(call: &ToolCall, request: &str) -> Option<ToolCall> {
@@ -881,7 +894,9 @@ impl Agent {
                 );
                 continue;
             }
-            if let Some(scroll) = scroll_instead(&call, request) {
+            // "... the scrolling I spoke of, go to home": what is pressed was named, and is pressed.
+            let named = clicked(&call, &elements).is_some_and(|e| goes_to(request, &e.label));
+            if let Some(scroll) = scroll_instead(&call, request).filter(|_| !named) {
                 rep.rules.push("evidence.click_to_scroll".into());
                 call = scroll;
             }

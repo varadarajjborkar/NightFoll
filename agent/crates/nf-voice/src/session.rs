@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use nf_vocab::{Corrector, VocabProvider, Vocabulary};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
@@ -12,6 +12,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use crate::config::{Mode, VoiceConfig};
 use crate::error::{Result, VoiceError};
 use crate::lexicon::Lexicon;
+use crate::machine::MachineSound;
 use crate::source::TranscriptStream;
 use crate::stt::{Decoded, Hint, Recognizer, SttBackend, WordSpan};
 use crate::turn::TurnDetector;
@@ -22,7 +23,8 @@ use crate::SAMPLE_RATE;
 const MS: usize = (SAMPLE_RATE / 1000) as usize;
 
 enum Cmd {
-    Audio(Vec<f32>),
+    /// What tells speech from silence, and what is transcribed when that is another version of it.
+    Audio(Vec<f32>, Option<Vec<f32>>),
     StartTurn,
     Release,
     Cancel,
@@ -35,6 +37,7 @@ pub struct VoiceEngine {
     rec: Arc<dyn SttBackend>,
     lexicon: Option<Arc<Lexicon>>,
     vocab: Option<VocabSetup>,
+    machine: Option<Arc<MachineSound>>,
 }
 
 /// Per-utterance vocabulary: where it comes from, how it is turned into a prompt and how the
@@ -56,6 +59,7 @@ impl VoiceEngine {
             rec,
             lexicon: None,
             vocab: None,
+            machine: None,
         })
     }
 
@@ -67,6 +71,7 @@ impl VoiceEngine {
             rec: backend,
             lexicon: None,
             vocab: None,
+            machine: None,
         }
     }
 
@@ -95,6 +100,12 @@ impl VoiceEngine {
         self
     }
 
+    /// Leave out what the computer itself plays: a copy of it comes in here.
+    pub fn with_machine_sound(mut self, m: Arc<MachineSound>) -> Self {
+        self.machine = Some(m);
+        self
+    }
+
     /// Open an audio session. Feed 16 kHz mono f32 with [`Session::feed`].
     pub fn open(&self) -> Result<(Session, TranscriptStream)> {
         let vad = Vad::new(&self.cfg)?;
@@ -105,6 +116,7 @@ impl VoiceEngine {
             self.rec.clone(),
             self.lexicon.clone(),
             self.vocab.clone(),
+            self.machine.clone(),
             vad,
             otx,
         );
@@ -132,7 +144,16 @@ impl Session {
     /// Push 16 kHz mono samples (any chunk size).
     pub fn feed(&self, samples: &[f32]) -> Result<()> {
         self.tx
-            .send(Cmd::Audio(samples.to_vec()))
+            .send(Cmd::Audio(samples.to_vec(), None))
+            .map_err(|_| VoiceError::Closed)
+    }
+
+    /// The same moment in two versions of equal length: `ears` starts and ends a sentence, `words`
+    /// is transcribed.
+    pub fn feed_two(&self, ears: &[f32], words: &[f32]) -> Result<()> {
+        debug_assert_eq!(ears.len(), words.len());
+        self.tx
+            .send(Cmd::Audio(ears.to_vec(), Some(words.to_vec())))
             .map_err(|_| VoiceError::Closed)
     }
 
@@ -174,6 +195,7 @@ struct Worker {
     rec: Arc<dyn SttBackend>,
     lex: Option<Arc<Lexicon>>,
     vocab: Option<VocabSetup>,
+    machine: Option<Arc<MachineSound>>,
     turn_vocab: Vocabulary,
     turn_hint: Hint,
     vad: Vad,
@@ -202,6 +224,7 @@ impl Worker {
         rec: Arc<dyn SttBackend>,
         lex: Option<Arc<Lexicon>>,
         vocab: Option<VocabSetup>,
+        machine: Option<Arc<MachineSound>>,
         vad: Vad,
         out: UnboundedSender<Transcript>,
     ) -> Self {
@@ -211,6 +234,7 @@ impl Worker {
             rec,
             lex,
             vocab,
+            machine,
             turn_vocab: Vocabulary::new(),
             turn_hint: Hint::default(),
             vad,
@@ -243,19 +267,23 @@ impl Worker {
                 },
             };
             match cmd {
-                Cmd::Audio(mut a) => {
+                Cmd::Audio(mut a, w) => {
+                    let mut w = w.unwrap_or_else(|| a.clone());
                     // Coalesce queued audio so a slow decode never builds an ever-growing backlog
                     // of partial passes: one pass per drain instead of one per chunk.
                     while let Ok(next) = rx.try_recv() {
                         match next {
-                            Cmd::Audio(more) => a.extend(more),
+                            Cmd::Audio(more, words) => {
+                                w.extend_from_slice(words.as_ref().unwrap_or(&more));
+                                a.extend(more);
+                            }
                             other => {
                                 carry = Some(other);
                                 break;
                             }
                         }
                     }
-                    self.on_audio(&a);
+                    self.on_audio(&a, &w);
                 }
                 Cmd::StartTurn => self.begin_turn(),
                 Cmd::Release => {
@@ -305,15 +333,15 @@ impl Worker {
 
     /// Process a (possibly coalesced) batch in 100 ms pieces so turn start and end are found
     /// at fine granularity; only the last piece may trigger a partial decode.
-    fn on_audio(&mut self, a: &[f32]) {
-        let n = a.chunks(1600).count();
-        for (i, piece) in a.chunks(1600).enumerate() {
-            self.on_piece(piece, i + 1 == n);
+    fn on_audio(&mut self, ears: &[f32], words: &[f32]) {
+        let n = ears.chunks(1600).count();
+        for (i, (e, w)) in ears.chunks(1600).zip(words.chunks(1600)).enumerate() {
+            self.on_piece(e, w, i + 1 == n);
         }
     }
 
-    fn on_piece(&mut self, a: &[f32], allow_partial: bool) {
-        let flags = self.vad.feed(a);
+    fn on_piece(&mut self, ears: &[f32], a: &[f32], allow_partial: bool) {
+        let flags = self.vad.feed(ears);
         let preroll = self.cfg.preroll_ms as usize * MS;
         let was_active = self.active;
         // Speech state at the end of this chunk drives turn logic; windows inside the chunk
@@ -333,7 +361,10 @@ impl Worker {
                 self.ring.pop_front();
             }
             if self.cfg.mode == Mode::Auto && speech_now {
+                // The sentence starts before the speech in it: the lead-in is no pause.
+                let spoken = self.last_speech_pos;
                 self.begin_turn();
+                self.last_speech_pos = spoken;
                 self.heard_speech = true;
                 self.speech_since_partial = true;
             }
@@ -444,9 +475,33 @@ impl Worker {
         if self.heard_speech && !raw.is_empty() {
             self.save_turn(&raw, &text);
         }
+        let (text, raw, changes, words) = if self.played_by_the_machine(&raw) {
+            (String::new(), String::new(), Vec::new(), Vec::new())
+        } else {
+            (text, raw, changes, words)
+        };
         let latency = eos.elapsed().as_millis() as u64;
         self.emit(true, text, raw, changes, conf, latency, waited_ms, words);
         self.reset_turn();
+    }
+
+    /// Whether the sentence just heard is what the computer played at that moment. Nothing is
+    /// transcribed a second time while the computer is silent.
+    fn played_by_the_machine(&self, raw: &str) -> bool {
+        let said = !raw.trim().is_empty();
+        let Some(m) = self.machine.as_ref().filter(|m| said && m.may_be_heard()) else {
+            return false;
+        };
+        let span = (self.pos - self.turn_start_pos) / MS as u64 + 1000;
+        let Some(copy) = m.recent(Duration::from_millis(span)) else {
+            return false;
+        };
+        let played = self.rec.transcribe_hinted(&copy, &Hint::default()).text;
+        let same = crate::machine::is_the_machine(raw, &played);
+        if same {
+            eprintln!("not for me: the Mac itself played \"{raw}\"");
+        }
+        same
     }
 
     /// Store the turn's audio when the config asks for it. Failures are logged, never raised.

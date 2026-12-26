@@ -150,7 +150,7 @@ async fn run_mic(engine: VoiceEngine, mode: Mode) {
     let session = std::sync::Arc::new(session);
     let s2 = session.clone();
     std::thread::spawn(move || {
-        for chunk in rx {
+        for (chunk, _) in rx {
             if s2.feed(&chunk).is_err() {
                 break;
             }

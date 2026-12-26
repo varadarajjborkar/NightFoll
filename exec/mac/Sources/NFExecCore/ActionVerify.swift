@@ -21,8 +21,14 @@ struct ActionSnapshot: Equatable {
 protocol ActionObserver {
     func scroll(at p: CGPoint?, vertical: Bool) async -> ActionSnapshot
     func toggle(at p: CGPoint) -> ActionSnapshot
+    /// Which cells of the grid change by themselves (a video, an animation): true for each that does.
+    func restless(at p: CGPoint?, since before: ActionSnapshot) async -> [Bool]?
     /// The text value of the element that has the keyboard (nil when none or unreadable).
     func focusedValue() -> String?
+}
+
+extension ActionObserver {
+    func restless(at p: CGPoint?, since before: ActionSnapshot) async -> [Bool]? { nil }
 }
 
 enum ActionVerify {
@@ -39,11 +45,17 @@ enum ActionVerify {
     static let cellThreshold = 8
 
     /// True when the content moved, false when it did not, nil when the evidence cannot say.
-    static func moved(_ a: ActionSnapshot, _ b: ActionSnapshot) -> Bool? {
+    /// Cells that are `restless` say nothing: a video that plays is no page that moved. With some of them in view
+    /// the others have to change in good part, since a video also changes what stood still a moment ago.
+    static func moved(_ a: ActionSnapshot, _ b: ActionSnapshot, restless: [Bool]? = nil) -> Bool? {
         if let x = a.bar, let y = b.bar { return abs(x - y) > barEpsilon }
         if let x = a.grid, let y = b.grid, x.count == y.count, !x.isEmpty {
-            let changed = zip(x, y).filter { abs(Int($0) - Int($1)) >= cellThreshold }.count
-            return changed >= max(2, x.count / 50)
+            let still = restless.map { r in r.count == x.count ? x.indices.filter { !r[$0] } : Array(x.indices) } ?? Array(x.indices)
+            let changed = still.filter { abs(Int(x[$0]) - Int(y[$0])) >= cellThreshold }.count
+            if still.count == x.count { return changed >= max(2, x.count / 50) }
+            // Nearly all of it plays: nothing to go by.
+            if still.count < x.count / 6 { return nil }
+            return changed * 5 >= still.count
         }
         return nil
     }
@@ -68,6 +80,10 @@ enum ActionVerify {
         let obs = observer
         let vertical = dy != 0
         let before = await obs?.scroll(at: p, vertical: vertical)
+        // Only where the events may be ignored does it matter what moves by itself.
+        let sure = p.flatMap { WindowProbe.window(at: $0)?.toolkit }.map { $0 == .chromium || $0 == .electron } ?? false
+        var restless: [Bool]?
+        if let b = before, b.grid != nil, !sure { restless = await obs?.restless(at: p, since: b) }
         var report = try Mouse.scroll(dx: dx, dy: dy, at: p)
         var outcome = ScrollOutcome(check: before?.kind ?? "none", moved: nil, routes: [report.route.rawValue])
         guard let obs, let before, before.kind != "none" else { return (report, outcome) }
@@ -77,7 +93,7 @@ enum ActionVerify {
             for wait in [120, 220] {
                 try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000)
                 let now = await obs.scroll(at: p, vertical: vertical)
-                if let m = moved(before, now) { if m { return true } } else { return nil }
+                if let m = moved(before, now, restless: restless) { if m { return true } } else { return nil }
             }
             return false
         }
@@ -231,6 +247,14 @@ struct SystemActionObserver: ActionObserver {
             cur = parent(el)
         }
         return ActionSnapshot()
+    }
+
+    func restless(at p: CGPoint?, since before: ActionSnapshot) async -> [Bool]? {
+        guard let a = before.grid else { return nil }
+        try? await Task.sleep(nanoseconds: 90_000_000)
+        guard let b = await scroll(at: p, vertical: true).grid, b.count == a.count else { return nil }
+        let r = zip(a, b).map { abs(Int($0) - Int($1)) >= ActionVerify.cellThreshold / 2 }
+        return r.contains(true) ? r : nil
     }
 
     func scroll(at p: CGPoint?, vertical: Bool) async -> ActionSnapshot {

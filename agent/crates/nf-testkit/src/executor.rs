@@ -24,6 +24,53 @@ pub struct MockWindow {
     pub focused: bool,
 }
 
+/// What the executor extra `places_look` says of the mock machine. The refs stay the same from one
+/// read to the next: the place times a thousand, and the position in it.
+fn places(s: &MockState, args: &Value) -> Value {
+    let asked: Vec<&str> = args["places"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let installed = s.installed.clone().unwrap_or_default();
+    let windows: Vec<String> = s.windows.iter().map(|w| w.title.clone()).collect();
+    let all: [(&str, &str, &[String]); 8] = [
+        ("dock", "app", &s.dock),
+        ("menu_bar", "status icon", &s.menu_icons),
+        ("desktop", "file", &s.desktop),
+        ("windows", "window", &windows),
+        ("tabs", "tab", &s.tabs),
+        ("notifications", "notification", &s.notifications),
+        ("downloads", "file", &s.downloads),
+        ("apps", "app", &installed),
+    ];
+    let mut items = Vec::new();
+    for (n, (place, kind, names)) in all.iter().enumerate() {
+        if !asked.contains(place) {
+            continue;
+        }
+        for (i, name) in names.iter().enumerate() {
+            if name.is_empty() {
+                continue;
+            }
+            let mut v = json!({"ref": format!("p{}", (n + 1) * 1000 + i), "name": name, "kind": kind, "place": place});
+            if let (true, Some(b)) = (*place == "dock", s.badges.get(name)) {
+                v["badge"] = json!(b);
+            }
+            items.push(v);
+        }
+    }
+    if asked.contains(&"here") {
+        if let Some(n) = &s.pointed {
+            items.push(json!({"ref": "p9000", "name": n, "kind": "button", "place": "here", "moved_ago": 1.0}));
+        }
+        if let Some(t) = &s.selected {
+            items
+                .push(json!({"ref": "p9001", "name": t, "kind": "selected text", "place": "here"}));
+        }
+    }
+    json!({"ok": true, "summary": format!("{} items.", items.len()), "items": items})
+}
+
 /// Fake operating system state mutated by the mock tools. Deserialisable
 /// (every field optional) so a test row can describe its own machine.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -43,6 +90,21 @@ pub struct MockState {
     pub running: Vec<String>,
     /// Apps pinned to the dock or taskbar.
     pub dock: Vec<String>,
+    /// Names of the files on the desktop, in Downloads (the newest first) and of the
+    /// notifications, and of the icons at the right of the menu bar.
+    pub desktop: Vec<String>,
+    /// See `desktop`.
+    pub downloads: Vec<String>,
+    /// See `desktop`.
+    pub notifications: Vec<String>,
+    /// See `desktop`.
+    pub menu_icons: Vec<String>,
+    /// What the user's pointer rests on, moved there a second ago.
+    pub pointed: Option<String>,
+    /// The text the user has selected.
+    pub selected: Option<String>,
+    /// Badges of Dock icons by app name.
+    pub badges: HashMap<String, String>,
     /// Browser tab titles.
     pub tabs: Vec<String>,
     /// Addresses of the tabs, same order (missing entries are empty).
@@ -110,6 +172,13 @@ impl Default for MockState {
                 "Slack".into(),
                 "Notes".into(),
             ],
+            desktop: Vec::new(),
+            downloads: Vec::new(),
+            notifications: Vec::new(),
+            menu_icons: Vec::new(),
+            pointed: None,
+            selected: None,
+            badges: HashMap::new(),
             tabs: vec!["Inbox".into(), "Docs".into(), "News".into()],
             tab_urls: Vec::new(),
             windows: Vec::new(),
@@ -401,6 +470,8 @@ impl MockExecutor {
                     "serverInfo": {"name": "nf-mock-exec", "version": "0.1.0"},
                 })),
                 "tools/list" => Ok(json!({"tools": self.list_tools()})),
+                // Reading a place is no act: a crash is set for the n-th call that is one.
+                "tools/call" if params["name"] == "places_look" => self.handle_call(&params).await,
                 "tools/call" => {
                     let n = self.call_counter.fetch_add(1, Ordering::SeqCst) + 1;
                     if self.cfg.crash_on_call == Some(n) {
@@ -483,6 +554,13 @@ impl MockExecutor {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
+        // Reading a place changes nothing and is no step of a request: it is not recorded.
+        if name == "places_look" && !self.cfg.hide_tools.contains(&name) {
+            let v = places(&self.state(), &args);
+            return Ok(
+                json!({"content": [{"type": "text", "text": v.to_string()}], "structuredContent": v}),
+            );
+        }
         let extra = (name.starts_with("perception_") && self.state().perception.is_some())
             || (name == "attention_read" && self.state().attention.is_some());
         if self.cfg.hide_tools.contains(&name) || (self.catalog.get(&name).is_none() && !extra) {

@@ -520,6 +520,39 @@ fn in_rows(mut v: Vec<&Element>) -> Vec<&Element> {
         .collect()
 }
 
+/// The round buttons of the page or window, else its boxes, top to bottom. Tabs are drawn as round
+/// buttons too and stand in a group of their own.
+fn options(els: &[Element]) -> Vec<&Element> {
+    let from = els.iter().position(|e| e.role == "WebArea").unwrap_or(0);
+    let area = els.get(from).and_then(|e| e.frame);
+    let tabs: Vec<Frame> = els
+        .iter()
+        .filter(|e| e.role == "TabGroup")
+        .filter_map(|e| e.frame)
+        .filter(|f| f.3 < 60)
+        .collect();
+    ["RadioButton", "CheckBox"]
+        .iter()
+        .map(|role| {
+            let mut v: Vec<&Element> = els[from..]
+                .iter()
+                .filter(|e| e.role == *role && e.enabled)
+                .filter(|e| {
+                    e.frame.is_some_and(|f| {
+                        f.2 > 4
+                            && area
+                                .is_none_or(|a| f.1 + f.3 / 2 >= a.1 && f.1 + f.3 / 2 <= a.1 + a.3)
+                            && !tabs.iter().any(|t| holds(*t, f))
+                    })
+                })
+                .collect();
+            v.sort_by_key(|e| e.frame.map_or((0, 0), |f| (f.1, f.0)));
+            v
+        })
+        .find(|v| v.len() >= 2)
+        .unwrap_or_default()
+}
+
 /// Whether a text names a price: "$729", "356 €".
 fn has_price(text: &str) -> bool {
     let c: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
@@ -649,6 +682,13 @@ pub fn things<'a>(ask: &Ask, els: &'a [Element]) -> Vec<&'a Element> {
                     .iter()
                     .filter_map(|h| els.iter().find(|e| e.r#ref == h.r#ref))
                     .collect();
+                if v.len() >= 2 {
+                    return v;
+                }
+            }
+            // The options of a form are its round buttons or its boxes.
+            if matches!(ask.kind.as_str(), "option" | "choice" | "answer") {
+                let v = options(els);
                 if v.len() >= 2 {
                     return v;
                 }
@@ -826,6 +866,22 @@ mod tests {
             assert_eq!(asked(t), None, "{t}");
         }
         assert_eq!(one("open the twelfth book", &els), Some(Found::Only(8)));
+    }
+
+    #[test]
+    fn the_options_of_a_form_are_counted() {
+        let els = parse_tree(
+            "e1 Window \"Settings\" @0,0,1400,900\n e2 WebArea \"Settings\" @0,100,1400,800\n  \
+             e3 Link \"You\" @20,150,200,40\n  e4 Link \"Privacy\" @20,190,200,40\n  e5 Link \"On startup\" @20,230,200,40\n  \
+             e6 RadioButton \"Open the New Tab page\" @420,280,20,20\n  \
+             e7 RadioButton \"Continue where you left off\" @420,320,20,20\n  \
+             e8 RadioButton \"Open a page\" @420,360,20,20\n e9 TabGroup @80,30,900,36\n  \
+             e10 RadioButton \"Settings\" @80,30,200,36",
+        );
+        assert_eq!(
+            one("please select the second option there", &els),
+            Some(Found::One("e7".into()))
+        );
     }
 
     #[test]

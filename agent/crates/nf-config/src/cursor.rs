@@ -14,7 +14,7 @@ pub struct CursorConfig {
     /// Draw a separate NightFoll cursor and keep the user's own pointer where it is. Off: the old
     /// behaviour (the real pointer moves, nothing is drawn).
     pub agent_cursor: bool,
-    /// Time the cursor takes to glide to a target at a long distance, in milliseconds (0 to 400).
+    /// Time the cursor takes to glide to a target at a long distance, in milliseconds (0 to 800).
     pub glide_ms: u32,
     /// The cursor fades out after this long without an action, in milliseconds.
     pub idle_fade_ms: u32,
@@ -41,8 +41,8 @@ impl Default for CursorConfig {
     fn default() -> Self {
         Self {
             agent_cursor: true,
-            glide_ms: 160,
-            idle_fade_ms: 2000,
+            glide_ms: 420,
+            idle_fade_ms: 4000,
             input_route: "auto".into(),
             chromium_pid: false,
             background_pid: false,
@@ -98,8 +98,8 @@ impl CursorConfig {
     /// Problems with the values, for `Config::validate`.
     pub fn problems(&self) -> Vec<String> {
         let mut errs = Vec::new();
-        if self.glide_ms > 400 {
-            errs.push("cursor.glide_ms must be at most 400".into());
+        if self.glide_ms > 800 {
+            errs.push("cursor.glide_ms must be at most 800".into());
         }
         if !(300..=30_000).contains(&self.idle_fade_ms) {
             errs.push("cursor.idle_fade_ms must be within 300..=30000".into());
@@ -152,7 +152,7 @@ mod tests {
     fn on_by_default_with_auto_route() {
         let c = Config::default().cursor;
         assert!(c.agent_cursor);
-        assert_eq!((c.glide_ms, c.idle_fade_ms), (160, 2000));
+        assert_eq!((c.glide_ms, c.idle_fade_ms), (420, 4000));
         assert_eq!(c.input_route, "auto");
         assert!(!c.chromium_pid && !c.background_pid);
         assert!(c.problems().is_empty());
@@ -228,7 +228,7 @@ mod tests {
         let env = CursorConfig::default().executor_env();
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("NIGHTFOLL_AGENT_CURSOR"), Some("1"));
-        assert_eq!(get("NIGHTFOLL_CURSOR_MS"), Some("160"));
+        assert_eq!(get("NIGHTFOLL_CURSOR_MS"), Some("420"));
         assert_eq!(get("NIGHTFOLL_INPUT_ROUTE"), Some("auto"));
         assert_eq!(get("NIGHTFOLL_CURSOR_CHROMIUM_PID"), Some("0"));
         assert_eq!(get("NIGHTFOLL_CURSOR_CAPTION"), Some("1"));

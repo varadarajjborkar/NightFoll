@@ -53,7 +53,9 @@ fn said(c: &ExecutedCall, els: &[Element]) -> String {
             "return" | "enter" => "Pressed Enter.".into(),
             "escape" | "esc" => "Pressed Escape.".into(),
             "cmd+a" | "ctrl+a" => "Selected everything.".into(),
-            "cmd+c" | "ctrl+c" => "Copied it.".into(),
+            "cmd+c" => "Copied it.".into(),
+            // On a Mac this key copies nothing.
+            "ctrl+c" if !cfg!(target_os = "macos") => "Copied it.".into(),
             "cmd+v" | "ctrl+v" => "Pasted it.".into(),
             "cmd+x" | "ctrl+x" => "Cut it.".into(),
             "cmd+z" | "ctrl+z" => "Undid that.".into(),
@@ -85,6 +87,10 @@ pub(super) fn message(message: &str, calls: &[ExecutedCall], els: &[Element]) ->
 impl Agent {
     /// Put the reply of a finished request into plain words.
     pub(super) fn say_plainly(&self, rep: &mut RequestReport) {
+        // "e2" is a square there, and no ref.
+        if rep.rules.iter().any(|r| r == "chess.names") {
+            return;
+        }
         let mut els = self.px.shown();
         els.extend(self.px.last_elements());
         els.extend(self.att_elements());

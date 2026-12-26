@@ -5,12 +5,14 @@ mod asked;
 mod attention;
 mod board;
 mod caption;
+mod casual;
 mod chain;
 mod chains;
 mod closetop;
 mod describe;
 mod dictation;
 mod digest;
+mod elsewhere;
 mod evidence;
 mod finish;
 mod followup;
@@ -18,6 +20,7 @@ mod guard;
 mod history;
 mod license;
 mod macintents;
+mod mended;
 mod menus;
 mod named;
 mod nthplace;
@@ -26,6 +29,7 @@ mod perception;
 mod phone;
 mod place;
 mod plain;
+mod plainwords;
 mod pointer;
 mod pointrec;
 mod pressing;
@@ -39,6 +43,7 @@ mod skills;
 mod stale;
 mod tabfix;
 mod task;
+mod textedit;
 mod tone;
 mod vocab;
 mod whichone;
@@ -388,6 +393,18 @@ fn mock_connector(mock: nf_testkit::MockExecutor) -> Box<dyn Connector> {
     }))
 }
 
+/// The one thing of the same name and kind that has a place on the screen. A page that is laid out
+/// anew keeps the old one beside the new one for a moment, without a size.
+fn the_same_one(was: &nf_screen::Element, els: &[nf_screen::Element]) -> Option<String> {
+    let mut same = els.iter().filter(|e| {
+        e.label == was.label
+            && e.role == was.role
+            && e.frame.is_none_or(|(_, _, w, h)| w > 2 && h > 2)
+    });
+    let it = same.next()?;
+    same.next().is_none().then(|| it.r#ref.clone())
+}
+
 impl Agent {
     /// Start the executor, check it against the spec and build every stage.
     /// Fails if the executor cannot be started or (with
@@ -514,7 +531,9 @@ impl Agent {
         let installed = match (&opts.installed_override, opts.platform) {
             (Some(v), _) => v.clone(),
             (None, Platform::Android) => phone::installed_names(&mcp).await,
-            (None, _) => scan_installed(),
+            (None, _) => elsewhere::installed(&mcp)
+                .await
+                .unwrap_or_else(scan_installed),
         };
         let mstate = MachineState::new(
             &cfg,
@@ -1426,6 +1445,8 @@ impl Agent {
             return;
         }
         let cancel = CancelToken::default();
+        self.planner.keep_warm();
+        self.learn_browsers(&cancel).await;
         self.px_poll(&cancel, None).await;
         if let Some(front) = self.refresh_front(&cancel).await {
             if self.cfg.context.rich {
@@ -1434,7 +1455,11 @@ impl Agent {
         }
         if self.cfg.context.machine {
             if self.scan_real {
-                if let Ok(names) = tokio::task::spawn_blocking(scan_installed).await {
+                let names = match elsewhere::installed(&self.mcp).await {
+                    Some(n) => Some(n),
+                    None => tokio::task::spawn_blocking(scan_installed).await.ok(),
+                };
+                if let Some(names) = names {
                     self.mlock().rescan(names, unix_now());
                 }
             }
@@ -1694,7 +1719,11 @@ impl Agent {
         }
         // The dots of a window, keys said as words, a count of tabs, "undo what you did".
         let pre = match pre {
-            None if click.is_none() => match self.plain_sense(&tr.text, cancel, rep).await {
+            None if click.is_none() => match match self.plain_sense(&tr.text, cancel, rep).await {
+                // A thing of the Dock, the desktop, the menu bar and so on, named with its place.
+                None => self.in_a_place(&tr.text, cancel, rep).await,
+                s => s,
+            } {
                 Some(sense::Sense::Calls(c)) => Some(c),
                 Some(sense::Sense::Say(t)) => {
                     rep.route = Route::Reply;
@@ -1772,6 +1801,9 @@ impl Agent {
             None if !ack && click.is_none() => self.menu_command(tr, cancel, rep).await,
             p => p,
         };
+        if rep.rules.last().is_some_and(|r| r == menus::GREYED) {
+            return;
+        }
         // "The second one" of the list in view: the click on that ref.
         let pre = pre.or_else(|| click.map(|c| vec![c]));
         // "Go to Chrome", "switch to Comet" with that app installed or running: focus it. The
@@ -2173,6 +2205,19 @@ impl Agent {
             self.remember(&tr.text, &steps);
             return;
         }
+        // A command that turned grey just now is said, too: the planner would make something else.
+        if rep.rules.iter().any(|r| r == "menu_command")
+            && steps.iter().any(menus::was_grey)
+            && !cancel.is_cancelled()
+        {
+            self.menus_changed();
+            self.app_menus(cancel).await;
+            self.greyed_out(tr, cancel, rep).await;
+            if rep.rules.last().is_some_and(|r| r == menus::GREYED) {
+                self.remember(&tr.text, &steps);
+                return;
+            }
+        }
         // 2. One bounded replan after a failure the planner could fix. A close, quit or hide that
         // named its target and failed is never retried at another target (see `plan`).
         let fixable = steps.iter().any(Self::replan_fixable);
@@ -2255,6 +2300,44 @@ impl Agent {
                 }
             }
         }
+    }
+
+    /// A click whose element has lost its place, on the one thing of the same name and kind that is
+    /// there a moment later.
+    async fn click_by_name_again(
+        &self,
+        call: &ToolCall,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<nf_core_types::ToolOutcome> {
+        let r = call.arguments.get("ref").and_then(Value::as_str)?;
+        let was = self
+            .px
+            .last_elements()
+            .into_iter()
+            .find(|e| e.r#ref == r && !e.label.trim().is_empty())?;
+        for _ in 0..2 {
+            Self::nap(Duration::from_millis(900), cancel).await;
+            if cancel.is_cancelled() {
+                return None;
+            }
+            self.px.bump();
+            let els = self.fresh_screen(cancel, rep).await;
+            let Some(r) = the_same_one(&was, &els) else {
+                continue;
+            };
+            let mut args = call.arguments.clone();
+            args["ref"] = json!(r);
+            let o = self
+                .mcp
+                .call_tool("ui_click", args, Self::call_opts(cancel, 5000))
+                .await
+                .ok()?;
+            if o.ok {
+                return Some(o);
+            }
+        }
+        None
     }
 
     /// Remember where a click landed, so a follow-up click can reuse it.
@@ -2446,6 +2529,11 @@ impl Agent {
             block,
             self.menu_line(&self.with_before(&tr.text), cancel).await,
         ) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        };
+        // What the request names in the Dock, the menu bar, other windows or among the apps.
+        let block = match (block, self.elsewhere_line(&tr.text, cancel).await) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
         };
@@ -2856,16 +2944,25 @@ impl Agent {
         let before = calls.len();
         let last = self.context_snapshot().last_call;
         // "Louder" said twice, and the second one of "eleven": the same act is what is asked for.
-        let named = rep
-            .rules
-            .iter()
-            .any(|r| matches!(r.as_str(), "own.more_of_it" | "own.buttons"));
+        let named = rep.rules.iter().any(|r| {
+            matches!(
+                r.as_str(),
+                "own.more_of_it"
+                    | "own.buttons"
+                    | "own.pointer"
+                    | "own.same_key"
+                    | "own.scroll_more"
+                    | "own.close_too"
+                    | "own.reopen"
+            )
+        });
         calls.retain(|c| {
             !guard::is_unasked_submit(request, c)
                 && (named || !guard::is_unasked_repeat(request, c, last.as_ref()))
                 && !self.is_unasked_send_click(request, c)
                 && !self.is_unasked_page_turn(request, c)
                 && !self.is_unasked_ring(request, c)
+                && !self.strays_from_closing(request, c)
         });
         if calls.is_empty() && before > 0 && !rep.calls.is_empty() {
             // What was asked for ran before this: the press that is left out needs no word.
@@ -2874,7 +2971,10 @@ impl Agent {
         }
         if calls.is_empty() && before > 0 {
             rep.rules.push("unasked_submit_or_repeat".into());
-            Self::refuse_plainly(rep, "That was a send or a repeat you did not ask for.");
+            Self::refuse_plainly(
+                rep,
+                "I was not sure that you want that, so I left it. Tell me its name.",
+            );
             return Vec::new();
         }
         // A planner call that changes system state or sends a key or a scroll runs only when the
@@ -3198,6 +3298,22 @@ impl Agent {
                                 rep.rules.push("scrolled_later".into());
                                 outcome = o;
                             }
+                        }
+                    }
+                    // The page was laid out anew under the click: the same thing by its name.
+                    if call.name == "ui_click"
+                        && !outcome.ok
+                        && self.finish_requests
+                        && self.platform != Platform::Android
+                        && outcome
+                            .error
+                            .as_ref()
+                            .is_some_and(|e| e.message.contains("is not on screen"))
+                        && !cancel.is_cancelled()
+                    {
+                        if let Some(o) = self.click_by_name_again(&call, cancel, rep).await {
+                            rep.rules.push("clicked_later".into());
+                            outcome = o;
                         }
                     }
                     // The icon is not in the menu bar: its page in the settings does the same.
@@ -3957,6 +4073,24 @@ fn spoken_form(w: &str) -> String {
 mod tests {
     use super::*;
     use nf_core_types::ToolOutcome;
+
+    // A list of videos laid out anew keeps the old entry without a size beside the new one.
+    #[test]
+    fn the_same_thing_is_the_one_that_has_a_place() {
+        let was = nf_screen::parse_tree("e9 Link \"Lighthouse\" @600,900,300,40\n").remove(0);
+        let now = nf_screen::parse_tree(concat!(
+            "e3 Link \"Lighthouse\" @0,900,0,0\n",
+            "e4 Link \"Lighthouse\" @600,700,300,40\n",
+            "e5 Button \"Lighthouse\" @600,760,300,40\n",
+        ));
+        assert_eq!(the_same_one(&was, &now).as_deref(), Some("e4"));
+        assert_eq!(the_same_one(&was, &now[..1]), None);
+        let twins = nf_screen::parse_tree(concat!(
+            "e4 Link \"Lighthouse\" @600,700,300,40\n",
+            "e6 Link \"Lighthouse\" @600,900,300,40\n",
+        ));
+        assert_eq!(the_same_one(&was, &twins), None);
+    }
 
     fn shot(px: (f64, f64), region: (f64, f64), per_pixel: f64, origin: (f64, f64)) -> Shot {
         Shot {

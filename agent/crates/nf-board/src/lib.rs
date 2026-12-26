@@ -12,6 +12,7 @@ pub mod choose;
 pub mod command;
 pub mod grid;
 pub mod locate;
+pub mod named;
 pub mod pixels;
 pub mod session;
 pub mod synth;

@@ -110,7 +110,7 @@ impl VoiceConfig {
             max_partial_secs: 12.0,
             turn_silence_ms: 400,
             turn_hanging_silence_ms: 900,
-            preroll_ms: 250,
+            preroll_ms: 400,
             max_turn_secs: 30.0,
             save_audio_dir: None,
             language: "en".into(),

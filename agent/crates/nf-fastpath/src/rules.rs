@@ -1398,6 +1398,14 @@ fn apps(r: &mut Vec<Rule>) {
         View::Plain,
         r"(?:open|launch|start|run|fire up|bring up|open up)(?: up)? (?:the )?(?P<a>{NAME}(?: browser)?)(?: app| application| program)?(?: first| right away| real quick)?",
         |c, env| {
+            // "Helium browser" is Helium, also when no program is called by both words.
+            if let Some(n) = c["a"].strip_suffix(" browser").map(str::trim) {
+                if !env.res.is_app_exactly(&c["a"]) && env.res.is_app_exactly(n) {
+                    if let Ok((name, res)) = app_slot_text(n, env, Refs::None) {
+                        return Built::Rich(vec![call("app_open", json!({"app": name}))], res, None);
+                    }
+                }
+            }
             match app_slot(c, env, Refs::None) {
                 Ok((name, res)) => Built::Rich(vec![call("app_open", json!({"app": name}))], res, None),
                 // Not an app: the site rules take over for a site or address.

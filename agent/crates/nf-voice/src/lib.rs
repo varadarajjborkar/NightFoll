@@ -9,16 +9,22 @@
 pub mod audio;
 /// Model paths and engine settings.
 pub mod config;
+pub mod echo;
 /// Error type of the crate.
 pub mod error;
+mod find_echo;
+mod kalman;
 pub mod lexicon;
+pub mod machine;
 pub mod npu;
+mod resample;
 pub mod save;
 pub mod script;
 pub mod session;
 /// Audio sources: the microphone and WAV files.
 pub mod source;
 pub mod stt;
+mod timeline;
 pub mod turn;
 /// Transcript and other public value types.
 pub mod types;

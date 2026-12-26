@@ -115,6 +115,41 @@ pub(super) fn mirrored(desc: &str) -> Option<String> {
     )
 }
 
+/// "Click on it", "yeah go press that", and nothing more.
+fn presses_it(text: &str) -> bool {
+    let low = text.to_lowercase();
+    let w: Vec<&str> = low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| {
+            !matches!(
+                *w,
+                "" | "uh"
+                    | "um"
+                    | "go"
+                    | "yeah"
+                    | "yes"
+                    | "okay"
+                    | "ok"
+                    | "please"
+                    | "and"
+                    | "just"
+                    | "ahead"
+                    | "then"
+                    | "now"
+                    | "on"
+                    | "could"
+                    | "can"
+                    | "you"
+                    | "so"
+            )
+        })
+        .collect();
+    matches!(
+        w.as_slice(),
+        ["click" | "press" | "select" | "tap" | "open", "it" | "that"]
+    )
+}
+
 impl Agent {
     /// The last question in short form, while it still waits for its answer.
     pub(super) fn standing_question(&self) -> Option<String> {
@@ -122,6 +157,19 @@ impl Agent {
         g.as_ref()
             .filter(|(at, _, _)| at.elapsed() < TTL)
             .map(|(_, _, c)| nf_screen::short_question(c, &self.known_elements()))
+    }
+
+    /// "Go click on it" while a question stands, or after nothing was found: what "it" is stays
+    /// unsaid, so it is asked again and not guessed.
+    pub(super) fn it_is_unsaid(&self, text: &str) -> Option<String> {
+        if !presses_it(text) {
+            return None;
+        }
+        self.standing_question().or_else(|| {
+            self.last_outcome()
+                .filter(|o| o.contains("could not find") || o.contains("not see"))
+                .map(|_| "Click on what? Tell me its name, or where it is.".to_string())
+        })
     }
 
     /// The press an answer to the last "which one?" stands for, or `None` when it is no answer.

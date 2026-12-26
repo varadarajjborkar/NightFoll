@@ -26,6 +26,7 @@ mod inline;
 mod planner;
 mod sse;
 mod tools;
+mod warm;
 
 pub use client::{init_tls, ChatClient, ChatResult, HostHealth, RawToolCall, Usage};
 pub use context::{

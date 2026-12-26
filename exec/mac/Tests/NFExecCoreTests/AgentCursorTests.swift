@@ -38,11 +38,13 @@ final class MockBackend: PointerBackend {
 /// A cursor renderer that records calls and draws nothing.
 final class RecordingCursor: CursorRenderer {
     enum Op: Equatable {
-        case glide(CGPoint, Int), follow(CGPoint), press(CGPoint), release(CGPoint), pulse(CGPoint), touch(Int), hide, caption(String, CGPoint, Int), busy(Bool, CGPoint)
+        case glide(CGPoint, Int), follow(CGPoint), press(CGPoint), release(CGPoint), pulse(CGPoint), touch(Int), hide, caption(String, CGPoint, Int), busy(Bool, CGPoint), lead(CGPoint, Int), sweep(CGPoint, Int, Int)
     }
     private(set) var ops: [Op] = []
     private(set) var position: CGPoint?
     func glide(to p: CGPoint, durationMs: Int) { position = p; ops.append(.glide(p, durationMs)) }
+    func lead(to p: CGPoint, durationMs: Int) { position = p; ops.append(.lead(p, durationMs)) }
+    func sweep(at p: CGPoint, dx: Int, dy: Int) { position = p; ops.append(.sweep(p, dx, dy)) }
     func follow(to p: CGPoint) { position = p; ops.append(.follow(p)) }
     func press(at p: CGPoint) { position = p; ops.append(.press(p)) }
     func release(at p: CGPoint) { position = p; ops.append(.release(p)) }
@@ -55,6 +57,32 @@ final class RecordingCursor: CursorRenderer {
 
 func appWindow(pid: pid_t = 4242, toolkit: AppToolkit = .appkit, layer: Int = 0, front: Bool = true, owner: String = "Notes") -> PointerTargetWindow {
     PointerTargetWindow(pid: pid, windowNumber: 777, layer: layer, owner: owner, toolkit: toolkit, isFrontmostApp: front)
+}
+
+final class CursorLeadTests: XCTestCase {
+    func testTheCursorSetsOffAndTheActionNeedNotWaitForAllOfTheWay() {
+        let cursor = AgentCursor(), r = RecordingCursor()
+        cursor.configure(CursorConfig(), renderer: r)
+        r.follow(to: CGPoint(x: 0, y: 0))
+        let t = Date()
+        cursor.lead(to: CGPoint(x: 900, y: 0))
+        XCTAssertEqual(r.ops.suffix(2), [.lead(CGPoint(x: 900, y: 0), 420), .touch(4000)])
+        XCTAssertLessThan(Date().timeIntervalSince(t), 0.4)
+    }
+
+    func testAScrollSweepsTheWayThePageGoes() {
+        let r = RecordingCursor(), p = CGPoint(x: 5, y: 5)
+        let s = CursorSink(base: RecordingSink(), renderer: r, idleMs: 100)
+        s.post(.mouseMove(p, []))
+        s.post(.scroll(dy: -300, dx: 0))
+        XCTAssertEqual(r.ops.last, .sweep(p, 0, 300))
+    }
+
+    func testOnlyWhatHasNoPointerOfItsOwnIsLed() {
+        XCTAssertTrue(CursorGuide.movesByItself("ui_click"))
+        XCTAssertFalse(CursorGuide.movesByItself("browser_tab_switch"))
+        XCTAssertEqual(GuideText.plain("\u{200E}Chat "), "chat")
+    }
 }
 
 final class BusyMarkTests: XCTestCase {
@@ -79,8 +107,8 @@ final class CursorConfigTests: XCTestCase {
     func testDefaults() {
         let c = CursorConfig()
         XCTAssertTrue(c.enabled)
-        XCTAssertEqual(c.glideMs, 160)
-        XCTAssertEqual(c.idleFadeMs, 2000)
+        XCTAssertEqual(c.glideMs, 420)
+        XCTAssertEqual(c.idleFadeMs, 4000)
         XCTAssertEqual(c.route, .auto)
         XCTAssertFalse(c.chromiumPid)
         XCTAssertFalse(c.backgroundPid)
@@ -93,7 +121,7 @@ final class CursorConfigTests: XCTestCase {
             "NIGHTFOLL_CURSOR_HID_FREEZE": "yes",
         ])
         XCTAssertFalse(c.enabled)
-        XCTAssertEqual(c.glideMs, 400, "clamped")
+        XCTAssertEqual(c.glideMs, 800, "clamped")
         XCTAssertEqual(c.idleFadeMs, 300, "clamped")
         XCTAssertEqual(c.route, .hid)
         XCTAssertTrue(c.chromiumPid && c.backgroundPid && c.hidFreeze)
@@ -123,11 +151,14 @@ final class CursorConfigTests: XCTestCase {
 final class CursorMotionTests: XCTestCase {
     func testGlideTimeScalesWithDistanceAndStaysUnderTheBudget() {
         XCTAssertEqual(CursorMotion.glideMs(distance: 3, configured: 160), 0, "a hop under 6 points needs no glide")
-        XCTAssertEqual(CursorMotion.glideMs(distance: 500, configured: 160), 127)
-        XCTAssertEqual(CursorMotion.glideMs(distance: 5000, configured: 160), 160)
-        XCTAssertEqual(CursorMotion.glideMs(distance: 5000, configured: 400), 250, "never above 250 ms")
+        XCTAssertEqual(CursorMotion.glideMs(distance: 450, configured: 420), 294)
+        XCTAssertEqual(CursorMotion.glideMs(distance: 5000, configured: 420), 420)
+        XCTAssertEqual(CursorMotion.glideMs(distance: 5000, configured: 900), 700, "never above 700 ms")
         XCTAssertEqual(CursorMotion.glideMs(distance: 500, configured: 0), 0, "0 turns the glide off")
-        XCTAssertGreaterThanOrEqual(CursorMotion.glideMs(distance: 10, configured: 160), 40)
+        XCTAssertGreaterThanOrEqual(CursorMotion.glideMs(distance: 10, configured: 420), 120)
+        // The way is a slight arc, and a short hop is straight.
+        XCTAssertNil(CursorMotion.bend(CGPoint(x: 0, y: 0), CGPoint(x: 40, y: 0)))
+        XCTAssertEqual(CursorMotion.bend(CGPoint(x: 0, y: 100), CGPoint(x: 400, y: 100))?.y ?? 0, 52, accuracy: 1)
     }
 
     func testEaseOutIsMonotonicAndFastAtFirst() {
@@ -341,7 +372,7 @@ final class PidRouteTests: RoutedInputTestCase {
         guard case .glide(let p, let ms) = cursor.ops.first else { return XCTFail("first op must be the glide: \(cursor.ops)") }
         XCTAssertEqual(p, CGPoint(x: 300, y: 300))
         XCTAssertGreaterThan(ms, 0)
-        XCTAssertLessThanOrEqual(ms, 250)
+        XCTAssertLessThanOrEqual(ms, CursorMotion.longest)
         let rest = cursor.ops.dropFirst()
         XCTAssertTrue(rest.contains(.press(CGPoint(x: 300, y: 300))))
         let pressAt = rest.firstIndex(of: .press(CGPoint(x: 300, y: 300)))!

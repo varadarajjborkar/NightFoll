@@ -338,6 +338,8 @@ async fn build_agent(cli: &Cli, cfg: Config) -> Result<Agent> {
     agent.set_finish_requests(std::env::var("NIGHTFOLL_FINISH").map_or(true, |v| v != "0"));
     // Roundabout wording is restated by the model first; NIGHTFOLL_RESTATE=0 leaves it to rules.
     agent.set_restate(std::env::var("NIGHTFOLL_RESTATE").map_or(true, |v| v != "0"));
+    // The tools every prompt begins with stay read on the server; NIGHTFOLL_WARM=0 is off.
+    agent.set_warm(std::env::var("NIGHTFOLL_WARM").map_or(true, |v| v != "0"));
     // The last commands as a chat, under test: NIGHTFOLL_ROLLING=1 turns it on.
     agent.set_rolling_log(std::env::var("NIGHTFOLL_ROLLING").is_ok_and(|v| v == "1"));
     agent.set_ask_gate(std::env::var("NIGHTFOLL_ASK_GATE").map_or(true, |v| v != "0"));
@@ -504,7 +506,10 @@ async fn dispatch(cli: &Cli, agent: &Agent) -> Result<i32> {
                     ":tools" => {
                         println!("{}", agent.planner().tools().names().join(" "));
                     }
-                    _ => print_report(&agent.handle(Transcript::from_text(t.text)).await, cli.json),
+                    _ => print_report(
+                        &agent.handle_safely(Transcript::from_text(t.text)).await,
+                        cli.json,
+                    ),
                 }
             }
         }
@@ -553,7 +558,7 @@ mod voice {
 
     use super::print_report;
     use anyhow::{anyhow, Context, Result};
-    use nf_core_types::Transcript;
+    use nf_core_types::{Platform, Transcript};
     use nf_vocab::{Corrector, CorrectorConfig, SharedVocab, Source};
     use nf_voice::audio::MicCapture;
     use nf_voice::{Mode, ModelPaths, TranscriptSource, VoiceConfig, VoiceEngine};
@@ -657,6 +662,40 @@ mod voice {
         ))
     }
 
+    /// The program that hands over a copy of what the Mac plays; it ends with this.
+    struct MacSound {
+        sound: Arc<nf_voice::machine::MachineSound>,
+        child: std::process::Child,
+    }
+
+    impl Drop for MacSound {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    /// Start it. Without it (another system, no permission, `NIGHTFOLL_MAC_SOUND=0`) everything
+    /// that is heard counts, as before.
+    fn mac_sound(program: &std::path::Path) -> Option<MacSound> {
+        if !cfg!(target_os = "macos")
+            || std::env::var("NIGHTFOLL_MAC_SOUND").is_ok_and(|v| v == "0")
+        {
+            return None;
+        }
+        let mut child = std::process::Command::new(program)
+            .arg("--mac-sound")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .ok()?;
+        let out = child.stdout.take()?;
+        let sound = Arc::new(nf_voice::machine::MachineSound::default());
+        let to = sound.clone();
+        std::thread::spawn(move || to.follow(std::io::BufReader::new(out)));
+        Some(MacSound { sound, child })
+    }
+
     pub async fn listen(agent: &Agent, o: &ListenOptions<'_>, json: bool) -> Result<()> {
         let stt = agent.config().stt.clone();
         let models_dir = o.models.map_or_else(|| stt.models_path(), expand_home);
@@ -703,6 +742,16 @@ mod voice {
         });
         let engine = engine.with_vocab(shared.clone(), corrector, stt.prompt_tokens, 50);
         let n_terms = shared.get().len();
+        // What the Mac plays is no request. A copy of it is read beside the microphone.
+        let copy = o
+            .wavs
+            .is_empty()
+            .then(|| mac_sound(&agent.config().executor_path(Platform::MacOs)))
+            .flatten();
+        let engine = match &copy {
+            Some(c) => engine.with_machine_sound(c.sound.clone()),
+            None => engine,
+        };
 
         let (session, mut stream) = engine
             .open()
@@ -724,9 +773,20 @@ mod voice {
             );
             mic = Some(m);
             let feeder = session.clone();
+            // What the Mac plays is taken out before anything listens for speech.
+            let mut clean = copy
+                .as_ref()
+                .map(|c| nf_voice::echo::WithoutEcho::new(c.sound.clone()));
             std::thread::spawn(move || {
-                for chunk in rx {
-                    if feeder.feed(&chunk).is_err() {
+                for (chunk, at) in rx {
+                    let fed = match clean.as_mut() {
+                        Some(c) => {
+                            let (ears, words) = c.push(&chunk, at);
+                            feeder.feed_two(&ears, &words)
+                        }
+                        None => feeder.feed(&chunk),
+                    };
+                    if fed.is_err() {
                         break;
                     }
                 }
@@ -814,7 +874,7 @@ mod voice {
                         let said = req.text.clone();
                         {
                             agent.show_busy(true).await;
-                            let fut = agent.handle(req);
+                            let fut = agent.handle_safely(req);
                             tokio::pin!(fut);
                             // the stream can end (last WAV) while a request still runs
                             let mut ended = false;
@@ -854,7 +914,7 @@ mod voice {
                             }
                             done.push(nightfoll_agent::Ran {
                                 text: said.clone(),
-                                succeeded: rep.succeeded() && !rep.calls.is_empty(),
+                                succeeded: rep.went_through(),
                             });
                         }
                         // What the request did (a new window, another app) changes the next one.

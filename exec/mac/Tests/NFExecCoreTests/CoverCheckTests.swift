@@ -50,6 +50,16 @@ final class CoverCheckTests: XCTestCase {
     }
 }
 
+final class CutOffTests: XCTestCase {
+    // The last row in view of the settings, of which only the upper half was (trial of 26 Dec).
+    func testARowHalfOutOfItsWindowIsCutOff() {
+        let window = CGRect(x: 717, y: 30, width: 723, height: 470)
+        XCTAssertTrue(CoverCheck.isCutOff(CGRect(x: 725, y: 484, width: 198, height: 32), by: window))
+        XCTAssertFalse(CoverCheck.isCutOff(CGRect(x: 725, y: 452, width: 198, height: 32), by: window))
+        XCTAssertFalse(CoverCheck.isCutOff(CGRect(x: 725, y: 900, width: 198, height: 32), by: window), "far down, not half in view")
+    }
+}
+
 final class ControlCenterPanelWindowTests: XCTestCase {
     func testAStatusItemIsNotThePanel() {
         let pids: Set<pid_t> = [7]

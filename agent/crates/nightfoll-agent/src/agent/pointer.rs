@@ -7,6 +7,7 @@
 //! every ref of the plan, with the role-prefixed instruction the grounder was trained on. A ref
 //! that cannot be resolved becomes a short question and nothing runs.
 
+use super::elsewhere::is_place_ref;
 use super::*;
 use crate::report::PointerResolution;
 use nf_screen::{
@@ -146,7 +147,7 @@ pub(super) fn describe_unknown_refs(calls: &mut [ToolCall]) -> usize {
                 continue;
             };
             let t = text.trim();
-            if description(t).is_some() || is_element_ref(t) {
+            if description(t).is_some() || is_element_ref(t) || is_place_ref(t) {
                 continue;
             }
             if tool == "ui_scroll" && key == "ref" && is_whole_window(t) {
@@ -1098,6 +1099,16 @@ impl Agent {
             if found[i].is_some() {
                 continue;
             }
+            // A thing of the Dock, the desktop or the menu bar is not in the picture of the window.
+            if s.role.may_use_element() {
+                let t = Instant::now();
+                if let Some(e) = self.described_elsewhere(&s.desc, false, cancel).await {
+                    let ms = t.elapsed().as_secs_f64() * 1000.0;
+                    log(rep, s, &calls[s.call].name, None, "place", None, ms);
+                    found[i] = Some(Found::Element(e.r#ref));
+                    continue;
+                }
+            }
             let tool = calls[s.call].name.clone();
             let t = Instant::now();
             let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
@@ -1143,6 +1154,14 @@ impl Agent {
                 if again.is_ok() {
                     rep.rules.push("other_side".into());
                     hit = again;
+                }
+            }
+            // Not in the window: an app, an icon or a file of that very name elsewhere.
+            if hit.is_err() && s.role.may_use_element() {
+                if let Some(e) = self.described_elsewhere(&s.desc, true, cancel).await {
+                    log(rep, s, &tool, None, "place", None, ms(t));
+                    found[i] = Some(Found::Element(e.r#ref));
+                    continue;
                 }
             }
             match hit {

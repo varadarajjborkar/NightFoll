@@ -518,11 +518,24 @@ final class CursorOverlay: CursorRenderer {
                 layer.opacity = 1
                 if !visible { layer.position = s.local(start) }
             }
-            let a = CABasicAnimation(keyPath: "position")
-            a.fromValue = NSValue(point: layer.presentation()?.position ?? layer.position)
-            a.toValue = NSValue(point: s.local(to))
+            let here = layer.presentation()?.position ?? layer.position, there = s.local(to)
+            let a: CAPropertyAnimation & CAMediaTiming
+            if duration > 0.1, let c = CursorMotion.bend(here, there) {
+                let k = CAKeyframeAnimation(keyPath: "position")
+                let way = CGMutablePath()
+                way.move(to: here)
+                way.addQuadCurve(to: there, control: c)
+                k.path = way
+                k.calculationMode = .paced
+                a = k
+            } else {
+                let b = CABasicAnimation(keyPath: "position")
+                b.fromValue = NSValue(point: here)
+                b.toValue = NSValue(point: there)
+                a = b
+            }
             a.duration = duration
-            a.timingFunction = timing
+            (a as CAAnimation).timingFunction = timing
             layer.add(a, forKey: "move")
             layer.position = s.local(to)
             s.placeCaption()
@@ -640,9 +653,38 @@ final class CursorOverlay: CursorRenderer {
         let old = swapPosition(p) ?? Mouse.location()
         let d = Double(durationMs) / 1000
         DispatchQueue.main.async { [self] in
-            move(from: old, to: p, duration: d, timing: CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0))
+            move(from: old, to: p, duration: d, timing: Self.hand)
         }
         if durationMs > 0 { usleep(UInt32(durationMs) * 1000) }
+    }
+
+    /// Sets off gently, is quick on the way and slows down before it arrives.
+    static let hand = CAMediaTimingFunction(controlPoints: 0.4, 0.05, 0.2, 1.0)
+
+    func lead(to p: CGPoint, durationMs: Int) {
+        let old = swapPosition(p) ?? Mouse.location()
+        let d = Double(durationMs) / 1000
+        DispatchQueue.main.async { [self] in
+            move(from: old, to: p, duration: max(d, 0.01), timing: Self.hand)
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in self?.ring(at: p, radius: 12, duration: 0.4) }
+        }
+    }
+
+    func sweep(at p: CGPoint, dx: Int, dy: Int) {
+        _ = swapPosition(p)
+        let far: CGFloat = 44
+        let by = CGPoint(x: dx == 0 ? 0 : (dx > 0 ? far : -far), y: dy == 0 ? 0 : (dy > 0 ? far : -far))
+        DispatchQueue.main.async { [self] in
+            for s in surfaces where s.panel.isVisible {
+                let home = s.local(p), out = s.local(CGPoint(x: p.x + by.x, y: p.y + by.y))
+                let k = CAKeyframeAnimation(keyPath: "position")
+                k.values = [home, out, home].map { NSValue(point: $0) }
+                k.keyTimes = [0, 0.45, 1]
+                k.duration = 0.55
+                k.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+                s.cursorLayer.add(k, forKey: "move")
+            }
+        }
     }
 
     func follow(to p: CGPoint) {

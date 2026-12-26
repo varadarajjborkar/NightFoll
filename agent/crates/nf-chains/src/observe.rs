@@ -424,7 +424,15 @@ pub fn is_browser(app: &str) -> bool {
             | "chromium"
             | "opera"
             | "vivaldi"
-    )
+            | "helium"
+            | "zen"
+            | "zenbrowser"
+            | "orion"
+            | "librewolf"
+            | "waterfox"
+            | "floorp"
+            | "duckduckgo"
+    ) || nf_core_types::is_learned_browser(app)
 }
 
 /// Reads an [`Observation`] with a [`ToolRunner`].

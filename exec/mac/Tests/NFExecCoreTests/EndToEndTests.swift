@@ -22,7 +22,7 @@ final class EndToEndTests: XCTestCase {
         // The spec tools in spec order, then the executor extras (perception_*, attention_read), which are outside the spec.
         let names = tools.compactMap { $0["name"] as? String }
         XCTAssertEqual(Array(names.prefix(spec.count)), spec.compactMap { $0.objectValue?["name"]?.stringValue })
-        XCTAssertEqual(Array(names.dropFirst(spec.count)), ["perception_poll", "perception_status", "attention_read", "page_find"])
+        XCTAssertEqual(Array(names.dropFirst(spec.count)), ["perception_poll", "perception_status", "attention_read", "browsers_here", "page_find", "places_look"])
         let first = try XCTUnwrap(tools.first { ($0["name"] as? String) == "audio_set_volume" })
         let schema = try XCTUnwrap(first["inputSchema"] as? [String: Any])
         XCTAssertEqual(schema["required"] as? [String], ["percent"])

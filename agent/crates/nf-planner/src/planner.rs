@@ -3,6 +3,7 @@ use crate::context::{build_user_message, system_prompt, PlanContext};
 use crate::error::PlannerError;
 use crate::inline::parse_inline_tool_calls;
 use crate::tools::ToolSet;
+use crate::warm::Warm;
 use nf_core_types::{Platform, ToolCall, ToolOutcome};
 use nf_osterms::OsTerms;
 use serde_json::{json, Value};
@@ -65,6 +66,7 @@ pub struct Planner {
     order6: crate::context::Order6,
     os: Option<&'static OsTerms>,
     notes: Option<&'static str>,
+    warm: Option<Arc<Warm>>,
 }
 
 /// Longest extra `os terms:` section added to a request, in characters (about 250 tokens).
@@ -107,6 +109,47 @@ const PLAIN_SHOWN: &[(&str, &str)] = &[
     ("don't close anything, I'm only thinking aloud", ""),
     ("Pia Holm, tap that, would you.", "tap Pia Holm"),
     ("Listen mate, close that one, yeah?", "close that one"),
+];
+
+/// The question of [`Planner::casual_request`].
+const CASUAL_PROMPT: &str = "You get what a person said near their computer, in casual or slang words, as speech recognition heard it. Say what they want the computer to do now as one short plain command with an everyday verb: open, quit, close, minimize, click, scroll, search for, play, like, go back, next video, turn on, turn off, mute the sound, turn the volume up, turn the volume down, send it, clear the text field.\nKeep names exactly as they were said. An app that is ended is quit, a tab or page is closed, a switch such as Wi-Fi is turned off.\nA complaint that the computer can settle at once is a request (too loud: turn the volume down). News about people, feelings, jokes, opinions and plans ask for nothing: then command is \"\". So does an opinion about a thing. When apps are given in brackets, those words are names of apps. \"Send it\" is only for a message that is ready.";
+
+/// Worked examples of [`CASUAL_PROMPT`]. The things in them are not found on real screens.
+const CASUAL_SHOWN: &[(&str, &str)] = &[
+    ("Yo my guy, get Paint Shop cooking", "open Paint Shop"),
+    ("that kiln video was bussin", ""),
+    ("send Paint Shop packing", "quit Paint Shop"),
+    ("I can barely hear this thing", "turn the volume up"),
+    ("I'm over this page", "close this tab"),
+    (
+        "what's good with the walrus census lately",
+        "search for the walrus census",
+    ),
+    ("bro got cooked by the walrus", ""),
+    ("this clip is boring, onward", "next video"),
+    ("where did Paint Shop go", "open Paint Shop"),
+    ("she's not picking up her phone", ""),
+    ("lights out for the bluetooth", "turn off bluetooth"),
+    ("give the walrus clip its flowers", "like the walrus clip"),
+    ("find us a kiln that's cheap", "search for a cheap kiln"),
+    ("the kiln broke again, I'm so done", ""),
+    (
+        "we don't need this window right now",
+        "minimize this window",
+    ),
+    ("redo that whole message from zero", "clear the text field"),
+    ("I choose number three", "click number three"),
+    ("this kiln is garbage", ""),
+    ("I'm heading out in a bit", ""),
+    (
+        "launch Paint Shop into the sun [apps: Paint Shop]",
+        "quit Paint Shop",
+    ),
+    (
+        "I want Paint Shop up here [apps: Paint Shop]",
+        "open Paint Shop",
+    ),
+    ("buzz Otto", "open the chat with Otto"),
 ];
 
 /// The question of [`Planner::answer`].
@@ -183,6 +226,36 @@ impl Planner {
             order6: crate::context::Order6::Near,
             os: None,
             notes: None,
+            warm: None,
+        }
+    }
+
+    /// Keep the part of the prompt that `always` stands for read on the server. Call it when the
+    /// rest of the planner is set up. Without a tool besides them there is nothing to gain.
+    pub fn set_warm(&mut self, always: &[&str]) {
+        let names: Vec<String> = always.iter().map(|s| (*s).to_string()).collect();
+        let first = self.tools.openai_subset(&names);
+        let another = self
+            .tools
+            .names()
+            .into_iter()
+            .find(|n| !always.contains(n))
+            .map(|n| self.tools.openai_subset(&[n.to_string()]));
+        if let (false, Some([one])) = (first.is_empty(), another.as_deref()) {
+            self.warm = Some(Warm::new(
+                self.client.clone(),
+                self.system_text(),
+                first,
+                one.clone(),
+            ));
+        }
+    }
+
+    /// Have that part read now, in the background. Nothing waits for it.
+    pub fn keep_warm(&self) {
+        if let (Some(w), Ok(rt)) = (&self.warm, tokio::runtime::Handle::try_current()) {
+            let w = Arc::clone(w);
+            rt.spawn(async move { w.keep().await });
         }
     }
 
@@ -284,6 +357,34 @@ impl Planner {
         messages.push(serde_json::json!({"role": "user", "content": said}));
         let schema = serde_json::json!({"type": "object",
             "properties": {"command": {"type": "string", "maxLength": 200}},
+            "required": ["command"], "additionalProperties": false});
+        let reply = self
+            .client
+            .with_schema(schema)
+            .complete(&messages, &[])
+            .await;
+        let v: serde_json::Value = serde_json::from_str(reply.ok()?.content.trim()).ok()?;
+        Some(v.get("command")?.as_str()?.trim().to_string())
+    }
+
+    /// What casual or slang words ask for, as a short plain command ("get Chrome going" is "open
+    /// Chrome"). `apps` are the names in it that are apps. Empty when nothing is asked, `None` when
+    /// the model did not answer in form. What it says is a guess: the caller checks it.
+    pub async fn casual_request(&self, said: &str, apps: &[String]) -> Option<String> {
+        let mut messages = vec![serde_json::json!({"role": "system", "content": CASUAL_PROMPT})];
+        for (heard, plain) in CASUAL_SHOWN {
+            messages.push(serde_json::json!({"role": "user", "content": heard}));
+            messages.push(serde_json::json!({"role": "assistant",
+                "content": serde_json::json!({"command": plain}).to_string()}));
+        }
+        let shown = if apps.is_empty() {
+            said.to_string()
+        } else {
+            format!("{said} [apps: {}]", apps.join(", "))
+        };
+        messages.push(serde_json::json!({"role": "user", "content": shown}));
+        let schema = serde_json::json!({"type": "object",
+            "properties": {"command": {"type": "string", "maxLength": 120}},
             "required": ["command"], "additionalProperties": false});
         let reply = self
             .client

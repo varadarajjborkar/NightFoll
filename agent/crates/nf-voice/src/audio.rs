@@ -1,8 +1,7 @@
 //! Audio helpers: downmix, resampling to 16 kHz mono, WAV loading and (feature `mic`) capture.
 
-use rubato::{FftFixedIn, Resampler};
-
 use crate::error::{Result, VoiceError};
+use crate::resample::Resample;
 use crate::SAMPLE_RATE;
 
 /// Average interleaved multi-channel audio to mono.
@@ -16,50 +15,58 @@ pub fn downmix(interleaved: &[f32], channels: usize) -> Vec<f32> {
         .collect()
 }
 
+/// Seconds since this program first asked: one clock for everything that is heard and played.
+pub fn clock() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+}
+
 /// Streaming resampler from any input rate to 16 kHz mono.
 pub struct To16kMono {
     channels: usize,
-    inner: Option<FftFixedIn<f32>>,
-    pending: Vec<f32>,
-    chunk: usize,
+    inner: Option<Resample>,
+    rate: f64,
+    /// Samples taken in and given out so far.
+    taken: u64,
+    given: u64,
 }
 
 impl To16kMono {
     /// Resampler from `in_rate` Hz with `channels` interleaved channels to 16 kHz mono.
     pub fn new(in_rate: u32, channels: usize) -> Result<Self> {
-        let chunk = 1024;
-        let inner = if in_rate == SAMPLE_RATE {
-            None
-        } else {
-            Some(
-                FftFixedIn::<f32>::new(in_rate as usize, SAMPLE_RATE as usize, chunk, 2, 1)
-                    .map_err(|e| VoiceError::Audio(e.to_string()))?,
-            )
-        };
+        if in_rate == 0 {
+            return Err(VoiceError::Audio("a device without a rate".into()));
+        }
         Ok(Self {
             channels,
-            inner,
-            pending: Vec::new(),
-            chunk,
+            inner: (in_rate != SAMPLE_RATE).then(|| Resample::new(in_rate)),
+            rate: f64::from(in_rate),
+            taken: 0,
+            given: 0,
         })
+    }
+
+    /// [`Self::process`] for sound whose first sample is of the time `at`: gives back what is
+    /// ready and the time of its first sample.
+    pub fn process_at(&mut self, interleaved: &[f32], at: f64) -> (Vec<f32>, f64) {
+        let (taken, given) = (self.taken as f64, self.given as f64);
+        let out = self.process(interleaved);
+        self.taken += (interleaved.len() / self.channels.max(1)) as u64;
+        self.given += out.len() as u64;
+        let place = given * self.rate / f64::from(SAMPLE_RATE);
+        (out, at + (place - taken) / self.rate)
     }
 
     /// Feed interleaved input samples, get whatever 16 kHz mono samples are ready.
     pub fn process(&mut self, interleaved: &[f32]) -> Vec<f32> {
         let mono = downmix(interleaved, self.channels);
-        let Some(rs) = self.inner.as_mut() else {
-            return mono;
-        };
-        self.pending.extend_from_slice(&mono);
-        let mut out = Vec::new();
-        while self.pending.len() >= self.chunk {
-            let block: Vec<f32> = self.pending.drain(..self.chunk).collect();
-            match rs.process(&[block], None) {
-                Ok(mut v) => out.append(&mut v[0]),
-                Err(e) => tracing::warn!("resample error: {e}"),
-            }
+        match self.inner.as_mut() {
+            Some(r) => r.process(&mono),
+            None => mono,
         }
-        out
     }
 }
 
@@ -84,7 +91,7 @@ pub fn load_wav_16k(path: &std::path::Path) -> Result<Vec<f32>> {
     let mut out = rs.process(&samples);
     // Flush the tail that did not fill a whole resampler block.
     if rs.inner.is_some() {
-        let pad = vec![0.0f32; rs.chunk * rs.channels];
+        let pad = vec![0.0f32; spec.sample_rate as usize / 100 * rs.channels];
         out.extend(rs.process(&pad));
     }
     Ok(out)
@@ -122,7 +129,8 @@ mod mic {
     impl MicCapture {
         /// Start capturing from the default input device, sending 16 kHz mono chunks to `tx`.
         /// Fails only when no input device can be opened at start.
-        pub fn start(tx: Sender<Vec<f32>>) -> Result<Self> {
+        /// With every chunk goes the time of its first sample ([`clock`]).
+        pub fn start(tx: Sender<(Vec<f32>, f64)>) -> Result<Self> {
             let stop = Arc::new(AtomicBool::new(false));
             let (ready_tx, ready_rx) = sync_channel::<Result<String>>(1);
             let stop2 = stop.clone();
@@ -157,7 +165,7 @@ mod mic {
     }
 
     fn supervise(
-        tx: Sender<Vec<f32>>,
+        tx: Sender<(Vec<f32>, f64)>,
         stop: Arc<AtomicBool>,
         ready: std::sync::mpsc::SyncSender<Result<String>>,
     ) {
@@ -210,9 +218,15 @@ mod mic {
         }
     }
 
+    /// When the first sample of a buffer was taken.
+    fn taken_at(info: &cpal::InputCallbackInfo) -> f64 {
+        let t = info.timestamp();
+        clock() - t.callback.duration_since(t.capture).as_secs_f64()
+    }
+
     fn open_stream(
         dev: &cpal::Device,
-        tx: Sender<Vec<f32>>,
+        tx: Sender<(Vec<f32>, f64)>,
         failed: Arc<AtomicBool>,
     ) -> Result<cpal::Stream> {
         let cfg = dev
@@ -228,9 +242,9 @@ mod mic {
         let stream = match cfg.sample_format() {
             cpal::SampleFormat::F32 => dev.build_input_stream(
                 cfg.into(),
-                move |data: &[f32], _: &_| {
-                    let out = rs.process(data);
-                    if !out.is_empty() {
+                move |data: &[f32], info: &cpal::InputCallbackInfo| {
+                    let out = rs.process_at(data, taken_at(info));
+                    if !out.0.is_empty() {
                         let _ = tx.send(out);
                     }
                 },
@@ -239,10 +253,10 @@ mod mic {
             ),
             cpal::SampleFormat::I16 => dev.build_input_stream(
                 cfg.into(),
-                move |data: &[i16], _: &_| {
+                move |data: &[i16], info: &cpal::InputCallbackInfo| {
                     let f: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
-                    let out = rs.process(&f);
-                    if !out.is_empty() {
+                    let out = rs.process_at(&f, taken_at(info));
+                    if !out.0.is_empty() {
                         let _ = tx.send(out);
                     }
                 },
@@ -279,6 +293,26 @@ mod tests {
         let mut out = rs.process(&input);
         out.extend(rs.process(&vec![0.0; 4096 * 2]));
         assert!((15_000..=17_500).contains(&out.len()), "len {}", out.len());
+    }
+
+    #[test]
+    fn a_resampled_click_keeps_its_time() {
+        // A click 0.5 s after the start, in buffers of 512, at two rates.
+        for rate in [48_000u32, 44_100] {
+            let mut rs = To16kMono::new(rate, 1).unwrap();
+            let mut x = vec![0.0f32; rate as usize];
+            x[rate as usize / 2] = 1.0;
+            let mut best = (0.0f32, 0.0f64);
+            for (i, b) in x.chunks(512).enumerate() {
+                let (out, at) = rs.process_at(b, 7.0 + (i * 512) as f64 / f64::from(rate));
+                for (k, s) in out.iter().enumerate() {
+                    if s.abs() > best.0 {
+                        best = (s.abs(), at + k as f64 / 16_000.0);
+                    }
+                }
+            }
+            assert!((best.1 - 7.5).abs() < 0.0015, "{rate}: {best:?}");
+        }
     }
 
     #[test]

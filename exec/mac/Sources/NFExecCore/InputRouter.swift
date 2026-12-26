@@ -41,6 +41,8 @@ enum AppToolkit: String, Equatable {
         let fw = Set(frameworks.map { $0.lowercased() })
         if fw.contains("electron framework.framework") { return .electron }
         if fw.contains("chromium embedded framework.framework") { return .chromium }
+        // What every Chromium carries inside its framework, whatever the browser is called.
+        if fw.contains(chromiumMark) { return .chromium }
         // A Chromium browser under any name ships "<Name> Framework.framework" next to "<Name> Helper" apps
         // (Comet, Arc, Brave, Chrome all do); a native app has no framework with that shape and a Helper.
         if fw.contains(where: { $0.hasSuffix(" framework.framework") && $0 != "electron framework.framework" }),
@@ -51,6 +53,22 @@ enum AppToolkit: String, Equatable {
         if id.hasPrefix("org.blenderfoundation") || id.hasPrefix("com.unity") || id.hasPrefix("org.godotengine")
             || id.hasPrefix("com.valvesoftware") { return .canvas }
         return .appkit
+    }
+
+    /// Added to the names of an app's frameworks when one of them is Chromium itself.
+    static let chromiumMark = "(chromium inside)"
+
+    /// The names in the Frameworks folder of an app. Newer browsers (Helium) keep their helpers inside the
+    /// framework, so it is looked into: the file with the language data of Chromium's own library is there.
+    static func frameworks(of app: URL) -> [String] {
+        let dir = app.appendingPathComponent("Contents/Frameworks")
+        var names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let holds = names.contains { n in
+            n.hasSuffix(" Framework.framework") && n != "Electron Framework.framework"
+                && FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(n)/Resources/icudtl.dat").path)
+        }
+        if holds { names.append(chromiumMark) }
+        return names
     }
 
     static let systemOwners: Set<String> = ["Dock", "Window Server", "WindowServer", "loginwindow", "SystemUIServer",
@@ -232,11 +250,7 @@ enum WindowProbe {
         if let t = toolkitCache[pid] { lock.unlock(); return t }
         lock.unlock()
         let app = NSRunningApplication(processIdentifier: pid)
-        var frameworks: [String] = []
-        if let url = app?.bundleURL {
-            let dir = url.appendingPathComponent("Contents/Frameworks")
-            frameworks = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        }
+        let frameworks = (app?.bundleURL).map { AppToolkit.frameworks(of: $0) } ?? []
         let t = AppToolkit.classify(bundleID: app?.bundleIdentifier, owner: owner, frameworks: frameworks)
         lock.lock(); toolkitCache[pid] = t; lock.unlock()
         return t

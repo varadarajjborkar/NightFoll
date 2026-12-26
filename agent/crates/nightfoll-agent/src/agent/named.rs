@@ -243,7 +243,11 @@ impl Agent {
             || !self.cfg.perception.enabled
             || colour(request).is_none()
             // Its colour was measured in the picture of the screen: nothing knows it better.
-            || rep.rules.iter().any(|r| r == "described.colour")
+            // "I am white here" names a side of the game, not the colour of a button.
+            || rep
+                .rules
+                .iter()
+                .any(|r| r == "described.colour" || r == "chess.names")
         {
             return;
         }
@@ -315,6 +319,16 @@ impl Agent {
                     a.insert("ref".into(), json!(r));
                 }
                 true
+            }
+            // It was pressed already and is gone since: a menu or the next page is there now.
+            Named::Absent(_)
+                if rep
+                    .calls
+                    .iter()
+                    .any(|c| c.tool == "ui_click" && c.ok == Some(true)) =>
+            {
+                rep.rules.push("named:pressed_before".into());
+                false
             }
             Named::Absent(name) => {
                 rep.rules.push("named:absent".into());

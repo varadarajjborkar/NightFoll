@@ -51,8 +51,8 @@ health_timeout_ms = 3000
 # agent_cursor = false gives the old behaviour (your pointer moves, nothing is drawn).
 # [cursor]
 # agent_cursor = true
-# glide_ms = 160            # glide time at a long distance, 0 to 400 (added latency per action stays under 250 ms)
-# idle_fade_ms = 2000       # the cursor fades out after this long without an action
+# glide_ms = 420            # glide time at a long distance, 0 to 800; the way is an arc the eye can follow
+# idle_fade_ms = 4000       # the cursor fades out after this long without an action
 # input_route = "auto"      # auto | ax | pid | hid | legacy
 # chromium_pid = false      # try per-process events for Chrome and Electron apps (needs a live trial)
 # background_pid = false    # per-process events for apps that are not in front

@@ -133,6 +133,24 @@ impl Agent {
             .clone()
     }
 
+    /// [`Agent::handle`], and a fault inside it ends that one request and not the program.
+    pub async fn handle_safely(&self, tr: Transcript) -> RequestReport {
+        use futures_util::FutureExt;
+        let said = tr.text.clone();
+        let run = std::panic::AssertUnwindSafe(self.handle(tr)).catch_unwind();
+        match run.await {
+            Ok(rep) => rep,
+            Err(_) => {
+                tracing::error!(%said, "a fault inside the program, the request was dropped");
+                let mut rep = RequestReport::new(Trace::new().id().to_string(), said);
+                rep.rules.push("fault".into());
+                rep.route = Route::Error;
+                rep.message = "Something went wrong inside me. Please say it another way.".into();
+                rep
+            }
+        }
+    }
+
     /// Run one request end to end. A request that holds several clear steps runs them one after
     /// the other, each on fresh state, and stops at the first that did not go through.
     pub async fn handle(&self, tr: Transcript) -> RequestReport {
@@ -147,6 +165,7 @@ impl Agent {
             }
             None => tr,
         };
+        self.learn_browsers(&CancelToken::default()).await;
         *self.said_whole.lock().unwrap_or_else(|e| e.into_inner()) = tr.text.clone();
         let mut tr = tr;
         if self.finish_requests && self.platform != Platform::Android {
@@ -164,7 +183,22 @@ impl Agent {
                 }
             }
             drop(g);
+            if let Some(t) = super::plainwords::without_hums(&tr.text) {
+                tr.text = t;
+            }
+            if let Some(t) = super::plainwords::without_id_say(&tr.text) {
+                tr.text = t;
+            }
             if let Some(t) = super::asked::without_false_start(&tr.text) {
+                tr.text = t;
+                tr.words.clear();
+            }
+        }
+        // "Search for this", with text selected: a search for that text.
+        if self.finish_requests {
+            let cancel = nf_core_types::CancelToken::default();
+            if let Some(t) = self.said_of_selection(&tr.text, &cancel).await {
+                tracing::info!("the selected text stands for \"this\"");
                 tr.text = t;
                 tr.words.clear();
             }
@@ -184,6 +218,75 @@ impl Agent {
             rep.message = q.into();
             rep.reply = Some(q.into());
             return rep;
+        }
+        let mut mended = false;
+        if self.finish_requests && self.platform != Platform::Android {
+            if super::mended::is_feedback(&tr.text)
+                || super::mended::only_a_number(&tr.text)
+                    && !self.sal_pending()
+                    && !nf_screen::keypad::is_a_row_of_keys(&tr.text)
+            {
+                let mut rep = RequestReport::new(Trace::new().id().to_string(), tr.text.clone());
+                rep.rules.push("no_request_in_it".into());
+                rep.route = Route::Ignored;
+                return rep;
+            }
+            if let Some(t) = super::mended::mended(&tr.text, self.previous_text().as_deref()) {
+                tr.text = t;
+                tr.words.clear();
+                mended = true;
+            }
+            let apps = self.fast.resolver().apps().clone();
+            let is_app = |n: &str| !n.is_empty() && apps.resolve(n, false).is_some();
+            // What the rules read as it stands needs no other words.
+            let read = matches!(
+                self.fast.decide(&tr.text, &self.context_snapshot()),
+                Decision::Match(_)
+            );
+            if read {
+                tracing::debug!("plain as it stands");
+            } else if let Some(t) = super::casual::plain(&tr.text, &is_app) {
+                tracing::info!(from = %tr.text, to = %t, "casual words");
+                tr.text = t;
+                tr.words.clear();
+                mended = true;
+            } else if super::casual::is_about_an_app(&tr.text, &is_app) && !self.sal_pending() {
+                let overstays = tr.text.to_lowercase().contains("welcome");
+                if !overstays {
+                    let mut rep =
+                        RequestReport::new(Trace::new().id().to_string(), tr.text.clone());
+                    rep.rules.push("told_of_an_app".into());
+                    rep.route = Route::Ignored;
+                    return rep;
+                }
+            } else if !mended
+                && self.restate
+                && super::casual::may_ask(&tr.text)
+                && !self.answers(&tr.text)
+                && apps.named_apps(&tr.text).len() < 2
+                && !self.sal_pending()
+                && self.under_way().is_none()
+            {
+                // No list holds every way to say a thing: the model says what is meant, and what it
+                // says is taken only when the words bear it out.
+                let named = apps.named_apps(&tr.text);
+                if let Some(t) = self
+                    .planner
+                    .casual_request(&tr.text, &named)
+                    .await
+                    .and_then(|c| {
+                        // Only what is on this machine: "a few things" is no app.
+                        super::casual::checked(&tr.text, &c, &|n: &str| {
+                            self.fast.resolver().is_app_exactly(n)
+                        })
+                    })
+                {
+                    tracing::info!(from = %tr.text, to = %t, "casual words, by the model");
+                    tr.text = t;
+                    tr.words.clear();
+                    mended = true;
+                }
+            }
         }
         // Before anything shortens "I didn't ask you to click that" to "click that".
         if self.finish_requests && super::asked::disowns_the_act(&tr.text) {
@@ -220,7 +323,10 @@ impl Agent {
         // What was heard may stand on the screen, in a caption or a terminal: it is no target there,
         // in the words it was said in as little as in the plain ones.
         self.heard.add(&heard);
-        let plain_rules = self.said_plainly(&mut tr).await;
+        let mut plain_rules = self.said_plainly(&mut tr).await;
+        if mended {
+            plain_rules.insert(0, "mended".into());
+        }
         // "Why don't you open TextEdit, no wait, open Messages?": what is taken back shows only now.
         if !plain_rules.is_empty() {
             if let nf_chains::cancel::Resolved::Run(text) = nf_chains::cancel::resolve(&tr.text) {
@@ -288,6 +394,8 @@ impl Agent {
             *self.last_said.lock().unwrap_or_else(|e| e.into_inner()) = Some(tr.text.clone());
         }
         self.record_turn(&tr.text, &rep);
+        // Another kind of question to the model may have pushed it out: it is read again meanwhile.
+        self.planner.keep_warm();
         rep
     }
 
@@ -433,6 +541,10 @@ impl Agent {
         rep: &mut RequestReport,
         started: Instant,
     ) {
+        // "He ghosted me on WhatsApp" is told, and brings nothing up.
+        if super::casual::is_banter(&tr.text) {
+            return;
+        }
         // "Right click on Calculator": its icon where it is in view, not the program.
         if self.has_how() {
             return;

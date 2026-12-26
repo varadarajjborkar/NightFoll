@@ -37,6 +37,8 @@ struct Inner {
     /// Where the last drag ended ("drop it on the trash").
     last_end: Option<(f64, f64)>,
     rng: Rng,
+    /// The side the user plays on a board that names its squares.
+    ours: Option<Color>,
 }
 
 impl Default for BoardState {
@@ -51,6 +53,7 @@ impl Default for BoardState {
                 rect: None,
                 last_end: None,
                 rng: Rng::new(seed),
+                ours: None,
             }),
         }
     }
@@ -272,10 +275,144 @@ impl Agent {
             steps: vec!["board".into()],
             ..Default::default()
         });
+        if self
+            .chess_by_names(&cmd, tr, trace, cancel, rep, started)
+            .await
+        {
+            return;
+        }
         let mut session = self.board.lock().session.take();
         self.chess_turn(&cmd, &mut session, tr, trace, cancel, rep, started)
             .await;
         self.board.lock().session = session;
+    }
+
+    /// The board in front, when its squares have names in the accessibility tree.
+    async fn named_board(
+        &self,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<nf_board::named::Named> {
+        self.px.bump();
+        let els = self.fresh_screen(cancel, rep).await;
+        let title = els
+            .iter()
+            .find(|e| e.role == "Window")
+            .map(|e| e.label.clone())
+            .unwrap_or_default();
+        nf_board::named::read(
+            els.iter().map(|e| (e.r#ref.as_str(), e.label.as_str())),
+            &title,
+        )
+    }
+
+    /// A move on a board that names its squares: no picture is needed, so it may be drawn in three
+    /// dimensions. The two squares are pressed by name. `false` when the board has no names.
+    async fn chess_by_names(
+        &self,
+        cmd: &Command,
+        tr: &Transcript,
+        trace: &Trace,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+        started: Instant,
+    ) -> bool {
+        let mut first = self.named_board(cancel, rep).await;
+        // A game that was opened a moment ago has not all its squares yet.
+        for _ in 0..8 {
+            // While a piece moves the squares have no names for a moment either.
+            let played = self.board.lock().ours.is_some();
+            if first.is_some() || !(played || self.just_opened()) || cancel.is_cancelled() {
+                break;
+            }
+            Self::nap(Duration::from_millis(400), cancel).await;
+            first = self.named_board(cancel, rep).await;
+        }
+        let Some(mut now) = first else {
+            return false;
+        };
+        rep.rules.push("chess.names".into());
+        // The side that was played before is the user's; at first it is the one to move.
+        let ours = *self.board.lock().ours.get_or_insert(now.board.side);
+        let until = Instant::now() + Duration::from_secs(8);
+        while now.board.side != ours && Instant::now() < until && !cancel.is_cancelled() {
+            Self::nap(Duration::from_millis(500), cancel).await;
+            match self.named_board(cancel, rep).await {
+                Some(b) => now = b,
+                None => break,
+            }
+        }
+        if now.board.side != ours {
+            // Another game, played from the other side, or the opponent still thinks.
+            self.board.lock().ours = None;
+            say(rep, "It is not your turn yet.".into());
+            return true;
+        }
+        if matches!(cmd, Command::Start) {
+            say(
+                rep,
+                format!("You play {}. It is your move.", colour_name(ours)),
+            );
+            return true;
+        }
+        if matches!(cmd, Command::Undo) {
+            say(rep, "I do not take a move back for you.".into());
+            return true;
+        }
+        let choice = {
+            let mut inner = self.board.lock();
+            choose(&now.board, cmd, &mut inner.rng)
+        };
+        let m = match choice {
+            Ok(c) => c.mv,
+            Err(q) => {
+                ask(rep, q);
+                return true;
+            }
+        };
+        for (i, s) in [m.from, m.to].into_iter().enumerate() {
+            let Some(r) = now.at(s) else { return true };
+            let press = ToolCall::new("ui_click", json!({ "ref": r, "continues": i == 1 }));
+            match self
+                .skill_call(press, tr, trace, cancel, rep, started)
+                .await
+            {
+                Moved::Stop => return true,
+                Moved::Result(r) if !r.ok => {
+                    fail(rep, format!("I could not press the square: {}.", r.summary));
+                    return true;
+                }
+                Moved::Result(_) => {}
+            }
+            Self::nap(Duration::from_millis(350), cancel).await;
+        }
+        let said = nf_board::describe(&now.board, &m);
+        let after = now.board.apply(&m);
+        let mut stands = false;
+        for _ in 0..12 {
+            if cancel.is_cancelled() {
+                break;
+            }
+            Self::nap(Duration::from_millis(500), cancel).await;
+            let Some(b) = self.named_board(cancel, rep).await else {
+                break;
+            };
+            if let Some(r) = b.played(&after) {
+                let reply = nf_board::describe(&after, &r);
+                say(rep, format!("{}. They replied {reply}.", capitalise(&said)));
+                return true;
+            }
+            stands |= b.same_pieces(&after);
+        }
+        if stands {
+            say(rep, format!("{}.", capitalise(&said)));
+        } else {
+            fail(
+                rep,
+                format!("I tried {said}, but the board did not change."),
+            );
+        }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]

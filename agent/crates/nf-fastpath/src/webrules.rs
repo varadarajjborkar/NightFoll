@@ -15,7 +15,7 @@ use regex::Captures;
 use serde_json::{json, Value};
 
 const SITE: &str = r"[A-Za-z0-9][A-Za-z0-9 .+#]{0,60}?";
-const BROWSERS: &str = r"google chrome|chrome|safari|fire fox|firefox|microsoft edge|edge|brave browser|brave|arc|opera|vivaldi|perplexity comet|comet|dia|chromium";
+const BROWSERS: &str = r"google chrome|chrome|safari|fire fox|firefox|microsoft edge|edge|brave browser|brave|arc|opera|vivaldi|perplexity comet|comet|dia|chromium|helium|orion|zen";
 const OPEN_VERB: &str =
     r"(?:open|go to|visit|browse to|navigate to|take me to|launch|load|head to)(?: up)?";
 
@@ -33,6 +33,9 @@ fn browser_name(spoken: &str) -> Option<&'static str> {
         "comet" | "perplexity comet" | "comet browser" => "Comet",
         "dia" | "dia browser" => "Dia",
         "chromium" => "Chromium",
+        "helium" => "Helium",
+        "orion" => "Orion",
+        "zen" => "Zen",
         _ => return None,
     })
 }
@@ -58,7 +61,10 @@ pub fn browsers_named(text: &str) -> Vec<String> {
     let mut hits: Vec<(usize, String)> = Vec::new();
     for c in re.captures_iter(text) {
         let spoken = c["b"].to_lowercase();
-        let weak = matches!(spoken.as_str(), "edge" | "arc" | "opera" | "comet" | "dia");
+        let weak = matches!(
+            spoken.as_str(),
+            "edge" | "arc" | "opera" | "comet" | "dia" | "helium" | "orion" | "zen"
+        );
         if weak && c.name("pre").is_none() && c.name("post").is_none() {
             continue;
         }

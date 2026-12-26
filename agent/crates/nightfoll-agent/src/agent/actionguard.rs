@@ -469,7 +469,16 @@ impl Agent {
         let mut els = self.known_elements();
         // 0b. The user named a control to switch and the planner pressed another: if none in view
         //     fits the name, it is not there (say where it looked); if one fits, press that one.
-        if on.named && call.name == "ui_click" && nf_guard::named::name_of(request).is_some() {
+        // What was counted or stands beside something is known by its place, not by its name.
+        let placed = rep
+            .rules
+            .iter()
+            .any(|r| matches!(r.as_str(), "own.counted" | "own.beside" | "own.buttons"));
+        if on.named
+            && !placed
+            && call.name == "ui_click"
+            && nf_guard::named::name_of(request).is_some()
+        {
             // A request that names a control to switch must compare with the screen as it is.
             if Self::guard_target(&call, &els).is_none() {
                 els = self

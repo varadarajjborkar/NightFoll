@@ -228,6 +228,29 @@ pub(crate) fn geometry(els: &[Element]) -> (Option<i64>, Option<i64>) {
 }
 
 impl Agent {
+    /// "Scroll the comments": the wheel over that part of the page, by most of what is in view of it.
+    pub(super) async fn scroll_a_part(
+        &self,
+        text: &str,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) -> Option<ToolCall> {
+        let before = self.previous_text();
+        let r = nf_screen::region_scroll(text, before.as_deref())?;
+        let els = self.fresh_screen(cancel, rep).await;
+        let ((x, y), high) = nf_screen::region(&r.noun, &els)?;
+        let little = words(text)
+            .iter()
+            .any(|w| matches!(w.as_str(), "little" | "bit" | "slightly"));
+        let share = if little { LITTLE_SHARE } else { PAGE_SHARE };
+        let px = ((high as f64) * share).round().max(80.0) as i64;
+        rep.rules.push("own.scroll_part".into());
+        Some(ToolCall::new(
+            "ui_scroll",
+            json!({ "x": x, "y": y, "dy": r.dir * px }),
+        ))
+    }
+
     /// Give every default scroll of `calls` its distance, and repeat it when asked.
     pub(super) async fn fit_scrolls(
         &self,

@@ -220,7 +220,7 @@ final class CaptionFlowTests: XCTestCase {
     func testACaptionGoesToTheRendererAtTheCursor() {
         cursor.glide(to: CGPoint(x: 300, y: 200), durationMs: 0)
         AgentCursor.shared.caption("Opening YouTube")
-        XCTAssertEqual(cursor.ops.last, .caption("Opening YouTube", CGPoint(x: 300, y: 200), 2600))
+        XCTAssertEqual(cursor.ops.last, .caption("Opening YouTube", CGPoint(x: 300, y: 200), 4000))
     }
 
     func testWithNoCursorYetItUsesTheRealPointerPositionWithoutMovingIt() {

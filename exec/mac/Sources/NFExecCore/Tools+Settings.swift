@@ -255,6 +255,7 @@ extension ToolRegistry {
             do { _ = try await NSWorkspace.shared.open([u], withApplicationAt: settingsURL, configuration: cfg) } catch {
                 throw ToolFailure(.failed, "could not open settings: \(error.localizedDescription)")
             }
+            await AppControl.comesForward(AppInfo(name: "System Settings", bundleID: "com.apple.systempreferences", url: settingsURL, pid: nil))
             return ToolOutput("Opened System Settings at \(label).", ["pane": .string(canonical), "url": .string(u.absoluteString), "anchor_verified": .bool(!SettingsPanes.anchorsFromIndex.contains(canonical))])
         }
     }

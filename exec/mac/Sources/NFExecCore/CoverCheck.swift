@@ -25,6 +25,18 @@ enum CoverCheck {
         return cover.pid == pid && area(cover.bounds) < area(own) * 0.25
     }
 
+    /// Whether the middle of an element lies past the edge of its own window: a row that is only
+    /// half scrolled into view. What is seen there belongs to a window behind, and covers nothing.
+    static func isCutOff(_ frame: CGRect, by window: CGRect) -> Bool {
+        window.intersects(frame) && !window.insetBy(dx: 0, dy: 2).contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    /// The frame of the window an element is in.
+    static func window(of el: AXUIElement) -> CGRect? {
+        guard let w = AX.attr(el, kAXWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return nil }
+        return AX.frame(w as! AXUIElement)
+    }
+
     static func same(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.width - b.width) < 3 && abs(a.height - b.height) < 3
     }
@@ -42,7 +54,31 @@ enum CoverCheck {
         // menu bar, Dock and desktop elements belong to no window
         guard let own else { return nil }
         guard let top = covering(point: point, pid: pid, own: own, windows: regular) else { return nil }
+        // Some windows draw their content in an inner window (the board of Chess, a sheet). What is
+        // seen there is then still the same window, by what accessibility finds at that place.
+        if top.pid == pid, sameLayer(el, at: point) { return nil }
         return (top.app, isBubble(top, pid: pid, own: own))
+    }
+
+    /// Whether the thing found at a point is in the same window and the same sheet as the element.
+    static func sameLayer(_ el: AXUIElement, at point: CGPoint) -> Bool {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+              let hit else { return false }
+        let (a, b) = (layer(of: hit), layer(of: el))
+        guard let a, let b else { return false }
+        return CFEqual(a, b)
+    }
+
+    /// The sheet an element is in, or else its window.
+    private static func layer(of el: AXUIElement) -> AXUIElement? {
+        var at = el
+        for _ in 0..<40 {
+            if ["AXSheet", "AXWindow", "AXDialog"].contains(AX.string(at, kAXRoleAttribute) ?? "") { return at }
+            guard let up = AX.attr(at, kAXParentAttribute), CFGetTypeID(up) == AXUIElementGetTypeID() else { return nil }
+            at = up as! AXUIElement
+        }
+        return nil
     }
 
     /// Who owns what is seen at a point.

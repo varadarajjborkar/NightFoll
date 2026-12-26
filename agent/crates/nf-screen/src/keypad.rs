@@ -164,10 +164,52 @@ pub fn spelled(text: &str, els: &[Element]) -> Option<Vec<String>> {
     (out.len() >= 3).then_some(out)
 }
 
+/// Whether the words name a row of keys, whatever is on the screen: "nine times six equals".
+pub fn is_a_row_of_keys(text: &str) -> bool {
+    let signs = SIGNS.iter().map(|(_, on)| on[0].to_string());
+    let pad: Vec<Element> = (0..10)
+        .map(|d| d.to_string())
+        .chain(signs)
+        .map(|label| Element {
+            r#ref: label.clone(),
+            role: "Button".into(),
+            label,
+            value: String::new(),
+            frame: Some((0, 0, 40, 40)),
+            enabled: true,
+            focused: false,
+            selected: false,
+            checked: false,
+            depth: 1,
+            index: 0,
+        })
+        .collect();
+    spelled(text, &pad).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::parse_tree;
+
+    #[test]
+    fn a_row_of_keys_is_known_by_its_words() {
+        for t in [
+            "press nine times six equals",
+            "what is 45 plus 17?",
+            "one two three four",
+        ] {
+            assert!(is_a_row_of_keys(t), "{t}");
+        }
+        for t in [
+            "press equals",
+            "press three",
+            "open the second video",
+            "take five minutes off",
+        ] {
+            assert!(!is_a_row_of_keys(t), "{t}");
+        }
+    }
 
     #[test]
     fn a_row_of_names_is_pressed_one_by_one() {

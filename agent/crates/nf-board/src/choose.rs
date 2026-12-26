@@ -311,6 +311,16 @@ fn choose_move(
     if let Some(file) = spec.file {
         pool.retain(|m| file_of(m.from) == file);
     }
+    // Black sees the a file at the right.
+    if let Some(right) = spec.right {
+        let files = pool.iter().map(|m| file_of(m.from));
+        let end = if right == (board.side == Color::White) {
+            files.max()
+        } else {
+            files.min()
+        };
+        pool.retain(|m| Some(file_of(m.from)) == end);
+    }
     if let Some(t) = to {
         pool.retain(|m| m.to == t);
     }
@@ -389,6 +399,20 @@ mod tests {
         assert_eq!(c.mv.uci(), "e2e4");
         let c = pick(START, "move the d pawn forward").unwrap();
         assert!(c.mv.uci().starts_with("d2"));
+    }
+
+    #[test]
+    fn a_piece_on_a_side_is_the_outermost() {
+        let t = "select the pawn on the right and move it one step forward";
+        assert_eq!(pick(START, t).unwrap().mv.uci(), "h2h3");
+        assert_eq!(
+            pick(&START.replace(" w ", " b "), t).unwrap().mv.uci(),
+            "a7a6"
+        );
+        assert_eq!(
+            pick(START, "move the knight on the left").unwrap().mv.from,
+            parse_sq("b1").unwrap()
+        );
     }
 
     #[test]

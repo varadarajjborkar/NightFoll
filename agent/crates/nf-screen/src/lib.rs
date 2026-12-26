@@ -31,6 +31,7 @@ mod page;
 mod panes;
 mod phone_nav;
 mod phone_tap;
+mod region;
 mod render;
 mod request;
 mod route;
@@ -88,6 +89,7 @@ pub use page::{
 pub use panes::{named_pane, panes_of, pick_pane, side_point, Place as PanePlace};
 pub use phone_nav::{bottom_bar, bottom_tab, parse_bottom_item, pick_bottom, BottomItem, NavPick};
 pub use phone_tap::{in_system_bar, match_phone, parse_phone_tap, tappable, PhoneTap};
+pub use region::{region, region_scroll, RegionScroll};
 pub use render::{est_tokens, render_block, BlockOpts, Rendered};
 pub use request::{is_verbatim_span, plan_request, Decision, Plan, WordTime, PAUSE_MS};
 pub use route::{

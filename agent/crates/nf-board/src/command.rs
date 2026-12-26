@@ -32,6 +32,8 @@ pub struct Spec {
     pub file: Option<u8>,
     /// "capture", "take the ...": the move must take a piece.
     pub capture: bool,
+    /// "The pawn on the right": the outermost of its kind on that side, as its player sees it.
+    pub right: Option<bool>,
 }
 
 /// What the user asked of the board.
@@ -272,6 +274,17 @@ pub fn parse_command(text: &str) -> Option<Command> {
     }
     spec.capture =
         has("capture") || (phrase("take the") && spec.forward.is_none() && spec.piece.is_some());
+    // "On the right", never "right now" or "all right".
+    let side = |w: &str| {
+        has(&format!("{w}most"))
+            || t.windows(2)
+                .any(|p| p[0] == "the" && p[1] == w || p[0] == w && p[1] == "side")
+    };
+    spec.right = match (side("left"), side("right")) {
+        (true, false) => Some(false),
+        (false, true) => Some(true),
+        _ => None,
+    };
     let verb = has_any(MOVE_VERBS);
     let something = spec.piece.is_some()
         || spec.from.is_some()
@@ -317,6 +330,18 @@ mod tests {
             Some(Command::Move(s)) => s,
             other => panic!("{text:?} gave {other:?}"),
         }
+    }
+
+    // The demo of 26 December.
+    #[test]
+    fn a_piece_on_a_side() {
+        let s = mv("could you please select the pawn uh on the right and move it one step forward");
+        assert_eq!(
+            (s.piece, s.right, s.forward),
+            (Some(Kind::Pawn), Some(true), Some(1))
+        );
+        assert_eq!(mv("move the left side knight").right, Some(false));
+        assert_eq!(mv("move the pawn forward right now").right, None);
     }
 
     #[test]

@@ -135,7 +135,15 @@ enum AppResolver {
                 }
             }
         }
-        for d in searchDirs { scan(d, depth: d == "/Applications" ? 1 : 0) }
+        // Browsers put the apps they make of web pages one folder down ("Chromium Apps.localized").
+        for d in searchDirs { scan(d, depth: d == "/Applications" || d == NSHomeDirectory() + "/Applications" ? 2 : 0) }
+        // An app that lives anywhere else is known to Spotlight.
+        let have = Set(apps.compactMap { $0.url?.path })
+        for p in Spotlight.paths("kMDItemContentType == 'com.apple.application-bundle'")
+        where !have.contains(p) && Spotlight.isUserApp(p, home: NSHomeDirectory()) {
+            apps.append(AppInfo(name: ((p as NSString).lastPathComponent as NSString).deletingPathExtension,
+                                bundleID: Bundle(path: p)?.bundleIdentifier, url: URL(fileURLWithPath: p), pid: nil))
+        }
         var seen = Set<String>()
         apps = apps.filter { seen.insert(($0.url?.path ?? "") + "|" + $0.name).inserted }
         cache = (Date(), apps)

@@ -44,6 +44,8 @@ pub(super) struct Menus {
     app: String,
     at: Option<Instant>,
     paths: Vec<Vec<String>>,
+    /// The ones that are greyed out.
+    grey: Vec<Vec<String>>,
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -192,6 +194,26 @@ fn folder<'a>(said: &str, paths: &'a [Vec<String>]) -> Option<&'a Vec<String>> {
     hits.next().filter(|_| !what.is_empty())
 }
 
+/// The rule that answers for a command that cannot be chosen now.
+pub(super) const GREYED: &str = "menu_greyed_out";
+
+/// Whether this step chose a menu command and found it greyed out.
+pub(super) fn was_grey(s: &PriorStep) -> bool {
+    s.call.name == "menu_select"
+        && !s.outcome.ok
+        && s.outcome
+            .error
+            .as_ref()
+            .is_some_and(|e| e.message.contains("is greyed out"))
+}
+
+/// The selected line of a list that still bears the name it was made with: "New Note | No
+/// additional text".
+fn is_the_new_one(title: &str, e: &nf_screen::Element) -> bool {
+    let (t, l) = (words(title), words(&e.label));
+    e.selected && matches!(e.role.as_str(), "Row" | "Cell") && l.starts_with(&t)
+}
+
 impl Agent {
     /// The commands in the menus of the app in front, or nothing for a browser, whose menus hold
     /// what the browser tools already do.
@@ -237,22 +259,23 @@ impl Agent {
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
-                    .filter(|t| can.as_ref().is_none_or(|c| c.contains(t)))
-                    .map(str::to_string)
+                    .map(|t| (t.to_string(), can.as_ref().is_none_or(|c| c.contains(&t))))
                     .collect::<Vec<_>>()
             })
         };
         let mut paths = Vec::new();
-        for top in read(Vec::new()).await.unwrap_or_default() {
+        let mut grey = Vec::new();
+        for (top, _) in read(Vec::new()).await.unwrap_or_default() {
             let low = top.to_lowercase();
             if SKIPPED.contains(&low.as_str()) || low == app.to_lowercase() || cancel.is_cancelled()
             {
                 continue;
             }
-            for item in read(vec![top.clone()]).await.unwrap_or_default() {
+            for (item, can) in read(vec![top.clone()]).await.unwrap_or_default() {
                 let item = item.trim_end_matches(['\u{2026}', '.']).trim().to_string();
-                if !item.is_empty() && paths.len() < 120 {
-                    paths.push(vec![top.clone(), item]);
+                let list = if can { &mut paths } else { &mut grey };
+                if !item.is_empty() && list.len() < 120 {
+                    list.push(vec![top.clone(), item]);
                 }
             }
         }
@@ -262,6 +285,7 @@ impl Agent {
             // An app that is still starting has no menus yet: they are read again next time.
             at: (paths.len() > 5).then(Instant::now),
             paths: paths.clone(),
+            grey,
         };
         paths
     }
@@ -316,9 +340,38 @@ impl Agent {
             tries += 1;
             Self::nap(Duration::from_millis(500), cancel).await;
             self.menus_changed();
-        }?;
+        };
+        let Some(p) = p else {
+            self.greyed_out(tr, cancel, rep).await;
+            return None;
+        };
         rep.rules.push("menu_command".into());
         Some(vec![ToolCall::new("menu_select", json!({ "path": p }))])
+    }
+
+    /// "Make a new note" where the app offers no new note now: that is said. Any other button would
+    /// make something else ("Add Folder", trial of 26 Dec).
+    pub(super) async fn greyed_out(
+        &self,
+        tr: &Transcript,
+        cancel: &CancelToken,
+        rep: &mut RequestReport,
+    ) {
+        let hit = {
+            let g = self.menus.lock().unwrap_or_else(|e| e.into_inner());
+            new_one(&tr.text, &g.grey).and_then(|p| Some((p.last()?.clone(), g.app.clone())))
+        };
+        let Some((title, app)) = hit else { return };
+        let els = self.fresh_screen(cancel, rep).await;
+        let said = if els.iter().any(|e| is_the_new_one(&title, e)) {
+            format!("An empty \"{title}\" is open already.")
+        } else {
+            format!("\"{title}\" is greyed out in {app} now.")
+        };
+        rep.rules.push(GREYED.into());
+        rep.route = Route::Reply;
+        rep.message.clone_from(&said);
+        rep.reply = Some(said);
     }
 
     /// A thing described for the pointing model that is a command of the app's menus.
@@ -440,6 +493,18 @@ mod tests {
             "New Folder"
         );
         assert!(new_one("make a new document", &files).is_none());
+    }
+
+    #[test]
+    fn a_new_note_that_is_open_already_is_known_by_its_line() {
+        let els = nf_screen::parse_tree(concat!(
+            "e16 Row \"New Note | No additional text | Wednesday\" @219,553,183,56 [selected]\n",
+            "e24 Row \"New Note | No additional text | Tuesday\" @219,609,183,56\n",
+            "e32 Row \"milk and bread | No additional text\" @219,665,183,56 [selected]\n",
+            "e40 Button \"New Note\" @436,451,45,52 [selected]\n",
+        ));
+        let is: Vec<bool> = els.iter().map(|e| is_the_new_one("New Note", e)).collect();
+        assert_eq!(is, [true, false, false, false]);
     }
 
     #[test]

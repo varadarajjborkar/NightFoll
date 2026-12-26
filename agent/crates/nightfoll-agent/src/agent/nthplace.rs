@@ -536,6 +536,7 @@ impl Agent {
         let first = things(ask, els);
         let mut seen: Vec<String> = first.iter().map(|e| e.label.clone()).collect();
         let mut same_list = false;
+        let mut still = false;
         for _ in 0..5 {
             let out = self
                 .mcp
@@ -545,8 +546,15 @@ impl Agent {
                     Self::call_opts(cancel, 2500),
                 )
                 .await;
-            if cancel.is_cancelled() || !out.is_ok_and(|o| o.ok) {
+            if cancel.is_cancelled() {
                 return None;
+            }
+            if !out.is_ok_and(|o| o.ok) {
+                if std::mem::replace(&mut still, true) {
+                    return None;
+                }
+                Self::nap(Duration::from_millis(900), cancel).await;
+                continue;
             }
             self.px.bump();
             Self::nap(Duration::from_millis(450), cancel).await;
@@ -579,8 +587,13 @@ impl Agent {
                     return Some(r);
                 }
             }
+            // A page that is still loading does not scroll yet: it gets one more try.
             if !grew {
-                return None;
+                if std::mem::replace(&mut still, true) {
+                    return None;
+                }
+                Self::nap(Duration::from_millis(900), cancel).await;
+                self.px.bump();
             }
         }
         None

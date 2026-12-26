@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import MCP
 
 /// Which way coordinate input reaches an app (`[cursor] input_route`, env `NIGHTFOLL_INPUT_ROUTE`).
 public enum InputRoutePref: String, Sendable, CaseIterable {
@@ -25,9 +26,9 @@ public struct CursorConfig: Equatable, Sendable {
     /// Draw the NightFoll cursor and keep the user's pointer where it is. Off restores the old behaviour.
     public var enabled = true
     /// Time the cursor takes to glide to a target, at a long distance. 0 means no glide.
-    public var glideMs = 160
+    public var glideMs = 420
     /// The cursor fades out after this long without an action.
-    public var idleFadeMs = 2000
+    public var idleFadeMs = 4000
     public var route = InputRoutePref.auto
     /// Send events to Chromium and Electron apps by the SkyLight per-process post (needs a live trial).
     /// Off: those apps use the HID route with the pointer restored afterwards.
@@ -53,7 +54,7 @@ public struct CursorConfig: Equatable, Sendable {
     public static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) -> CursorConfig {
         var c = CursorConfig()
         if let b = flag(env["NIGHTFOLL_AGENT_CURSOR"]) { c.enabled = b }
-        if let n = env["NIGHTFOLL_CURSOR_MS"].flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }) { c.glideMs = max(0, min(400, n)) }
+        if let n = env["NIGHTFOLL_CURSOR_MS"].flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }) { c.glideMs = max(0, min(800, n)) }
         if let n = env["NIGHTFOLL_CURSOR_IDLE_MS"].flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }) { c.idleFadeMs = max(300, min(30_000, n)) }
         if let r = InputRoutePref(text: env["NIGHTFOLL_INPUT_ROUTE"]) { c.route = r }
         if let b = flag(env["NIGHTFOLL_CURSOR_CHROMIUM_PID"]) { c.chromiumPid = b }
@@ -82,6 +83,10 @@ protocol CursorRenderer: AnyObject {
     func press(at p: CGPoint)
     /// The button went up at `p`.
     func release(at p: CGPoint)
+    /// Sets off to `p` without waiting for the arrival, and pulses there.
+    func lead(to p: CGPoint, durationMs: Int)
+    /// A scroll at `p`: a short sweep the way the page goes and back.
+    func sweep(at p: CGPoint, dx: Int, dy: Int)
     /// A non-click action at `p` (scroll, accessibility action): a short pulse.
     func pulse(at p: CGPoint)
     /// Starts the idle fade-out timer again with `idleMs`.
@@ -99,6 +104,8 @@ protocol CursorRenderer: AnyObject {
 final class NullCursorRenderer: CursorRenderer {
     private(set) var position: CGPoint?
     func glide(to p: CGPoint, durationMs: Int) { position = p }
+    func lead(to p: CGPoint, durationMs: Int) { position = p }
+    func sweep(at p: CGPoint, dx: Int, dy: Int) { position = p }
     func follow(to p: CGPoint) { position = p }
     func press(at p: CGPoint) { position = p }
     func release(at p: CGPoint) { position = p }
@@ -111,12 +118,26 @@ final class NullCursorRenderer: CursorRenderer {
 
 /// Timing of the cursor's motion, pure so it is unit tested.
 enum CursorMotion {
+    /// Longest glide, however far it goes.
+    static let longest = 700
+
     /// Glide time for a hop of `distance` points: nothing for a hop under 6 points, then `glideMs` scaled
-    /// from about half (short hops) to full (800 points and more), never above 250 ms in total.
+    /// from less than half (short hops) to full (900 points and more). Long enough for the eye to follow: at
+    /// a sixth of a second it looked like a jump, as if the cursor had nothing to do with what was done.
     static func glideMs(distance: Double, configured: Int) -> Int {
         guard configured > 0, distance >= 6 else { return 0 }
-        let scale = min(1.0, 0.45 + distance / 800.0 * 0.55)
-        return min(250, max(40, Int((Double(configured) * scale).rounded())))
+        let scale = min(1.0, 0.4 + distance / 900.0 * 0.6)
+        return min(longest, max(60, Int((Double(configured) * scale).rounded())))
+    }
+
+    /// The bend of the way from `a` to `b`: a hand moves in a slight arc, not along a ruler. Nil for a short hop.
+    static func bend(_ a: CGPoint, _ b: CGPoint) -> CGPoint? {
+        let dx = b.x - a.x, dy = b.y - a.y, d = hypot(dx, dy)
+        guard d > 60 else { return nil }
+        let off = min(70, d * 0.12)
+        // Always to the upper side, so a way there and back is no circle.
+        let side: CGFloat = dx >= 0 ? 1 : -1
+        return CGPoint(x: (a.x + b.x) / 2 + dy / d * off * side, y: (a.y + b.y) / 2 - dx / d * off * side)
     }
 
     /// Ease-out curve (cubic) from 0 to 1.
@@ -153,6 +174,30 @@ public final class AgentCursor: @unchecked Sendable {
         let ms = CursorMotion.glideMs(distance: hypot(Double(p.x - from.x), Double(p.y - from.y)), configured: c.glideMs)
         r.glide(to: p, durationMs: ms)
         r.touch(idleMs: c.idleFadeMs)
+    }
+
+    /// Goes to where an action without a pointer takes place, and lets the action run when it is half way: what is
+    /// done and the cursor meet there. The whole way would make every tab and key wait for it.
+    func lead(to p: CGPoint) {
+        let c = config
+        guard c.enabled else { return }
+        let r = renderer
+        let from = r.position ?? Mouse.location()
+        let ms = CursorMotion.glideMs(distance: hypot(Double(p.x - from.x), Double(p.y - from.y)), configured: c.glideMs)
+        r.lead(to: p, durationMs: ms)
+        r.touch(idleMs: c.idleFadeMs)
+        if ms > 0 { usleep(UInt32(ms / 2) * 1000) }
+    }
+
+    /// Before a tool runs: the cursor sets off to where it acts. Only with the overlay on the screen.
+    func before(_ tool: String, _ arguments: [String: Value]) {
+        guard config.enabled, renderer is CursorOverlay, !CursorGuide.movesByItself(tool) else { return }
+        if let p = CursorGuide.place(tool, arguments) {
+            lead(to: p)
+        } else if tool == "ui_key", let p = renderer.position {
+            renderer.pulse(at: p)
+            renderer.touch(idleMs: config.idleFadeMs)
+        }
     }
 
     /// Shows an action that posts no pointer event at all (an accessibility action): glide, then a pulse.
@@ -212,7 +257,7 @@ final class CursorSink: EventSink {
         case let .mouseMove(p, _), let .mouseDrag(_, p, _): renderer.follow(to: p)
         case let .mouseDown(_, p, _, _): renderer.press(at: p)
         case let .mouseUp(_, p, _, _): renderer.release(at: p); renderer.touch(idleMs: idleMs)
-        case .scroll: if let p = renderer.position { renderer.pulse(at: p) }
+        case let .scroll(dy, dx): if let p = renderer.position { renderer.sweep(at: p, dx: Int(-dx), dy: Int(-dy)) }
         case .key: break
         }
         base.post(event)
