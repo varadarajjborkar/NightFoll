@@ -303,7 +303,7 @@ extension ToolRegistry {
                 guard let el = ElementStore.shared.get(ref) else {
                     throw ToolFailure(.notFound, "unknown element ref '\(ref)'; call ui_tree again, refs expire on each ui_tree")
                 }
-                var frame = AX.frame(el)
+                var frame = AX.shownFrame(el)
                 // A row half out of its list: pressed or selected through accessibility, which
                 // needs no place on the screen, or else scrolled into view.
                 if let f = frame, f.width > 0, let w = CoverCheck.window(of: el), CoverCheck.isCutOff(f, by: w) {

@@ -86,8 +86,8 @@ pub use namematch::{
     Ranked as NameRanked, Resolution as NameResolution,
 };
 pub use page::{
-    content_elements, content_kind, first_headline, headline_links, is_address_field,
-    names_the_bars, page_elements, page_first, page_search_box,
+    content_elements, content_kind, first_headline, headline_links, headlines_in_view,
+    is_address_field, names_the_bars, page_elements, page_first, page_search_box,
 };
 pub use panes::{named_pane, panes_of, pick_pane, side_point, Place as PanePlace};
 pub use phone_nav::{bottom_bar, bottom_tab, parse_bottom_item, pick_bottom, BottomItem, NavPick};

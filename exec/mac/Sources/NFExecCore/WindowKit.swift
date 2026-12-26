@@ -107,6 +107,21 @@ enum AX {
         return CGRect(origin: p, size: s).sane
     }
 
+    /// Where an element is seen. Some apps count the height of what they draw from below and hand that out as it is
+    /// (the squares of Chess), so the frame lies upside down in the view around it. macOS knows better when it is
+    /// asked what is at a point: the frame is turned over only when the element answers there and not in its frame.
+    static func shownFrame(_ el: AXUIElement) -> CGRect? {
+        guard let f = frame(el), f.width > 0, f.height > 0 else { return frame(el) }
+        guard let p = attr(el, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID(), let around = frame(p as! AXUIElement) else { return f }
+        return UpsideDown.right(f, in: around) { q in
+            var hit: AXUIElement?
+            let all = AXUIElementCreateSystemWide()
+            AXUIElementSetMessagingTimeout(all, 0.12)
+            guard AXUIElementCopyElementAtPosition(all, Float(q.x), Float(q.y), &hit) == .success, let hit else { return false }
+            return CFEqual(hit, el)
+        }
+    }
+
     @discardableResult
     static func setPoint(_ el: AXUIElement, _ p: CGPoint) -> Bool {
         var p = p
@@ -146,5 +161,16 @@ extension CGRect {
     /// Settings, Appearance), and turning one into an Int kills the whole executor.
     var sane: CGRect? {
         [origin.x, origin.y, size.width, size.height].allSatisfy { $0.isFinite && abs($0) < 1_000_000 } ? self : nil
+    }
+}
+
+/// A frame that is given upside down in the view around it.
+enum UpsideDown {
+    /// `f`, or `f` turned over in `around` when only there `answers` says yes.
+    static func right(_ f: CGRect, in around: CGRect, answers: (CGPoint) -> Bool) -> CGRect {
+        let over = CGRect(x: f.minX, y: around.minY + around.maxY - f.maxY, width: f.width, height: f.height)
+        guard abs(over.midY - f.midY) > 4, around.contains(CGPoint(x: over.midX, y: over.midY)) else { return f }
+        if answers(CGPoint(x: f.midX, y: f.midY)) { return f }
+        return answers(CGPoint(x: over.midX, y: over.midY)) ? over : f
     }
 }

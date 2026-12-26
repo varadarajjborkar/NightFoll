@@ -26,7 +26,7 @@ enum CursorGuide {
         case "settings_open": return dock("System Settings")
         case "audio_set_volume", "audio_change_volume", "audio_mute", "display_set_brightness", "display_change_brightness",
              "display_set_dark_mode", "display_set_night_light", "system_toggle", "control_center":
-            return cornerOfTheMenuBar()
+            return statusIcon(tool.hasPrefix("audio") ? ["com.apple.menuextra.sound", "com.apple.menuextra.volume"] : []) ?? cornerOfTheMenuBar()
         default: return nil
         }
     }
@@ -117,7 +117,22 @@ enum CursorGuide {
         return nil
     }
 
-    /// Sound, light and the like live at the right end of the menu bar.
+    /// The icon in the menu bar with one of these identifiers, or else the one of Control Center.
+    private static func statusIcon(_ wanted: [String]) -> CGPoint? {
+        guard let cc = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first else { return nil }
+        let app = AXUIElementCreateApplication(cc.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, patience)
+        for bar in ["AXExtrasMenuBar", kAXMenuBarAttribute as String] {
+            guard let b = AX.attr(app, bar), CFGetTypeID(b) == AXUIElementGetTypeID() else { continue }
+            let icons = AX.children(b as! AXUIElement).map { (AX.string($0, "AXIdentifier")?.lowercased() ?? "", $0) }
+            for id in wanted + ["com.apple.menuextra.controlcenter"] {
+                if let hit = icons.first(where: { $0.0 == id }), let p = middle(hit.1) { return p }
+            }
+        }
+        return nil
+    }
+
+    /// Where sound, light and the like live when their icon can not be read: the right end of the menu bar.
     private static func cornerOfTheMenuBar() -> CGPoint? {
         Displays.bounds().first.map { CGPoint(x: $0.maxX - 150, y: $0.minY + 14) }
     }

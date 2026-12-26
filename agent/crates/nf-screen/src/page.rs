@@ -233,7 +233,7 @@ pub fn headline_links(els: &[Element]) -> Vec<Element> {
 }
 
 /// The same, also when only one of them is in view.
-pub(crate) fn headlines_in_view(els: &[Element]) -> Vec<Element> {
+pub fn headlines_in_view(els: &[Element]) -> Vec<Element> {
     let holds = |a: (i64, i64, i64, i64), b: (i64, i64, i64, i64)| {
         a.0 <= b.0 + 2 && a.1 <= b.1 + 2 && a.0 + a.2 + 2 >= b.0 + b.2 && a.1 + a.3 + 2 >= b.1 + b.3
     };

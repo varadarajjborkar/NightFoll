@@ -359,11 +359,12 @@ extension ToolRegistry {
             let b = try BrowserKit.pick(args.string("browser"), requireRunning: false)
             let url = try args.string("url").map { try BrowserKit.normalizeURL($0) }
             if args.dry { return args.wouldDo("open a new tab in \(b.name)\(url.map { " at \($0.absoluteString)" } ?? "")", ["browser": .string(b.name), "keys": .string(BrowserKeys.newTab)]) }
+            // Firefox can not be scripted. A blank tab there is one key; opening a blank page first made two.
+            if b.family == .firefox, url == nil, BrowserKit.isRunning(b) { return try await BrowserKit.keyboard(b).newTab(url: nil) }
             if !BrowserKit.isRunning(b) || b.family == .firefox {
                 guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b.bundleID) else { throw ToolFailure(.notFound, "\(b.name) is not installed") }
                 let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
                 _ = try? await NSWorkspace.shared.open([url ?? URL(string: "about:blank")!], withApplicationAt: appURL, configuration: cfg)
-                if b.family == .firefox, url == nil, BrowserKit.isRunning(b) { return try await BrowserKit.keyboard(b).newTab(url: nil) }
                 return ToolOutput("Opened a new tab in \(b.name).", ["browser": .string(b.name), "url": .string(url?.absoluteString ?? "")])
             }
             if BrowserKit.canScript(b) {

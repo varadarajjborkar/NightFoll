@@ -295,9 +295,22 @@ impl Agent {
                     return self.sal_click(rep, &els, &r, "card of the page");
                 }
             }
+            // The titles met on the way down. One that scrolled out at the top still counts.
+            let mut met: Vec<String> = Vec::new();
             if (results && engine || videos) && u.ordinal.is_some() && heads.is_empty() {
+                let top = nf_screen::in_reading_order(nf_screen::headlines_in_view(&els));
+                if u.ordinal.as_ref().and_then(|o| o.n) == Some(1) && !top.is_empty() {
+                    let r = top[0].r#ref.clone();
+                    return self.sal_click(rep, &els, &r, "the only one in view");
+                }
+                nf_screen::count_on(&mut met, &top);
                 heads = self
-                    .scroll_to_headlines(cancel, rep)
+                    .scroll_to_headlines(
+                        u.ordinal.as_ref().and_then(|o| o.n),
+                        &mut met,
+                        cancel,
+                        rep,
+                    )
                     .await
                     .unwrap_or_default();
                 // A page of products only: its cards are the results.
@@ -338,10 +351,28 @@ impl Agent {
                 els = nf_screen::in_reading_order(heads);
                 counted = true;
                 // "The third video" with two titles in view: it is on the next row.
+                if met.is_empty() {
+                    met = els.iter().map(|e| e.label.clone()).collect();
+                }
                 let n = u.ordinal.as_ref().filter(|o| !o.last && o.row.is_none());
-                if let Some(n) = n.and_then(|o| o.n).filter(|n| *n > els.len() && *n <= 30) {
-                    if let Some((now, r)) = self.scroll_to_nth(n, &els, cancel, rep).await {
-                        return self.sal_click(rep, &now, &r, "counted from the top of the page");
+                if let Some(n) = n.and_then(|o| o.n).filter(|n| (1..=30).contains(n)) {
+                    // Some of them are above what is in view now: the place on this screen is another one.
+                    let above = met.len() > els.len();
+                    let here = met
+                        .get(n - 1)
+                        .and_then(|m| els.iter().find(|e| e.label == *m));
+                    if let Some(r) = here.filter(|_| above).map(|e| e.r#ref.clone()) {
+                        return self.sal_click(rep, &els, &r, "counted from the top of the page");
+                    }
+                    if n > met.len() {
+                        if let Some((now, r)) = self.scroll_to_nth(n, met, cancel, rep).await {
+                            return self.sal_click(
+                                rep,
+                                &now,
+                                &r,
+                                "counted from the top of the page",
+                            );
+                        }
                     }
                 }
             }
@@ -581,16 +612,15 @@ impl Agent {
                 .any(|n| n.eq_ignore_ascii_case(name.trim()))
     }
 
-    /// The `n`-th title of a page, counted on from those in view (`heads`) while it is scrolled
+    /// The `n`-th title of a page, counted on from those already met (`seen`) while it is scrolled
     /// down. `None` at the end of the page, or when the scrolling brings nothing new.
     async fn scroll_to_nth(
         &self,
         n: usize,
-        heads: &[nf_screen::Element],
+        mut seen: Vec<String>,
         cancel: &CancelToken,
         rep: &mut RequestReport,
     ) -> Option<(Vec<nf_screen::Element>, String)> {
-        let mut seen: Vec<String> = heads.iter().map(|e| e.label.clone()).collect();
         let mut nothing_new = 0;
         for _ in 0..12 {
             let out = self
@@ -631,9 +661,12 @@ impl Agent {
     }
 
     /// The first screen of a results page may hold no result: a summary, a map or shop tiles
-    /// stand above them. It is scrolled down until headlines show, some screens at most.
+    /// stand above them. It is scrolled down until headlines show, some screens at most. Those that
+    /// pass one at a time are kept in `met`, and the one that is wanted ends the way.
     async fn scroll_to_headlines(
         &self,
+        want: Option<usize>,
+        met: &mut Vec<String>,
         cancel: &CancelToken,
         rep: &mut RequestReport,
     ) -> Option<Vec<nf_screen::Element>> {
@@ -656,6 +689,13 @@ impl Agent {
             let els = self.px_elements_req(cancel, rep, None).await?;
             let page = nf_screen::content_elements(&els);
             let heads = nf_screen::headline_links(&page);
+            let alone = nf_screen::in_reading_order(nf_screen::headlines_in_view(&page));
+            nf_screen::count_on(met, &alone);
+            let there = want.and_then(|n| met.get(n.checked_sub(1)?));
+            if heads.is_empty() && there.is_some_and(|t| alone.iter().any(|e| e.label == *t)) {
+                rep.rules.push("scrolled_to_results".into());
+                return Some(alone);
+            }
             if !heads.is_empty() {
                 rep.rules.push("scrolled_to_results".into());
                 return Some(heads);

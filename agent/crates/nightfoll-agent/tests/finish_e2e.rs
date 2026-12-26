@@ -517,6 +517,65 @@ fn wall(top: usize) -> String {
     t
 }
 
+/// What "said" presses on a page of videos of which each scroll shows the next of `screens`, and how often the model was asked.
+async fn pressed(said: &str, screens: Vec<String>) -> (Option<String>, usize, String) {
+    let state = MockState {
+        running: vec!["Google Chrome".into()],
+        windows: vec![MockWindow {
+            app: "Google Chrome".into(),
+            title: "Clips".into(),
+            focused: true,
+            ..MockWindow::default()
+        }],
+        installed: Some(vec!["Google Chrome".into()]),
+        ui_tree: Some(screens[0].clone()),
+        ..MockState::default()
+    };
+    let mock = MockExecutor::from_state(state);
+    let at = std::sync::Mutex::new(0);
+    mock.set_hook(Arc::new(move |name, _, state| {
+        if name == "ui_scroll" {
+            let mut t = at.lock().unwrap();
+            *t = (*t + 1).min(screens.len() - 1);
+            state.ui_tree = Some(screens[*t].clone());
+        }
+    }));
+    let llm = MockOpenAi::start().await;
+    for _ in 0..4 {
+        llm.push(MockReply::Text(look("", "none", 0, "").to_string()));
+    }
+    let mut cfg = Config::default();
+    cfg.planner.host.base_url = llm.base_url();
+    cfg.telemetry.enabled = false;
+    cfg.perception.settle_ms = 10;
+    cfg.perception.start_wait_ms = 10;
+    cfg.perception.settle_cap_ms = 50;
+    let mut a = Agent::new(
+        cfg,
+        AgentOptions {
+            platform: test_platform(),
+            executor: ExecutorChoice::Mock(mock.clone()),
+            confirmer: Arc::new(FixedConfirmer(Answer::No)),
+            installed_override: mock.state().installed,
+            previous_installed: None,
+        },
+    )
+    .await
+    .unwrap();
+    a.set_finish_requests(true);
+    let r = a.handle(Transcript::from_text(said)).await;
+    let on = r
+        .calls
+        .iter()
+        .find(|c| c.tool == "ui_click")
+        .and_then(|c| c.on.clone());
+    (
+        on,
+        llm.requests().len(),
+        format!("{:?} {}", r.rules, r.message),
+    )
+}
+
 #[tokio::test]
 async fn a_video_past_the_edge_is_counted_on() {
     for (said, want) in [
@@ -533,65 +592,53 @@ async fn a_video_past_the_edge_is_counted_on() {
         // The wall ends with the eighth.
         ("open the twelfth video", None),
     ] {
-        let state = MockState {
-            running: vec!["Google Chrome".into()],
-            windows: vec![MockWindow {
-                app: "Google Chrome".into(),
-                title: "Clips".into(),
-                focused: true,
-                ..MockWindow::default()
-            }],
-            installed: Some(vec!["Google Chrome".into()]),
-            ui_tree: Some(wall(1)),
-            ..MockState::default()
-        };
-        let mock = MockExecutor::from_state(state);
-        let top = std::sync::Mutex::new(1);
-        mock.set_hook(Arc::new(move |name, _, state| {
-            if name == "ui_scroll" {
-                let mut t = top.lock().unwrap();
-                *t = (*t + 2).min(7);
-                state.ui_tree = Some(wall(*t));
-            }
-        }));
-        let llm = MockOpenAi::start().await;
-        for _ in 0..4 {
-            llm.push(MockReply::Text(look("", "none", 0, "").to_string()));
-        }
-        let mut cfg = Config::default();
-        cfg.planner.host.base_url = llm.base_url();
-        cfg.telemetry.enabled = false;
-        cfg.perception.settle_ms = 10;
-        cfg.perception.start_wait_ms = 10;
-        cfg.perception.settle_cap_ms = 50;
-        let mut a = Agent::new(
-            cfg,
-            AgentOptions {
-                platform: test_platform(),
-                executor: ExecutorChoice::Mock(mock.clone()),
-                confirmer: Arc::new(FixedConfirmer(Answer::No)),
-                installed_override: mock.state().installed,
-                previous_installed: None,
-            },
-        )
-        .await
-        .unwrap();
-        a.set_finish_requests(true);
-        let r = a.handle(Transcript::from_text(said)).await;
-        let on = r
-            .calls
-            .iter()
-            .find(|c| c.tool == "ui_click")
-            .and_then(|c| c.on.clone());
-        assert_eq!(on.as_deref(), want, "{said}: {:?} {}", r.rules, r.message);
+        let (on, asked, why) = pressed(said, [1, 3, 5, 7].map(wall).to_vec()).await;
+        assert_eq!(on.as_deref(), want, "{said}: {why}");
         // One press was all of it: no model is asked, before it or after.
-        let asked = llm.requests().len();
-        assert!(
-            want.is_none() || asked == 0,
-            "{said}: {asked} {:?}",
-            r.rules
-        );
+        assert!(want.is_none() || asked == 0, "{said}: {asked} {why}");
     }
+}
+
+/// One result at the top, a shelf of small ones below it, then the next large one. Only the first title is in
+/// view, and it is out of view when the shelf comes up. It is the first all the same.
+#[tokio::test]
+async fn the_one_above_a_shelf_counts_too() {
+    let page = |titles: &[(&str, i32, i32)]| {
+        let mut t = String::from(
+            "e1 Window \"storm - Google Search\" @0,0,1400,800\n e2 WebArea \"storm - Google Search\" @0,100,1400,700",
+        );
+        for (k, (title, x, y)) in titles.iter().enumerate() {
+            let n = 10 * (k + 1);
+            t += &format!(
+                "\n  e{n} Heading \"{title}\" @{x},{y},220,24\n   e{} Link \"{title}\" @{x},{y},220,24",
+                n + 1
+            );
+        }
+        t
+    };
+    let screens = vec![
+        page(&[("Living on a lighthouse", 700, 230)]),
+        page(&[
+            ("Giant waves", 100, 380),
+            ("Most dangerous", 340, 380),
+            ("At the top", 580, 380),
+            ("Stormy seas", 820, 380),
+            ("Top five waves", 700, 560),
+        ]),
+    ];
+    for (said, want) in [
+        ("open the first link", "Living on a lighthouse"),
+        ("open the second link", "Giant waves"),
+        ("Uh, open the third link.", "Most dangerous"),
+        ("open the sixth link", "Top five waves"),
+    ] {
+        let (on, _, why) = pressed(said, screens.clone()).await;
+        assert_eq!(on.as_deref(), Some(want), "{said}: {why}");
+    }
+    // One title to a screen: the second is reached before there are two in view.
+    let one = ["Alone at sea", "The long night", "Morning"].map(|t| page(&[(t, 700, 300)]));
+    let (on, _, why) = pressed("open the second link", one.to_vec()).await;
+    assert_eq!(on.as_deref(), Some("The long night"), "{why}");
 }
 
 /// The page was busy and did not take the first scrolls: it is tried twice more, then it is said.
