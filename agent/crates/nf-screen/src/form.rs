@@ -47,6 +47,8 @@ pub enum Kind {
     One(Vec<Opt>),
     /// Any of several, all in view.
     Many(Vec<Opt>),
+    /// One box to tick, or not.
+    Tick(Opt),
     /// A date in parts: the refs of year, month and day, and what they hold.
     Date {
         /// The year.
@@ -317,6 +319,26 @@ fn takes_text(e: &Element) -> bool {
     matches!(e.role.as_str(), "TextField" | "TextArea" | "ComboBox")
 }
 
+/// A box that agrees to something or signs up for something: that is for the person to tick.
+fn binds(label: &str) -> bool {
+    low_words(label).iter().any(|w| {
+        [
+            "agree",
+            "accept",
+            "terms",
+            "consent",
+            "privacy",
+            "newsletter",
+            "subscrib",
+            "confirm",
+            "marketing",
+            "authori",
+        ]
+        .iter()
+        .any(|b| w.starts_with(b))
+    })
+}
+
 /// The fields of the form on this page, from top to bottom.
 pub fn fields(els: &[Element]) -> Vec<Field> {
     let mut out = Vec::new();
@@ -384,16 +406,30 @@ pub fn fields(els: &[Element]) -> Vec<Field> {
                 }
             }
             "CheckBox" | "RadioButton" if !inside(els, i, "TabGroup") => {
-                let Some(g) = group_of(els, i) else {
-                    continue;
-                };
-                let of: Vec<usize> = (g + 1..end_of(els, g))
-                    .filter(|&j| els[j].role == e.role)
-                    .collect();
-                // A box to tick among other fields belongs to none of them.
-                if (g + 1..of[of.len() - 1]).any(|j| takes_text(&els[j])) {
+                // A box to tick that stands alone, or among other fields, is a field of its own.
+                let of: Vec<usize> = group_of(els, i)
+                    .map(|g| {
+                        (g + 1..end_of(els, g))
+                            .filter(|&j| els[j].role == e.role)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let alone = group_of(els, i).is_none_or(|g| els[g].role != "Group")
+                    || (of[0]..of[of.len() - 1]).any(|j| takes_text(&els[j]));
+                if alone {
+                    if e.role == "CheckBox" && !e.label.trim().is_empty() && !binds(&e.label) {
+                        out.push(Field {
+                            name: e.label.trim().to_string(),
+                            kind: Kind::Tick(Opt {
+                                label: e.label.trim().to_string(),
+                                r#ref: e.r#ref.clone(),
+                                on: e.checked || e.value == "1",
+                            }),
+                        });
+                    }
                     continue;
                 }
+                let g = group_of(els, i).unwrap_or(0);
                 let opts = of
                     .iter()
                     .map(|&j| {
@@ -456,8 +492,31 @@ pub fn wants_form_filled(said: &str) -> bool {
         w.windows(2)
             .any(|p| p[0] == a && l.contains(&p[1].as_str()))
     };
+    let form = has(&["form", "application", "fields"]);
     let fills = has(&["fill", "filling"])
-        || at("complete", &["the", "this", "that"]) && has(&["form", "application"]);
+        || form && at("complete", &["the", "this", "that"])
+        || form
+            && has(&["put", "enter", "copy", "transfer", "type", "write"])
+            && has(&["into", "in"]);
+    let elsewhere = has(&[
+        "read",
+        "use",
+        "using",
+        "take",
+        "from",
+        "based",
+        "according",
+        "matching",
+        "match",
+        "details",
+        "information",
+        "says",
+        "copy",
+        "transfer",
+    ]) || at(
+        "with",
+        &["the", "what", "their", "his", "her", "this", "that", "my"],
+    ) || at("for", &["that", "this", "them", "him", "her"]);
     let not = w
         .windows(2)
         .any(|p| matches!(p[0].as_str(), "don" | "not" | "never" | "without") && p[1] != "answer")
@@ -465,18 +524,6 @@ pub fn wants_form_filled(said: &str) -> bool {
             matches!(p[0].as_str(), "don" | "do") && p[2].starts_with("fill")
                 || p[1] == "not" && p[2].starts_with("fill")
         });
-    let elsewhere = has(&[
-        "read",
-        "using",
-        "from",
-        "based",
-        "according",
-        "matching",
-        "match",
-    ]) || at(
-        "with",
-        &["the", "what", "their", "his", "her", "this", "that", "my"],
-    ) || at("for", &["that", "this", "them", "him", "her"]);
     fills && elsewhere && !not
 }
 
@@ -666,11 +713,25 @@ impl Table {
     }
 }
 
+/// "Three of us" says 3: the words of small numbers as digits.
+fn numbered(mut w: Vec<String>) -> Vec<String> {
+    const SMALL: &[&str] = &[
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+        "twelve",
+    ];
+    for x in &mut w {
+        if let Some(i) = SMALL.iter().position(|n| n == x) {
+            *x = (i + 1).to_string();
+        }
+    }
+    w
+}
+
 /// Whether a value stands in what was read: its words one after the other. A value that does not
 /// is made up and is not typed.
 pub fn stands_in(value: &str, source: &str) -> bool {
-    let v = low_words(value);
-    let s = low_words(source);
+    let v = numbered(low_words(value));
+    let s = numbered(low_words(source));
     !v.is_empty() && s.windows(v.len()).any(|p| p == v.as_slice())
 }
 
@@ -816,8 +877,8 @@ mod tests {
     use super::*;
     use crate::parse_tree;
 
-    const CV: &str = r#"e1 WebArea "Job Desk" @0,120,1423,992
- e2 StaticText ="Job Desk" @32,146,92,24
+    const CV: &str = r#"e1 WebArea "Careers" @0,120,1423,992
+ e2 StaticText ="Careers" @32,146,92,24
  e3 TabGroup @151,136,195,45
   e4 RadioButton "CV" ="1" @151,136,60,45 [selected]
   e5 RadioButton "Application" ="0" @218,136,127,45
@@ -831,7 +892,7 @@ mod tests {
  e13 StaticText ="Lead" @341,452,195,20
  e14 StaticText ="January 2019 to January 2022" @850,452,232,20"#;
 
-    const FORM: &str = r#"e1 WebArea "Job Desk" @0,120,1423,1260
+    const FORM: &str = r#"e1 WebArea "Careers" @0,120,1423,1260
  e2 TabGroup @151,136,195,45
   e3 RadioButton "CV" ="0" @151,136,60,45
   e4 RadioButton "Application" ="1" @218,136,127,45 [selected]
@@ -895,7 +956,7 @@ mod tests {
     #[test]
     fn firefox_names_its_dates_and_groups_elsewhere() {
         let f = fields(&parse_tree(
-            r#"e1 WebArea "Job" @0,115,1280,638
+            r#"e1 WebArea "Careers" @0,115,1280,638
  e2 Group "Skills Tick only your own." @262,933,740,111
   e3 Group @262,933,202,46
    e4 StaticText ="Skills" @264,935,42,20
@@ -986,6 +1047,7 @@ mod tests {
     fn a_value_that_was_not_read_is_made_up() {
         let s = "Given by Hana Torres, hana@example.invalid. Available to start: 28 March 2027";
         assert!(stands_in("Hana Torres", s) && stands_in("hana@example.invalid", s));
+        assert!(stands_in("3", "Three of us would come") && !stands_in("4", "Three of us"));
         assert!(!stands_in("FERN-4821", s) && !stands_in("", s) && !stands_in("Han", s));
         assert!(date_stands_in((2027, 3, 28), s));
         assert!(!date_stands_in((2027, 3, 27), s) && !date_stands_in((2027, 4, 28), s));
@@ -1012,6 +1074,15 @@ mod tests {
             "Doctorate",
             "Education\nPhD, 2014"
         ));
+    }
+
+    #[test]
+    fn a_box_that_stands_alone_is_a_yes_or_no() {
+        let f = fields(&parse_tree(
+            "e1 WebArea \"H\" @0,0,900,900\n e2 Group @1,1,90,90\n  e3 StaticText =\"Phone\" @1,1,90,20\n  e4 TextField \"Phone\" @1,30,90,40\n e5 CheckBox \"Breakfast\" =\"0\" @1,80,20,20\n e6 CheckBox \"I agree to the terms\" =\"0\" @1,110,20,20",
+        ));
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert!(matches!(&f[1].kind, Kind::Tick(o) if o.r#ref == "e5" && !o.on));
     }
 
     #[test]
@@ -1048,6 +1119,9 @@ mod tests {
             "Read the CV, then fill in the job application for that person.",
             "Fill in this form with the details from the invoice",
             "Read the customer's messages, then book the cheapest one. Fill in the whole form.",
+            "Use the details of the call to fill out the repair ticket, then click Create ticket.",
+            "Take the details from the card and put them into the contact form",
+            "Copy the address into the form",
         ] {
             assert!(wants_form_filled(s), "{s}");
         }
@@ -1056,6 +1130,8 @@ mod tests {
             "Read the CV",
             "Do not fill in the form from the CV",
             "Open the application form",
+            "Take a screenshot of the form",
+            "Type hello in the form",
         ] {
             assert!(!wants_form_filled(s), "{s}");
         }

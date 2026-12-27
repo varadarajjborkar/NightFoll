@@ -59,6 +59,14 @@ impl Read {
         }
     }
 
+    fn length(&self) -> usize {
+        let rows = self
+            .tables
+            .iter()
+            .map(|t| Self::table_text(t).chars().count());
+        self.text.chars().count() + rows.sum::<usize>()
+    }
+
     fn table_text(t: &Table) -> String {
         std::iter::once(&t.head)
             .chain(&t.rows)
@@ -116,6 +124,16 @@ fn is_none_yet(label: &str) -> bool {
         || ["choose", "select", "please", "pick"]
             .iter()
             .any(|w| l.starts_with(w))
+}
+
+/// Whether the choices of the field are the rows of a table that was read.
+fn in_a_table(read: &Read, f: &Field, offers: &[String]) -> bool {
+    let options: Vec<String> = match &f.kind {
+        Kind::Menu { .. } => offers.to_vec(),
+        Kind::One(o) => o.iter().map(|o| o.label.clone()).collect(),
+        _ => return false,
+    };
+    read.tables.iter().any(|t| t.column_of(&options).is_some())
 }
 
 /// Buttons that reach other people or cost something: only the usual way of a click presses them.
@@ -330,8 +348,8 @@ impl Agent {
             .is_some_and(|o| o.ok)
     }
 
-    /// See the head of this file. `false`: this is no such form, nothing was changed and the
-    /// request goes on its usual way.
+    /// See the head of this file. `false`: no such thing was asked for and the request
+    /// goes on its usual way.
     pub(super) async fn carry_into_form(
         &self,
         tr: &Transcript,
@@ -348,7 +366,8 @@ impl Agent {
         let mut els = Vec::new();
         for _ in 0..12 {
             els = self.carry_read(false, cancel).await;
-            if els.len() > 8 {
+            // A long page comes in pieces, and its form may be the last of them.
+            if form::views(&els).len() > 1 || form::fields(&els).len() > 1 {
                 break;
             }
             Self::nap(Duration::from_millis(250), cancel).await;
@@ -402,7 +421,12 @@ impl Agent {
         }
         g.finish();
         let Some((view, _)) = found else {
-            return false;
+            // The other ways would type what was asked for into whatever box there is.
+            rep.rules.push("form.none".into());
+            rep.route = Route::Reply;
+            rep.message = "I do not see a form to fill in here.".into();
+            rep.reply = Some(rep.message.clone());
+            return true;
         };
         rep.rules.push("form.carry".into());
         rep.route = Route::Skill;
@@ -428,6 +452,8 @@ impl Agent {
                 Self::nap(Duration::from_millis(120), cancel).await;
             }
         }
+        // More than the model can be given at once: its end was not looked at.
+        read.short |= read.length() > MOST_TEXT;
         let g = trace.stage("planner");
         let wanted = self.carry_values(&tr.text, &read, &fields, &offers).await;
         g.finish();
@@ -462,16 +488,30 @@ impl Agent {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let blank: Vec<usize> = (0..fields.len())
-            .filter(|&i| wanted[i].is_empty())
+        // A choice out of a table that could not be made is open, not a thing the page leaves out.
+        let undecided: Vec<usize> = (0..fields.len())
+            .filter(|&i| wanted[i].is_empty() && in_a_table(&read, &fields[i], &offers[i]))
             .collect();
-        let n = fields.len() - blank.len() - open.len();
-        let mut said = format!("Filled in {n} of {} fields.", fields.len());
+        open.extend(&undecided);
+        // A box that stays without its tick is no field left blank.
+        let of: Vec<usize> = (0..fields.len())
+            .filter(|&i| !matches!(fields[i].kind, Kind::Tick(_)) || !wanted[i].is_empty())
+            .collect();
+        let blank: Vec<usize> = of
+            .iter()
+            .copied()
+            .filter(|i| wanted[*i].is_empty() && !undecided.contains(i))
+            .collect();
+        let n = of.len() - blank.len() - open.len();
+        let mut said = format!("Filled in {n} of {} fields.", of.len());
         if !blank.is_empty() {
             said.push_str(&format!(" The page does not say: {}.", names(&blank)));
         }
         if !open.is_empty() {
             said.push_str(&format!(" I could not fill in: {}.", names(&open)));
+        }
+        if read.short {
+            said.push_str(" The page is too long for me, I could not use all of it.");
         }
         if read.orders > 0 {
             rep.rules.push("form.orders_left_out".into());
@@ -480,11 +520,7 @@ impl Agent {
         let now = self.carry_read(false, cancel).await;
         if let Some(b) = form::button_said(&tr.text, &now) {
             let (label, r) = (b.label.trim().to_string(), b.r#ref.clone());
-            if read.short {
-                said.push_str(&format!(
-                    " I could not read the page to its end, so I did not press {label}."
-                ));
-            } else if !open.is_empty() {
+            if read.short || !open.is_empty() {
                 said.push_str(&format!(" So I did not press {label}."));
             } else if reaches_out(&label) {
                 // The usual way of a click, with its questions.
@@ -558,6 +594,7 @@ impl Agent {
                     Takes::One(options)
                 }
                 Kind::Many(_) => Takes::Many(options),
+                Kind::Tick(_) => Takes::One(vec!["Yes".into(), "No".into()]),
                 Kind::Date { .. } => Takes::Date,
                 Kind::Text { .. } => Takes::Text,
             };
@@ -598,8 +635,10 @@ impl Agent {
                             form::iso_date(v).is_some_and(|d| form::date_stands_in(d, &source))
                         })
                         .collect(),
+                    // A box is ticked for a yes; a no leaves it as it is.
                     Takes::One(_) => v
                         .into_iter()
+                        .filter(|v| !matches!(fields[*i].kind, Kind::Tick(_)) || v == "Yes")
                         .filter(|v| form::is_spoken_of(&fields[*i].name, v, &source))
                         .collect(),
                     Takes::Many(_) => v,
@@ -640,7 +679,11 @@ impl Agent {
                 .iter()
                 .filter_map(|(n, v)| Some((at(n)?, v.clone())))
                 .collect();
-            let add: Vec<usize> = r.add.iter().filter_map(at).collect();
+            let mut add: Vec<usize> = r.add.iter().filter_map(at).collect();
+            // "The lowest price" in a table with one column of numbers can only be that one.
+            if let ([], [one]) = (add.as_slice(), amounts.as_slice()) {
+                add.extend(at(one));
+            }
             out[i] = t
                 .choose(&want, &add, r.lowest)
                 .map(|r| r[c].clone())
@@ -662,14 +705,21 @@ impl Agent {
         rep: &mut RequestReport,
         started: Instant,
     ) -> Vec<usize> {
+        // A page that was just opened has no keyboard focus, and what is typed into it is lost: the
+        // first box is clicked, and on the second try each of them.
+        let mut awake = false;
         for (f, w) in fields.iter().zip(wanted) {
             let Some(v) = w.first() else {
                 continue;
             };
             match &f.kind {
                 Kind::Text { r#ref, value } if !same(value, v) => {
-                    if !value.trim().is_empty() {
+                    let full = !value.trim().is_empty();
+                    if full || keys || !awake {
                         self.carry_click(r#ref, cancel, rep, started).await;
+                        awake = true;
+                    }
+                    if full {
                         self.carry_key("cmd+a", cancel, rep, started).await;
                     }
                     self.carry_call(
@@ -685,6 +735,9 @@ impl Agent {
                     if let Some(o) = o.iter().find(|o| o.label == *v && !o.on) {
                         self.carry_click(&o.r#ref, cancel, rep, started).await;
                     }
+                }
+                Kind::Tick(o) if !o.on => {
+                    self.carry_click(&o.r#ref, cancel, rep, started).await;
                 }
                 Kind::Many(o) => {
                     for o in o.iter().filter(|o| w.contains(&o.label) != o.on) {
@@ -768,6 +821,7 @@ impl Agent {
                 !match &f.kind {
                     Kind::Text { value, .. } | Kind::Menu { value, .. } => same(value, &w[0]),
                     Kind::One(o) => o.iter().any(|o| o.on && o.label == w[0]),
+                    Kind::Tick(o) => o.on,
                     Kind::Many(o) => o.iter().all(|o| o.on == w.contains(&o.label)),
                     Kind::Date { year, month, day } => {
                         form::iso_date(&w[0]).is_some_and(|(y, m, d)| {
@@ -808,6 +862,27 @@ mod tests {
         assert_eq!(r.tables[0].rows.len(), 2);
         assert_eq!(r.text, "Jumps");
         assert!(r.whole(None).contains("B2 | Friday"));
+    }
+
+    #[test]
+    fn a_choice_out_of_a_table_is_known() {
+        let row = |r: [&str; 2]| r.map(str::to_string).to_vec();
+        let read = Read {
+            tables: vec![Table {
+                head: row(["Room", "Price"]),
+                rows: vec![row(["R1", "70"]), row(["R2", "90"])],
+            }],
+            ..Read::default()
+        };
+        let menu = Field {
+            name: "Room".into(),
+            kind: Kind::Menu {
+                r#ref: "e1".into(),
+                value: String::new(),
+            },
+        };
+        assert!(in_a_table(&read, &menu, &row(["R2", "R1"])));
+        assert!(!in_a_table(&read, &menu, &row(["Low", "High"])));
     }
 
     #[test]
