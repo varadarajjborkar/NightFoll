@@ -71,9 +71,71 @@ enum PageFind {
     }
 }
 
+/// The page in front (or the window, when it holds no page) read to its end and word for word, with refs
+/// that work like those of `ui_tree`. `menu`: the choices of the menu that is open; the refs of the page
+/// stay good beside them.
+enum PageRead {
+    static func menu(_ root: AXUIElement) -> AXUIElement? {
+        var queue: [(AXUIElement, Int)] = [(root, 0)]
+        var seen = 0
+        while !queue.isEmpty, seen < 900 {
+            let (el, d) = queue.removeFirst()
+            seen += 1
+            let role = AX.string(el, kAXRoleAttribute)
+            if role == "AXMenu" { return el }
+            if role != "AXWebArea" || d < 3, role != "AXMenuBar", d < 9 { for c in AX.children(el) { queue.append((c, d + 1)) } }
+        }
+        return nil
+    }
+
+    /// Brings one of the elements of the last read into view: a menu opens only where it can be seen.
+    static func show(_ ref: String) throws -> ToolOutput {
+        guard let el = ElementStore.shared.get(ref) else { throw ToolFailure(.notFound, "unknown element ref '\(ref)'") }
+        guard AXUIElementPerformAction(el, "AXScrollToVisible" as CFString) == .success else {
+            throw ToolFailure(.failed, "the page did not bring it into view")
+        }
+        return ToolOutput("Brought it into view.", ["ref": .string(ref)])
+    }
+
+    static func read(menu wantsMenu: Bool) throws -> ToolOutput {
+        try AX.requireTrusted("reading the page")
+        guard let front = AppResolver.frontmost(), var win = AX.focusedWindow(of: front.processIdentifier) else {
+            throw ToolFailure(.notFound, "no window is in front")
+        }
+        let pid = front.processIdentifier
+        if !wantsMenu, WebAccess.ensure(front) { usleep(350_000) }
+        let probe = StateBook.shared.probe()
+        let built: (text: String, count: Int, truncated: Bool)
+        var page = false
+        if wantsMenu {
+            guard let m = menu(win) ?? menu(AXUIElementCreateApplication(pid)) else { throw ToolFailure(.notFound, "no menu is open") }
+            built = UITree.build(root: m, maxDepth: 6, maxNodes: 600, whole: true)
+        } else {
+            var area = PageFind.webArea(win)
+            // A browser that was just brought forward shows its own bars first: they are not the page.
+            let id = front.bundleIdentifier ?? ""
+            if area == nil, WebAccess.pageMissing(bundleID: id, tree: "") {
+                WebAccess.enhanced(pid)
+                _ = AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXManualAccessibility" as CFString, kCFBooleanTrue)
+                for _ in 0..<14 where area == nil {
+                    usleep(250_000)
+                    win = AX.focusedWindow(of: pid) ?? win
+                    area = PageFind.webArea(win)
+                }
+                guard area != nil else { throw ToolFailure(.notFound, "the browser has not given its page yet") }
+            }
+            page = area != nil
+            ElementStore.shared.reset()
+            built = UITree.build(root: area ?? win, maxDepth: 60, maxNodes: 2500, whole: true)
+        }
+        StateBook.shared.bindRefs(StateBook.shared.observe(kind: "tree", probe: probe))
+        return ToolOutput("\(built.count) elements.", ["tree": .string(built.text), "nodes": .int(built.count), "truncated": .bool(built.truncated), "page": .bool(page)])
+    }
+}
+
 /// The executor extra `page_find`, outside the spec like `attention_read`.
 public enum PageTools {
-    public static let names: Set<String> = ["page_find", "browsers_here"]
+    public static let names: Set<String> = ["page_find", "page_read", "browsers_here"]
 
     public static var tools: [Tool] {
         let open: Value = .object(["type": .string("object"), "properties": .object([
@@ -81,7 +143,8 @@ public enum PageTools {
             "show": .object(["type": .string("string")]),
         ]), "additionalProperties": .bool(true)])
         let none: Value = .object(["type": .string("object"), "properties": .object([:]), "additionalProperties": .bool(true)])
-        return [Tool(name: "browsers_here", description: "Executor extra: the installed apps that open both web links and HTML files.", inputSchema: none),
+        return [Tool(name: "page_read", description: "Executor extra: the page in front to its end and word for word, or the open menu.", inputSchema: none),
+                Tool(name: "browsers_here", description: "Executor extra: the installed apps that open both web links and HTML files.", inputSchema: none),
                 Tool(name: "page_find", description: "Executor extra: links and buttons anywhere on the page in front whose name holds one of the texts; `show` brings one of them into view.", inputSchema: open)]
     }
 
@@ -93,6 +156,12 @@ public enum PageTools {
             if params.name == "browsers_here" {
                 let names = BrowserKit.webHandlers().map(\.name)
                 out = ToolOutput("\(names.count) browsers.", ["browsers": .strings(names)])
+            } else if params.name == "page_read" {
+                if let ref = a.string("show") {
+                    out = try PageRead.show(ref)
+                } else {
+                    out = try PageRead.read(menu: params.arguments?["menu"]?.boolValue ?? false)
+                }
             } else if let ref = a.string("show") {
                 out = try PageFind.show(ref)
             } else {

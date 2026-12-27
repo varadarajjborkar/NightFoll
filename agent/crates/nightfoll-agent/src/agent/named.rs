@@ -140,6 +140,41 @@ fn said_after_click(request: &str) -> Option<String> {
     (1..=8).contains(&rest.len()).then(|| rest.join(" "))
 }
 
+/// Whether the thing to click is named for a later step: "open the form, fill it in and press Save
+/// draft". Before the click word stands an act of its own, so the first click is not that one.
+fn named_for_later(request: &str) -> bool {
+    /// Acts that come before a click. Finding and going somewhere is part of the click itself.
+    const ACTS: &[&str] = &[
+        "read", "fill", "write", "type", "enter", "book", "complete", "choose", "select", "open",
+        "add", "set", "search", "copy", "paste", "put", "check", "click", "tap", "press",
+    ];
+    let w: Vec<String> = request
+        .split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .collect();
+    // The click word the name stands behind.
+    let Some(name) = names(request).first().cloned() else {
+        return false;
+    };
+    let Some(at) = w.iter().position(|x| *x == name) else {
+        return false;
+    };
+    let Some(verb) = w[..at].iter().rposition(|x| CLICKS.contains(&x.as_str())) else {
+        return false;
+    };
+    let steps = w[..verb].iter().any(|x| ACTS.contains(&x.as_str()));
+    let joined = w[..verb].iter().any(|x| {
+        matches!(
+            x.as_str(),
+            "then" | "and" | "when" | "after" | "once" | "finally"
+        )
+    });
+    steps && joined
+}
+
 impl Agent {
     /// Whether the words said after the click word stand as one line in the picture of the
     /// window; if so the click goes to the middle of that line.
@@ -344,6 +379,7 @@ impl Agent {
         if self.platform == Platform::Android
             || !self.cfg.perception.enabled
             || names(request).is_empty()
+            || named_for_later(request)
             || calls.iter().filter(|c| c.name == "ui_click").count() != 1
         {
             return true;
@@ -413,6 +449,16 @@ mod tests {
 
     fn judged(said: &str, call: ToolCall) -> Named {
         judge(said, &call, &parse_tree(CHATS), |n| n == "whatsapp")
+    }
+
+    #[test]
+    fn a_name_of_a_later_step_does_not_judge_the_first_click() {
+        assert!(named_for_later(
+            "Read the CV, then fill in the form. When it is complete, press Save draft."
+        ));
+        assert!(named_for_later("Open the settings and click on Advanced"));
+        assert!(!named_for_later("Click on Lighthouse of Alexandria"));
+        assert!(!named_for_later("Okay so go down and click on Tanmay"));
     }
 
     #[test]

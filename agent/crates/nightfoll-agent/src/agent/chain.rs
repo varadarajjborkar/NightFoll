@@ -401,6 +401,17 @@ impl Agent {
         // not change when clicked, so no step waits for a change.
         let steps = match self.chain_of(&tr) {
             Some(s) if self.is_about_one_form(&tr.text, &s).await => None,
+            // "Read the letter, fill in the form for that patient and press Save": what is read is
+            // needed by the step after it. Something to open first is a step of its own.
+            Some(s)
+                if nf_screen::form::wants_form_filled(&tr.text)
+                    && !s.first().is_some_and(|f| {
+                        let f = f.trim_start().to_lowercase();
+                        f.starts_with("open ") || f.starts_with("go to ")
+                    }) =>
+            {
+                None
+            }
             s => s,
         };
         let rep = match steps {

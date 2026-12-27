@@ -22,6 +22,8 @@
 mod client;
 mod context;
 mod error;
+/// What the fields of a form should hold, asked of the model.
+pub mod fill;
 mod inline;
 mod letters;
 mod planner;

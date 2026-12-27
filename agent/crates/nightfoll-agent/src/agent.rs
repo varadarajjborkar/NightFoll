@@ -5,6 +5,7 @@ mod asked;
 mod attention;
 mod board;
 mod caption;
+mod carry;
 mod casual;
 mod chain;
 mod chains;
@@ -1851,6 +1852,13 @@ impl Agent {
         // "Scroll down until I say stop."
         if let Some(dir) = sense::scrolls_on(&tr.text).filter(|_| self.finish_requests) {
             self.scroll_on(dir, cancel, rep).await;
+            return;
+        }
+        // "Read the CV, then fill in the application": carried from one part of the page to another.
+        if pre.is_none()
+            && click.is_none()
+            && self.carry_into_form(tr, trace, cancel, rep, started).await
+        {
             return;
         }
         // The dots of a window, keys said as words, a count of tabs, "undo what you did".

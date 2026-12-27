@@ -109,30 +109,33 @@ enum UITree {
         return parts.isEmpty ? nil : parts.joined(separator: " | ")
     }
 
-    static func build(root: AXUIElement, maxDepth: Int, maxNodes: Int) -> (text: String, count: Int, truncated: Bool) {
+    /// `whole`: a page read to its end and word for word (`page_read`), not what is in view of it.
+    static func build(root: AXUIElement, maxDepth: Int, maxNodes: Int, whole: Bool = false) -> (text: String, count: Int, truncated: Bool) {
         var lines: [String] = []
         var walk = TreeWalk(maxDepth: maxDepth, maxNodes: maxNodes)
         func step(_ el: AXUIElement, depth: Int, raw: Int, indent: Int, page: CGRect?, box: CGRect?, named: String) {
             guard walk.enter() else { return }
             var n = read(el)
             // What is scrolled out of the page is not on the screen: it takes no place in the list.
-            if let page, let f = n.frame, TreeWalk.outOfSight(f, page: page) { return }
+            if !whole, let page, let f = n.frame, TreeWalk.outOfSight(f, page: page) { return }
             // Neither is what a panel of the page clips away: a long side panel took every place of
             // the list, and the results beside it were never read.
-            if let page, let f = n.frame, TreeWalk.clippedAway(f, box: box ?? page, page: page) { return }
+            if !whole, let page, let f = n.frame, TreeWalk.clippedAway(f, box: box ?? page, page: page) { return }
             // The text of a link says what the link says.
             if page != nil, n.role == "AXStaticText", !named.isEmpty, n.value == named { return }
             let page = n.role == "AXWebArea" ? (n.frame.map { f in page.map { $0.intersection(f) } ?? f } ?? page) : page
-            if n.label.isEmpty, n.value.isEmpty, aggregating.contains(n.role), let agg = aggregateLabel(n) { n.label = agg }
+            if !whole, n.label.isEmpty, n.value.isEmpty, aggregating.contains(n.role), let agg = aggregateLabel(n) { n.label = agg }
             let role = n.role.hasPrefix("AX") ? String(n.role.dropFirst(2)) : n.role
             let hasText = !n.label.isEmpty || !n.value.isEmpty
-            let show = !(passive.contains(n.role) && !hasText)
+            // What stands together stays together in a whole read, and a table is listed once, by its rows.
+            let holds = whole && (n.role == "AXRow" || n.role == "AXCell" || n.role == "AXGroup" && n.children.count > 1)
+            let show = !(passive.contains(n.role) && !hasText) || holds
             var nextIndent = indent
             if show {
                 let ref = ElementStore.shared.add(el)
                 var line = String(repeating: " ", count: indent) + "\(ref) \(role)"
-                if !n.label.isEmpty { line += " \"\(clip(n.label, 70))\"" }
-                if !n.value.isEmpty, n.value != n.label { line += " =\"\(clip(n.value, 50))\"" }
+                if !n.label.isEmpty { line += " \"\(clip(n.label, whole ? 400 : 70))\"" }
+                if !n.value.isEmpty, n.value != n.label { line += " =\"\(clip(n.value, whole ? 4000 : 50))\"" }
                 if let f = n.frame { line += " @\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))" }
                 var flags: [String] = []
                 if !n.enabled { flags.append("disabled") }
@@ -151,6 +154,7 @@ enum UITree {
             let inner = n.frame.flatMap { $0.width > 20 && $0.height > 20 ? $0 : nil } ?? box
             let says = TreeWalk.saysItsText.contains(n.role) ? n.label : ""
             for c in n.children {
+                if whole, n.role == "AXTable", let r = AX.string(c, kAXRoleAttribute), r == "AXColumn" || r == "AXGroup" { continue }
                 step(c, depth: below, raw: raw + 1, indent: nextIndent, page: page, box: page == nil ? nil : inner, named: says)
             }
         }

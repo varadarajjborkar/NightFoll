@@ -20,6 +20,8 @@ mod drag;
 mod dupes;
 mod echo;
 mod events;
+/// A form filled in from what stands elsewhere on the page.
+pub mod form;
 /// The colour of an element, read from the pixels.
 pub mod hue;
 /// The page after this one, and the neighbour of a thing.
